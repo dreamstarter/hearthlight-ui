@@ -492,6 +492,9 @@ local function HandleSlashCommand(input)
   if cmd == "sim" then
     if HL.Fader and HL.Fader.SetSimulation then
       if HL.Fader:SetSimulation(arg1 or "toggle") then
+        if HL.UnitFrames and HL.UnitFrames.SetPreview then
+          HL.UnitFrames:SetPreview(HL.Fader:IsSimulationActive())
+        end
         HL.Print("Fader simulation: |cFFFFFFFF" .. tostring(arg1 or "toggle") .. "|r")
       else
         HL.Print("Usage: /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower]")

@@ -16,6 +16,18 @@ local function NewFrame()
     return self._alpha
   end
 
+  function frame:Show()
+    self._shown = true
+  end
+
+  function frame:Hide()
+    self._shown = false
+  end
+
+  function frame:IsShown()
+    return self._shown
+  end
+
   function frame:SetScript(name, fn)
     self._scripts[name] = fn
   end

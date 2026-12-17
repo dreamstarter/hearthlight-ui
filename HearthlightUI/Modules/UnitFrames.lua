@@ -15,6 +15,7 @@ local partyContainer = nil
 local partyFrames = {}
 local animDriver = CreateFrame("Frame")
 local animatingBars = false
+local previewActive = false
 
 local CLASSIFICATION_LABELS = {
   worldboss = "Boss",
@@ -30,6 +31,84 @@ local DEFAULT_POWER_COLORS = {
   [3] = { 0.94, 0.84, 0.24 }, -- Energy
   [6] = { 0.22, 0.78, 0.92 }, -- Runic Power
 }
+
+local PREVIEW_DATA = {
+  player = {
+    name = "Hearthlight",
+    level = 60,
+    classification = "normal",
+    hp = 82,
+    maxHp = 100,
+    power = 63,
+    maxPower = 100,
+    powerType = 0,
+  },
+  target = {
+    name = "Dreadfang",
+    level = 60,
+    classification = "rareelite",
+    hp = 68,
+    maxHp = 100,
+    power = 45,
+    maxPower = 100,
+    powerType = 1,
+  },
+  targettarget = {
+    name = "Lunicide",
+    level = 60,
+    classification = "normal",
+    hp = 76,
+    maxHp = 100,
+    power = 82,
+    maxPower = 100,
+    powerType = 0,
+  },
+  pet = {
+    name = "Companion",
+    level = 60,
+    classification = "normal",
+    hp = 91,
+    maxHp = 100,
+    power = 54,
+    maxPower = 100,
+    powerType = 3,
+  },
+  focus = {
+    name = "Focus Target",
+    level = 60,
+    classification = "elite",
+    hp = 54,
+    maxHp = 100,
+    power = 38,
+    maxPower = 100,
+    powerType = 0,
+  },
+}
+
+local function GetPreviewData(unit)
+  local data = PREVIEW_DATA[unit]
+  if data then
+    return data
+  end
+  local partyIndex = string.match(unit or "", "^party(%d)$")
+  if partyIndex then
+    local index = tonumber(partyIndex)
+    local names = { "Aria", "Bramble", "Cael", "Dusk" }
+    local hp = { 91, 76, 64, 48 }
+    local power = { 72, 58, 84, 41 }
+    return {
+      name = names[index] or ("Party " .. index),
+      level = 60,
+      classification = "normal",
+      hp = hp[index] or 75,
+      maxHp = 100,
+      power = power[index] or 60,
+      maxPower = 100,
+      powerType = (index % 2 == 0) and 1 or 0,
+    }
+  end
+  return nil
+end
 
 local function AbbreviateNumber(val)
   if not val or val <= 0 then
@@ -332,6 +411,31 @@ local function UpdateAuraPool(frame, pool, filter, maxCount)
   end
 end
 
+local function ApplyPreviewAuras(frame)
+  if not frame or not frame:IsShown() then
+    return
+  end
+  local pools = { frame.buffPool, frame.debuffPool }
+  for p = 1, #pools do
+    local pool = pools[p]
+    if pool then
+      local count = (p == 1) and 3 or 2
+      for i = 1, #pool do
+        local icon = pool[i]
+        if i <= count then
+          icon.icon:SetTexture("Interface\\Icons\\Spell_Nature_Rejuvenation")
+          icon.border:SetVertexColor(0.24, 0.26, 0.30, 0.95)
+          icon.count:Hide()
+          icon.cooldown:Hide()
+          icon:Show()
+        else
+          icon:Hide()
+        end
+      end
+    end
+  end
+end
+
 local function UpdateUnitAuras(frame)
   if not frame or not frame:IsShown() then
     return
@@ -520,6 +624,60 @@ local function UpdateUnitFrame(frame)
     return
   end
   local unit = frame.unit
+  if previewActive then
+    local preview = GetPreviewData(unit)
+    if preview then
+      local a = frame.anim
+      a.initialized = true
+      a.hpSecret = false
+      a.powerSecret = false
+      a.maxHp = preview.maxHp
+      a.targetHp = preview.hp
+      a.curHp = preview.hp
+      a.targetHpPct = preview.hp / preview.maxHp
+      a.trailPct = preview.hp / preview.maxHp
+      a.targetPower = preview.power
+      a.curPower = preview.power
+
+      frame.hpBar:SetMinMaxValues(0, preview.maxHp)
+      frame.hpBar:SetValue(preview.hp)
+      frame.hpBar:SetStatusBarColor(0.24, 0.72, 0.34, 1)
+      if frame.powerBar then
+        frame.powerBar:SetMinMaxValues(0, preview.maxPower)
+        frame.powerBar:SetValue(preview.power)
+        frame.powerBar:SetStatusBarColor(0.16, 0.44, 0.88, 1)
+      end
+      if frame.nameText then
+        local tag = CLASSIFICATION_LABELS[preview.classification]
+        if frame.compact or not tag then
+          frame.nameText:SetText(preview.name)
+        else
+          frame.nameText:SetText(string.format("[%d%s] %s", preview.level, tag, preview.name))
+        end
+      end
+      if frame.hpText then
+        local pct = math.floor((preview.hp / preview.maxHp) * 100 + 0.5)
+        frame.hpText:SetText(frame.compact and (pct .. "%") or (AbbreviateNumber(preview.hp) .. " · " .. pct .. "%"))
+      end
+      if frame.powerText then
+        frame.powerText:SetText(AbbreviateNumber(preview.power))
+      end
+      if frame.trailTex then
+        frame.trailTex:Hide()
+      end
+      ApplyPreviewAuras(frame)
+      if frame.comboPips then
+        for i = 1, 5 do
+          if i <= 3 then
+            frame.comboPips[i]:Show()
+          else
+            frame.comboPips[i]:Hide()
+          end
+        end
+      end
+      return
+    end
+  end
   if not UnitExists(unit) then
     return
   end
@@ -1029,6 +1187,28 @@ function UnitFrames:RefreshUnit(unit)
   if unit and unitFrames[unit] then
     UpdateUnitFrame(unitFrames[unit])
   end
+end
+
+function UnitFrames:SetPreview(enabled)
+  previewActive = not not enabled
+  if HL.SafeCombatCall then
+    HL.SafeCombatCall("HL_UnitFramesPreview", function()
+      for i = 1, #allFramesList do
+        local frame = allFramesList[i]
+        if previewActive then
+          frame:Show()
+        elseif frame.unit ~= "player" then
+          frame:Hide()
+        end
+      end
+    end)
+  end
+  self:RefreshAllStyles()
+  return previewActive
+end
+
+function UnitFrames:IsPreviewActive()
+  return previewActive
 end
 
 function UnitFrames:OnEnable()
