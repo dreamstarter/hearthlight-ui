@@ -2,9 +2,9 @@ local _, HL = ...
 
 local Config = HL:RegisterModule("Config", {})
 
-local WINDOW_WIDTH = 680
-local WINDOW_HEIGHT = 510
-local SIDEBAR_WIDTH = 152
+local WINDOW_WIDTH = 760
+local WINDOW_HEIGHT = 590
+local SIDEBAR_WIDTH = 180
 
 local configFrame = nil
 local activeTabIndex = 1
@@ -1169,41 +1169,52 @@ local function EnsureConfigFrame()
     Config:RefreshSearch(self:GetText())
   end)
 
-  local searchResults = HL.CreateBackdropFrame("Frame", nil, sidebar)
-  searchResults:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 8, -52)
-  searchResults:SetPoint("TOPRIGHT", sidebar, "TOPRIGHT", -8, -52)
-  searchResults:SetHeight(190)
+  local content = HL.CreateBackdropFrame("Frame", nil, f)
+  content:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, 0)
+  content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 14)
+
+  local searchResults = HL.CreateBackdropFrame("Frame", nil, content)
+  searchResults:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
+  searchResults:SetPoint("TOPRIGHT", content, "TOPRIGHT", -6, -6)
+  searchResults:SetHeight(224)
   searchResults:SetFrameLevel(80)
   searchResults:Hide()
   searchResults.searchBox = searchBox
-  sidebar.searchResults = searchResults
 
+  local searchResultsLabel = searchResults:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  searchResultsLabel:SetPoint("TOPLEFT", searchResults, "TOPLEFT", 12, -10)
+  searchResultsLabel:SetText("Search Results")
+  ApplyTextShadow(searchResultsLabel)
+
+  local resultWidth = WINDOW_WIDTH - SIDEBAR_WIDTH - 56
   for i = 1, 6 do
-    local btn = CreateButton(searchResults, SIDEBAR_WIDTH - 24, 24, "", function()
+    local btn = CreateButton(searchResults, resultWidth, 24, "", function()
       local entry = searchResultButtons[i] and searchResultButtons[i].entry
       if entry then
         Config:OpenOption(entry)
       end
     end)
-    btn:SetPoint("TOPLEFT", searchResults, "TOPLEFT", 4, -4 - (i - 1) * 30)
+    btn:SetPoint("TOPLEFT", searchResults, "TOPLEFT", 12, -34 - (i - 1) * 30)
     searchResultButtons[i] = {
       button = btn,
       entry = nil,
     }
   end
 
-  local content = HL.CreateBackdropFrame("Frame", nil, f)
-  content:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, 0)
-  content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 14)
-
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(f, "panel", function(_, tokens)
       if tokens and tokens.accent then
         title:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+        searchLabel:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
       end
     end)
     HL.Theme:RegisterFrame(sidebar, "panel")
     HL.Theme:RegisterFrame(content, "panel")
+    HL.Theme:RegisterFrame(searchResults, "panel", function(_, tokens)
+      if tokens and tokens.accent then
+        searchResultsLabel:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+      end
+    end)
   end
 
   for i = 1, #CATEGORIES do
