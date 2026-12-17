@@ -20,6 +20,7 @@ local DIALOGUE_CLOSE_EVENTS = {
 }
 
 local hookedDialogueFrames = setmetatable({}, { __mode = "k" })
+local autoPresetApplied = false
 
 local function IsAddonLoadedSafe(name)
   if _G.C_AddOns and type(_G.C_AddOns.IsAddOnLoaded) == "function" then
@@ -69,7 +70,7 @@ local function SyncDialogueFade(forceOpen)
   if not HL.Fader or not HL.Fader.SetDialogueFade then
     return
   end
-  if not cfg or not cfg.dialogueFade then
+  if not cfg or cfg.enabled == false or not cfg.dialogueFade then
     HL.Fader:SetDialogueFade(false)
     return
   end
@@ -97,8 +98,12 @@ local function HookExternalDialogueFrames()
 end
 
 function Compat:ApplyEcosystemPreset(silent)
+  local cfg = HL.db and HL.db.compat
+  if not cfg or cfg.enabled == false or cfg.reserveZones == false then
+    return false
+  end
   local detected = self:GetDetectedAddons()
-  if detected.polestar and HL.db and HL.db.layout == "classic" then
+  if detected.polestar then
     HL.db.positions = HL.db.positions or {}
     if not HL.db.positions.party then
       HL.db.positions.party = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 32, y = -280 }
@@ -119,6 +124,31 @@ function Compat:ApplyEcosystemPreset(silent)
     local listStr = (#found > 0) and table.concat(found, ", ") or "none detected"
     HL.Print("Ecosystem layout applied (Detected: |cFFFFFFFF" .. listStr .. "|r).")
   end
+  return true
+end
+
+function Compat:SetEnabled(enabled)
+  HL.db = HL.db or {}
+  HL.db.compat = HL.db.compat or {}
+  HL.db.compat.enabled = enabled and true or false
+  if HL.db.compat.enabled then
+    autoPresetApplied = false
+    self:OnEnable()
+  else
+    autoPresetApplied = false
+    SyncDialogueFade(false)
+  end
+  return true
+end
+
+function Compat:SetReserveZones(enabled)
+  HL.db = HL.db or {}
+  HL.db.compat = HL.db.compat or {}
+  HL.db.compat.reserveZones = enabled and true or false
+  if HL.db.compat.reserveZones then
+    self:ApplyEcosystemPreset(true)
+  end
+  return true
 end
 
 function Compat:OnInitialize()
@@ -143,8 +173,14 @@ end
 function Compat:OnEnable()
   HookExternalDialogueFrames()
   SyncDialogueFade(false)
+  local cfg = HL.db and HL.db.compat
+  if cfg and cfg.enabled ~= false and cfg.ecosystemPreset ~= "off" and not autoPresetApplied then
+    autoPresetApplied = true
+    self:ApplyEcosystemPreset(true)
+  end
 end
 
 function Compat:OnProfileApplied()
+  autoPresetApplied = false
   self:OnEnable()
 end

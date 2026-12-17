@@ -812,6 +812,26 @@ local function BuildCompatResetPage(page, idx)
   end)
   y = y - 24
 
+  y = CreateCheckbox(page, idx, 14, y, "Enable Ecosystem Compatibility", "Detects supported addons and applies safe coexistence behavior.", function()
+    return HL.db.compat.enabled
+  end, function(v)
+    if HL.Compat and HL.Compat.SetEnabled then
+      HL.Compat:SetEnabled(v)
+    else
+      HL.db.compat.enabled = v
+    end
+  end)
+
+  y = CreateCheckbox(page, idx, 14, y, "Reserve Addon Zones", "Keeps Hearthlight anchors out of supported addon zones.", function()
+    return HL.db.compat.reserveZones
+  end, function(v)
+    if HL.Compat and HL.Compat.SetReserveZones then
+      HL.Compat:SetReserveZones(v)
+    else
+      HL.db.compat.reserveZones = v
+    end
+  end)
+
   y = CreateCheckbox(page, idx, 14, y, "Auto-Fade HUD During Dialogue", "Leaves UIParent untouched so Dialogue UI/Immersion stay crisp.", function()
     return HL.db.compat.dialogueFade
   end, function(v) HL.db.compat.dialogueFade = v end)

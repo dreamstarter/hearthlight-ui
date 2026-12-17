@@ -158,7 +158,9 @@ local DEFAULTS_DB = {
     skipCinematics = false,
   },
   compat = {
+    enabled = true,
     dialogueFade = true,
+    reserveZones = true,
     ecosystemPreset = "auto",
   },
   nameplates = {

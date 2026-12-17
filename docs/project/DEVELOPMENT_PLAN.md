@@ -225,6 +225,10 @@ Acceptance gate:
 
 Goal: make the feature-complete addon stable for real users and deployable from CI.
 
+Current status: Phase 5 has started with the compatibility slice. The Compat module now has opt-in
+ecosystem enablement, zone reservation controls, automatic safe-layout application, and a clean
+disable path. CI/release workflows are already present and remain part of the Phase 5 acceptance gate.
+
 Deliverables:
 
 - Expand `Modules/Compat.lua`:
