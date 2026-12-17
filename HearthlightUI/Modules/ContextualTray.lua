@@ -554,8 +554,8 @@ local function CreateContextualTray()
   container:SetScale(scale)
   container:SetClampedToScreen(true)
   container:EnableMouse(false)
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("contextualTray", container, "Contextual Utility Tray", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("contextualTray", container, "Contextual Utility Tray", {
       point = "BOTTOM",
       relativePoint = "BOTTOM",
       x = -345,

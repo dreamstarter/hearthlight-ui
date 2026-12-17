@@ -384,8 +384,8 @@ local function CreateMinimapChromeAndDrawer()
   minimapAnchor:SetFrameStrata("LOW")
   minimapAnchor:EnableMouse(false)
 
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("minimap", minimapAnchor, "Minimap", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("minimap", minimapAnchor, "Minimap", {
       point = "TOPRIGHT",
       relativePoint = "TOPRIGHT",
       x = -20,
@@ -704,8 +704,8 @@ local function CreateWeatherMedallion()
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(btn, "medallion", ApplyMedallionTheme)
   end
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("medallion", btn, "Weather Medallion", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("medallion", btn, "Weather Medallion", {
       point = "TOPRIGHT",
       relativePoint = "TOPRIGHT",
       x = -188,

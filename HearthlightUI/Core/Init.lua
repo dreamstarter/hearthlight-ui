@@ -357,11 +357,18 @@ function HL:NotifyProfileApplied(name)
   end
 end
 
-function HL:RegisterMovable(id, frame, options)
+function HL:RegisterMovable(id, frame, options, customDefaults)
   if not HL.Mover or type(HL.Mover.Register) ~= "function" then
     return false
   end
-  options = options or {}
+  if type(options) == "string" then
+    options = {
+      label = options,
+      customDefaults = customDefaults,
+    }
+  elseif type(options) ~= "table" then
+    options = {}
+  end
   HL.Mover:Register(id, frame, options.label or id, options.customDefaults)
   return true
 end

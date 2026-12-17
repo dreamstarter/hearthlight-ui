@@ -1119,16 +1119,16 @@ function UnitFrames:OnEnable()
     end
   end
 
-  if HL.Mover then
-    HL.Mover:Register("player", player, "Player Frame")
-    HL.Mover:Register("target", target, "Target Frame")
-    HL.Mover:Register("targettarget", tot, "Target of Target")
-    HL.Mover:Register("pet", pet, "Pet Frame")
+  if HL.RegisterMovable then
+    HL:RegisterMovable("player", player, "Player Frame")
+    HL:RegisterMovable("target", target, "Target Frame")
+    HL:RegisterMovable("targettarget", tot, "Target of Target")
+    HL:RegisterMovable("pet", pet, "Pet Frame")
     if focus then
-      HL.Mover:Register("focus", focus, "Focus Frame")
+      HL:RegisterMovable("focus", focus, "Focus Frame")
     end
     if partyContainer then
-      HL.Mover:Register("party", partyContainer, "Party Frames")
+      HL:RegisterMovable("party", partyContainer, "Party Frames")
     end
   end
 

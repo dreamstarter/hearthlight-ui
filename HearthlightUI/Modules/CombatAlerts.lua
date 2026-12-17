@@ -259,8 +259,8 @@ function CombatAlerts:OnEnable()
     end)
   end
 
-  if HL.Mover then
-    HL.Mover:Register("combatAlerts", banner, "Combat Alerts")
+  if HL.RegisterMovable then
+    HL:RegisterMovable("combatAlerts", banner, "Combat Alerts")
   end
 
   banner:SetAlpha(0)

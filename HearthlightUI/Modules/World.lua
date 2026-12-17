@@ -197,8 +197,8 @@ local function CreateZoneBanner()
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(f, "banner", ApplyBannerTheme)
   end
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("zoneBanner", f, "Zone Title Card", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("zoneBanner", f, "Zone Title Card", {
       point = "TOP",
       relativePoint = "TOP",
       x = 0,
@@ -540,8 +540,8 @@ local function CreateMirrorBarsAnchor()
       end
     end)
   end
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("mirrorBars", f, "Breath & Mirror Bars", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("mirrorBars", f, "Breath & Mirror Bars", {
       point = "TOP",
       relativePoint = "TOP",
       x = 0,

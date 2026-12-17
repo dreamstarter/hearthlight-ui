@@ -72,6 +72,23 @@ describe("Profiles", function()
     assert.are.equal("Minimal", HL.appliedProfileName)
   end)
 
+  it("creates a named copy of current settings", function()
+    HL.db.style = "minimal"
+    assert.is_true(Profiles:Create("Copied", true))
+    HL.db.style = "fantasy"
+    assert.is_true(Profiles:Use("Copied"))
+    assert.are.equal("minimal", HL.db.style)
+  end)
+
+  it("lists saved profile names", function()
+    assert.is_true(Profiles:Save("Zulu", true))
+    assert.is_true(Profiles:Save("Alpha", true))
+    local names = Profiles:GetNames()
+    assert.are.equal("Alpha", names[1])
+    assert.are.equal("Default", names[2])
+    assert.are.equal("Zulu", names[3])
+  end)
+
   it("exports and imports a bounded sanitized profile", function()
     HL.db.style = "minimal"
     assert.is_true(Profiles:Save("Minimal", true))
@@ -83,6 +100,22 @@ describe("Profiles", function()
     assert.are.equal("minimal", HL.db.style)
 
     assert.is_false(Profiles:Import("Malformed", "not-a-profile"))
+    assert.are.equal("minimal", HL.db.style)
+    assert.is_false(Profiles:Import("Oversized", string.rep("A", 100001)))
+    assert.are.equal("minimal", HL.db.style)
+  end)
+
+  it("drops unknown and private fields during export and import", function()
+    HL.db.style = "minimal"
+    HL.db.lastProbe = "private"
+    HL.db.unknown = "drop"
+    assert.is_true(Profiles:Save("Sanitized", true))
+    local exported = Profiles:Export("Sanitized")
+    assert.is_true(Profiles:Import("SanitizedImported", exported))
+    assert.is_true(Profiles:Use("SanitizedImported"))
+    assert.are.equal("minimal", HL.db.style)
+    assert.is_nil(HL.db.lastProbe)
+    assert.is_nil(HL.db.unknown)
   end)
 
   it("round-trips dynamic positions and fader element settings", function()

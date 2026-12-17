@@ -445,8 +445,8 @@ function RaidFrames:OnInitialize()
     buttons[i] = CreateRaidUnitButton(i)
   end
 
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("raidFrames", raidContainer, "Raid Frames", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("raidFrames", raidContainer, "Raid Frames", {
       point = "LEFT",
       relativePoint = "LEFT",
       x = 24,

@@ -502,10 +502,10 @@ function CastBar:OnEnable()
   swingBar = CreateUtilitySubBar(utilityContainer, "Swing", 236, 6, 0.88, 0.38, 0.26)
   tickBar = CreateUtilitySubBar(utilityContainer, "Tick", 236, 6, 0.28, 0.64, 0.94)
 
-  if HL.Mover then
-    HL.Mover:Register("playerCastBar", playerBar, "Player Cast Bar")
-    HL.Mover:Register("targetCastBar", targetBar, "Target Cast Bar")
-    HL.Mover:Register("utilityBars", utilityContainer, "GCD / Swing / Tick")
+  if HL.RegisterMovable then
+    HL:RegisterMovable("playerCastBar", playerBar, "Player Cast Bar")
+    HL:RegisterMovable("targetCastBar", targetBar, "Target Cast Bar")
+    HL:RegisterMovable("utilityBars", utilityContainer, "GCD / Swing / Tick")
   end
 
   if not HL.Events then

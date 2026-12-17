@@ -387,6 +387,21 @@ function Profiles:GetActiveName()
   return store and store.active or "Default"
 end
 
+function Profiles:GetNames()
+  local store = GetStore()
+  if not store then
+    return {}
+  end
+  local names = {}
+  for name in pairs(store.profiles) do
+    if IsValidName(name) then
+      names[#names + 1] = name
+    end
+  end
+  table.sort(names)
+  return names
+end
+
 function Profiles:Create(name, copyCurrent)
   local store = GetStore()
   if not store or not IsValidName(name) or store.profiles[name] then

@@ -114,7 +114,7 @@ Deliverables:
   - clear failure messages.
 - Add `HL.RegisterMovable(id, frame, options)` and `HL.RegisterOptionPage(module, page, builder)` APIs, with the current Mover/Config behavior as their first consumers.
 - Add profile controls to `UI/Config.lua`: create, copy, rename, delete, activate, assign to character/spec, import, and export.
-- `UI/Config.lua` now exposes save/use/delete/import/export controls for named profiles. Copy, rename, and character/spec assignment controls remain to be added.
+- `UI/Config.lua` exposes a saved-profile dropdown plus create/copy, save/use, rename, delete, character/spec assignment, import, and export controls.
 
 Acceptance gate:
 

@@ -102,6 +102,40 @@ local function CreateEditBox(parent, width, height, text, multiLine)
   return box
 end
 
+local function CreateProfileDropdown(parent, width, profileNameBox)
+  local dropdown = CreateFrame("Frame", nil, parent, "UIDropDownMenuTemplate")
+  local setWidth = _G.UIDropDownMenu_SetWidth
+  local setText = _G.UIDropDownMenu_SetText
+  local initialize = _G.UIDropDownMenu_Initialize
+  local createInfo = _G.UIDropDownMenu_CreateInfo
+  local addButton = _G.UIDropDownMenu_AddButton
+  if not setWidth or not setText or not initialize or not createInfo or not addButton then
+    return nil
+  end
+
+  setWidth(dropdown, width)
+
+  local function Refresh()
+    local names = HL.Profiles and HL.Profiles.GetNames
+      and HL.Profiles:GetNames() or {}
+    initialize(dropdown, function()
+      for i = 1, #names do
+        local name = names[i]
+        local info = createInfo()
+        info.text = name
+        info.func = function()
+          profileNameBox:SetText(name)
+          setText(dropdown, name)
+        end
+        addButton(info)
+      end
+    end)
+    setText(dropdown, profileNameBox:GetText() or "Saved Profiles")
+  end
+
+  return dropdown, Refresh
+end
+
 local function CreateCheckbox(parent, pageIdx, x, yOffset, label, tooltip, getter, setter)
   local row = CreateFrame("Button", nil, parent)
   row:SetSize(230, 22)
@@ -805,7 +839,18 @@ local function BuildCompatResetPage(page, idx)
   y = y - 20
 
   local profileNameBox = CreateEditBox(page, 188, 22, "Default", false)
-  profileNameBox:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+
+  local profileDropdown
+  local refreshProfileDropdown
+  profileDropdown, refreshProfileDropdown = CreateProfileDropdown(page, 188, profileNameBox)
+  if profileDropdown then
+    profileDropdown:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+    profileNameBox:Hide()
+    AddRefresh(idx, refreshProfileDropdown)
+  else
+    profileNameBox:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+  end
+  y = y - 30
 
   local saveProfileBtn = CreateButton(page, 150, 22, "Save Current Profile", function()
     local name = string.match(profileNameBox:GetText() or "", "^%s*(.-)%s*$")
@@ -826,6 +871,63 @@ local function BuildCompatResetPage(page, idx)
     end
   end)
   useProfileBtn:SetPoint("LEFT", saveProfileBtn, "RIGHT", 8, 0)
+
+  y = y - 30
+  local newProfileNameBox = CreateEditBox(page, 188, 22, "New Profile", false)
+  newProfileNameBox:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+
+  local copyProfileBtn = CreateButton(page, 116, 22, "Copy Current", function()
+    local name = string.match(newProfileNameBox:GetText() or "", "^%s*(.-)%s*$")
+    if HL.Profiles and HL.Profiles.Create
+      and HL.Profiles:Create(name, true) then
+      HL.Print("Copied current settings to profile: |cFFFFFFFF" .. name .. "|r.")
+      profileNameBox:SetText(name)
+      RefreshPage(idx)
+    else
+      HL.Print("Profile name is invalid or already exists.")
+    end
+  end)
+  copyProfileBtn:SetPoint("LEFT", newProfileNameBox, "RIGHT", 8, 0)
+
+  local renameProfileBtn = CreateButton(page, 116, 22, "Rename", function()
+    local oldName = string.match(profileNameBox:GetText() or "", "^%s*(.-)%s*$")
+    local newName = string.match(newProfileNameBox:GetText() or "", "^%s*(.-)%s*$")
+    if HL.Profiles and HL.Profiles.Rename
+      and HL.Profiles:Rename(oldName, newName) then
+      HL.Print("Renamed profile to: |cFFFFFFFF" .. newName .. "|r.")
+      profileNameBox:SetText(newName)
+      RefreshPage(idx)
+    else
+      HL.Print("Profile rename failed. Check both names.")
+    end
+  end)
+  renameProfileBtn:SetPoint("LEFT", copyProfileBtn, "RIGHT", 8, 0)
+
+  y = y - 30
+  local assignCharacterBtn = CreateButton(page, 150, 22, "Assign to Character", function()
+    local name = string.match(profileNameBox:GetText() or "", "^%s*(.-)%s*$")
+    if HL.Profiles and HL.Profiles.AssignCharacter
+      and HL.Profiles:AssignCharacter(nil, name) then
+      HL.Print("Assigned this character to profile: |cFFFFFFFF" .. name .. "|r.")
+    else
+      HL.Print("Character assignment failed. Check the profile name.")
+    end
+  end)
+  assignCharacterBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+
+  local assignSpecBtn = CreateButton(page, 150, 22, "Assign to Active Spec", function()
+    local name = string.match(profileNameBox:GetText() or "", "^%s*(.-)%s*$")
+    local specName = HL.SpecProfiles and HL.SpecProfiles.GetActiveSpecName
+      and HL.SpecProfiles:GetActiveSpecName() or nil
+    if specName and HL.Profiles and HL.Profiles.AssignSpec
+      and HL.Profiles:AssignSpec(specName, name) then
+      HL.Print("Assigned specialization |cFFFFFFFF" .. specName
+        .. "|r to profile: |cFFFFFFFF" .. name .. "|r.")
+    else
+      HL.Print("Specialization assignment failed. Check the active spec and profile.")
+    end
+  end)
+  assignSpecBtn:SetPoint("LEFT", assignCharacterBtn, "RIGHT", 8, 0)
 
   y = y - 30
   local profileTextBox = CreateEditBox(page, 390, 52, "", true)

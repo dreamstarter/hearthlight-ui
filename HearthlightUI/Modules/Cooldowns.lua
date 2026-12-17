@@ -318,8 +318,8 @@ function Cooldowns:OnInitialize()
     iconPool[i] = CreateCooldownSlot(i)
   end
 
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register("cooldowns", container, "Cooldown Tracker", {
+  if HL.RegisterMovable then
+    HL:RegisterMovable("cooldowns", container, "Cooldown Tracker", {
       point = "BOTTOM",
       relativePoint = "BOTTOM",
       x = 0,
