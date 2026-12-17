@@ -1,0 +1,312 @@
+local _, HL = ...
+
+local Travel = HL:RegisterModule("Travel", {})
+
+local HEARTHSTONE_ITEM_ID = 6948
+local travelFrame = nil
+local flightStartedAt = nil
+local flightElapsed = 0
+local flightActive = false
+
+local function SafeNumber(value)
+  return HL.SafeNumber(value)
+end
+
+local function GetNow()
+  local getTime = rawget(_G, "GetTime")
+  if type(getTime) == "function" then
+    local ok, value = pcall(getTime)
+    if ok then
+      return SafeNumber(value) or 0
+    end
+  end
+  return 0
+end
+
+local function GetPositionValue(position)
+  if type(position) ~= "table" then
+    return nil
+  end
+  local x = position.x or position[1]
+  local y = position.y or position[2]
+  x = SafeNumber(x)
+  y = SafeNumber(y)
+  if x and y then
+    return x, y
+  end
+  return nil
+end
+
+local function GetWorldPosition(mapID, position)
+  local cMap = rawget(_G, "C_Map")
+  if type(cMap) ~= "table" or type(cMap.GetWorldPosFromMapPos) ~= "function" then
+    return nil
+  end
+  local ok, _, worldPosition = pcall(cMap.GetWorldPosFromMapPos, mapID, position)
+  if not ok then
+    return nil
+  end
+  local x, y = GetPositionValue(worldPosition)
+  if x and y then
+    return x, y
+  end
+  return nil
+end
+
+function Travel:GetWaypointInfo()
+  local cMap = rawget(_G, "C_Map")
+  if type(cMap) ~= "table"
+    or type(cMap.GetUserWaypoint) ~= "function"
+    or type(cMap.GetPlayerMapPosition) ~= "function" then
+    return nil
+  end
+
+  local okWaypoint, mapID, waypoint = pcall(cMap.GetUserWaypoint)
+  if not okWaypoint or not mapID or not waypoint then
+    return nil
+  end
+  local okPlayer, playerPosition = pcall(cMap.GetPlayerMapPosition, mapID, "player")
+  if not okPlayer or not playerPosition then
+    return nil
+  end
+
+  local waypointX, waypointY = GetPositionValue(waypoint)
+  local playerX, playerY = GetPositionValue(playerPosition)
+  if not waypointX or not playerX then
+    return nil
+  end
+
+  local wpWorldX, wpWorldY = GetWorldPosition(mapID, waypoint)
+  local playerWorldX, playerWorldY = GetWorldPosition(mapID, playerPosition)
+  if wpWorldX and playerWorldX then
+    waypointX, waypointY = wpWorldX, wpWorldY
+    playerX, playerY = playerWorldX, playerWorldY
+  end
+
+  local distance = math.sqrt((waypointX - playerX) ^ 2 + (waypointY - playerY) ^ 2) * 1000
+  local getUnitSpeed = rawget(_G, "GetUnitSpeed")
+  local speed = 0
+  if type(getUnitSpeed) == "function" then
+    local okSpeed, rawSpeed = pcall(getUnitSpeed, "player")
+    if okSpeed then
+      speed = SafeNumber(rawSpeed) or 0
+    end
+  end
+  local eta = speed > 0 and (distance / speed) or nil
+  return {
+    distance = math.floor(distance + 0.5),
+    eta = eta,
+  }
+end
+
+local function GetCooldownRemaining(start, duration)
+  start = SafeNumber(start)
+  duration = SafeNumber(duration)
+  if not start or not duration or duration <= 0 then
+    return nil
+  end
+  local remaining = (start + duration) - GetNow()
+  if remaining <= 0 then
+    return nil
+  end
+  return remaining
+end
+
+local function GetItemCooldown(itemID)
+  local cItem = rawget(_G, "C_Item")
+  if type(cItem) == "table" and type(cItem.GetItemCooldown) == "function" then
+    local ok, start, duration = pcall(cItem.GetItemCooldown, itemID)
+    if ok then
+      return GetCooldownRemaining(start, duration)
+    end
+  end
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) == "table" and type(cContainer.GetItemCooldown) == "function" then
+    local ok, start, duration = pcall(cContainer.GetItemCooldown, itemID)
+    if ok then
+      return GetCooldownRemaining(start, duration)
+    end
+  end
+  local getItemCooldown = rawget(_G, "GetItemCooldown")
+  if type(getItemCooldown) == "function" then
+    local ok, start, duration = pcall(getItemCooldown, itemID)
+    if ok then
+      return GetCooldownRemaining(start, duration)
+    end
+  end
+  return nil
+end
+
+local function GetSpellCooldown(spellID)
+  local cSpell = rawget(_G, "C_Spell")
+  if type(cSpell) == "table" and type(cSpell.GetSpellCooldown) == "function" then
+    local ok, info, duration = pcall(cSpell.GetSpellCooldown, spellID)
+    if ok then
+      if type(info) == "table" then
+        return GetCooldownRemaining(info.startTime or info.start, info.duration)
+      end
+      return GetCooldownRemaining(info, duration)
+    end
+  end
+  local getSpellCooldown = rawget(_G, "GetSpellCooldown")
+  if type(getSpellCooldown) == "function" then
+    local ok, start, duration = pcall(getSpellCooldown, spellID)
+    if ok then
+      return GetCooldownRemaining(start, duration)
+    end
+  end
+  return nil
+end
+
+function Travel:GetCooldowns()
+  local cfg = HL.db and HL.db.travel
+  local recallSpellID = cfg and cfg.recallSpellID
+  return {
+    hearthstone = GetItemCooldown(HEARTHSTONE_ITEM_ID),
+    recall = recallSpellID and GetSpellCooldown(recallSpellID) or nil,
+  }
+end
+
+function Travel:GetFlightElapsed()
+  if flightActive then
+    return math.max(0, GetNow() - (flightStartedAt or GetNow()))
+  end
+  return flightElapsed
+end
+
+function Travel:StartFlightTimer()
+  flightStartedAt = GetNow()
+  flightElapsed = 0
+  flightActive = true
+end
+
+function Travel:StopFlightTimer()
+  if flightActive then
+    flightElapsed = math.max(0, GetNow() - (flightStartedAt or GetNow()))
+  end
+  flightActive = false
+end
+
+local function FormatSeconds(seconds)
+  seconds = math.max(0, math.floor((SafeNumber(seconds) or 0) + 0.5))
+  local minutes = math.floor(seconds / 60)
+  local secs = seconds % 60
+  return string.format("%d:%02d", minutes, secs)
+end
+
+local function BuildText()
+  local parts = {}
+  local waypoint = Travel:GetWaypointInfo()
+  if waypoint then
+    local eta = waypoint.eta and (" | ETA " .. FormatSeconds(waypoint.eta)) or ""
+    parts[#parts + 1] = "Waypoint " .. tostring(waypoint.distance) .. " yd" .. eta
+  end
+  local elapsed = Travel:GetFlightElapsed()
+  if flightActive or elapsed > 0 then
+    parts[#parts + 1] = "Flight " .. FormatSeconds(elapsed)
+  end
+  local cooldowns = Travel:GetCooldowns()
+  if cooldowns.hearthstone then
+    parts[#parts + 1] = "Hearthstone " .. FormatSeconds(cooldowns.hearthstone)
+  end
+  if cooldowns.recall then
+    parts[#parts + 1] = "Recall " .. FormatSeconds(cooldowns.recall)
+  end
+  if #parts == 0 then
+    parts[#parts + 1] = "Travel"
+  end
+  return table.concat(parts, "  |  ")
+end
+
+function Travel:Update()
+  if not travelFrame or not travelFrame.text then
+    return
+  end
+  local cfg = HL.db and HL.db.travel
+  if not cfg or not cfg.enabled then
+    travelFrame:Hide()
+    return
+  end
+  travelFrame:Show()
+  travelFrame.text:SetText(BuildText())
+end
+
+local function EnsureFrame()
+  if travelFrame then
+    return travelFrame
+  end
+  travelFrame = HL.CreateBackdropFrame("Frame", "HearthlightTravelFrame", _G.UIParent)
+  travelFrame:SetSize(240, 34)
+  travelFrame:SetPoint("TOP", _G.UIParent, "TOP", 0, -54)
+  travelFrame:SetFrameStrata("MEDIUM")
+  travelFrame:EnableMouse(false)
+
+  local diamond = travelFrame:CreateTexture(nil, "OVERLAY")
+  diamond:SetSize(12, 12)
+  diamond:SetPoint("LEFT", travelFrame, "LEFT", 10, 0)
+  diamond:SetTexture("Interface\\Buttons\\WHITE8x8")
+  if diamond.SetRotation then
+    diamond:SetRotation(math.pi / 4)
+  end
+  if diamond.SetVertexColor then
+    diamond:SetVertexColor(0.96, 0.72, 0.34, 1)
+  end
+
+  local text = travelFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  text:SetPoint("LEFT", diamond, "RIGHT", 8, 0)
+  text:SetPoint("RIGHT", travelFrame, "RIGHT", -10, 0)
+  if text.SetJustifyH then
+    text.SetJustifyH(text, "LEFT")
+  end
+  travelFrame.text = text
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(travelFrame, "panel")
+  end
+  if HL.RegisterMovable then
+    HL:RegisterMovable("travel", travelFrame, "Travel", {
+      point = "TOP",
+      relativePoint = "TOP",
+      x = 0,
+      y = -54,
+    })
+  end
+  if HL.Fader and HL.Fader.Register then
+    HL.Fader:Register("travel", travelFrame, { defaultFade = false })
+  end
+  return travelFrame
+end
+
+function Travel:Refresh()
+  EnsureFrame()
+  self:Update()
+end
+
+function Travel:OnInitialize()
+  EnsureFrame()
+  if HL.Events then
+    HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Travel", function()
+      Travel:Refresh()
+    end)
+    HL.Events:Register("TAXIMAP_OPENED", "HL_Travel", function()
+      flightStartedAt = GetNow()
+    end)
+    HL.Events:Register("TAXIMAP_CLOSED", "HL_Travel", function()
+      Travel:StartFlightTimer()
+    end)
+    HL.Events:Register("PLAYER_CONTROL_GAINED", "HL_Travel", function()
+      Travel:StopFlightTimer()
+    end)
+    HL.Events:RegisterThrottle("HL_Travel", 0.5, function()
+      Travel:Update()
+    end)
+  end
+end
+
+function Travel:OnEnable()
+  self:Refresh()
+end
+
+function Travel:OnProfileApplied()
+  self:Refresh()
+end

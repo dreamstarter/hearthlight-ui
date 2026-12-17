@@ -29,6 +29,10 @@ Modules\ActionBars.lua
 Modules\Cooldowns.lua
 Modules\QoL.lua
 Modules\Compat.lua
+Modules\Skinning.lua
+Modules\DataBar.lua
+Modules\Travel.lua
+Modules\Bags.lua
 Modules\Nameplates.lua
 Modules\RaidFrames.lua
 Modules\SpecProfiles.lua

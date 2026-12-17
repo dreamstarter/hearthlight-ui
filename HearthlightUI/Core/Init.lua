@@ -195,6 +195,23 @@ local DEFAULTS_DB = {
     professionFX = true,
     combatDim = true,
   },
+  skinning = {
+    enabled = false,
+    windows = {},
+  },
+  dataBar = {
+    enabled = true,
+    gold = true,
+    durability = true,
+    fps = true,
+    bagSlots = true,
+    progress = true,
+    zone = true,
+  },
+  travel = {
+    enabled = true,
+    recallSpellID = nil,
+  },
   debugPill = {
     shown = false,
     point = "TOP",
@@ -211,6 +228,12 @@ local DEFAULTS_CHAR_DB = {
   torchOverrideItemID = nil,
   clickCast = {},
   specProfiles = {},
+  bags = {
+    view = "category",
+    search = "",
+    sort = "name",
+    bankOpen = false,
+  },
 }
 
 HL.defaultsDB = DEFAULTS_DB
