@@ -1,0 +1,11 @@
+{
+  "name": "hearthlight-dev",
+  "displayName": "Hearthlight UI Dev Kit",
+  "version": "1.0.0",
+  "description": "Workspace agents and progressive-disclosure skills for Hearthlight UI (WoW: Forever 1.60.1 Lua 5.1 addon dev, combat/taint auditing, headless testing, and CurseForge CI/CD).",
+  "suggestedPrompts": [
+    "Bootstrap Phase 1 files (HearthlightUI.toc, Core/Init.lua, Core/Events.lua, Biomes.lua, Weather.lua with /hl probe, and ThemeEngine.lua)",
+    "Audit a Hearthlight UI Lua module for Lua 5.1 traps, InCombatLockdown() taint, and Polestar/Questie safety",
+    "Set up .luacheckrc, Busted Lua 5.1 tests, .pkgmeta, and GitHub Actions CI/CD for CurseForge releases"
+  ]
+}

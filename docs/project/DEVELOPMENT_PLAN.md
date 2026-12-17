@@ -1,0 +1,268 @@
+# Hearthlight UI Development Plan
+
+This plan synthesizes the feature and architecture patterns of:
+
+- [Poulpix UI Immersive](https://github.com/dreamstarter/Poulpix-UI-Immersive-Addon): immersive HUD behavior, frame shapes, secure action bars, combat tools, editing, simulation, profiles, and broad QoL.
+- [EllesmereUI](https://github.com/dreamstarter/EllesmereUI): modular option registration, unlock-mode editing, global settings search, profile import/export, and mechanical guardrails.
+
+This is a functional synthesis, not a source-port plan. Hearthlight UI remains pure Lua 5.1, has zero external libraries, targets WoW: Forever `1.60.1`, and keeps addon runtime code under `HearthlightUI/`.
+
+## 1. Current-State Findings
+
+### Already implemented
+
+- `Core/Init.lua` provides the `HL` namespace, saved variables, module registration, `OnInitialize`/`OnEnable` lifecycle, slash commands, and combat deferral.
+- `Core/Events.lua` centralizes event registration and throttled polling.
+- `Core/Fader.lua` already provides alpha-only combat/target/cast/hover fading and dialogue fading.
+- `Core/Mover.lua` provides basic drag-to-position, 4px snapping, layout presets, reset, and edit-mode combat shutdown.
+- `Core/Profiles.lua` provides versioned named-profile storage, migration, character/spec assignment, sanitized import/export, and profile activation.
+- `Atmosphere/Biomes.lua`, `Weather.lua`, and `ThemeEngine.lua` provide the core biome/weather/time composition pipeline.
+- `Modules/` contains unit frames, cast bars, combat alerts, action bars, cooldowns, minimap, world, contextual tray, nameplates, raid frames, QoL, compatibility, and peripheral effects.
+- `UI/Setup.lua` and `UI/Config.lua` provide a first-run wizard and categorized settings.
+- `Modules/SpecProfiles.lua` saves per-character specialization settings, but it is not a general named-profile system.
+
+### Important gaps
+
+- The current checkout now has `.luacheckrc`, `tests/mocks/wow_api.lua`, and a focused `tests/fader_spec.lua`. It still has no `.pkgmeta` or `.github/workflows/`.
+- `UI/Config.lua` has categorized pages but no global settings search or prebuilt option index.
+- `Core/Mover.lua` lacks keyboard nudging, alignment guides, overlap cycling, pixel-precise controls, and reusable element registration beyond the current frame list.
+- Profile switching currently updates the saved settings table and notifies modules. Module-specific `OnProfileApplied` refresh hooks still need completion for every feature module.
+- `.tools/guardrails.py` now compiles runtime Lua files with Lua 5.1, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration. Local/upvalue-limit checks remain a future Phase 0 task.
+- `Modules/Skinning.lua`, `Modules/DataBar.lua`, `Modules/Travel.lua`, and `Modules/Bags.lua` are planned in the blueprint but are not present.
+- The current weather simulator changes atmosphere state but does not provide Poulpix-style sample combat/unit/action-bar data for editor testing.
+- The current Config and Mover APIs still need module-owned option builders and movable-element metadata to be migrated to the new public registration entry points.
+- `HL:RegisterMovable` and `HL:RegisterOptionPage` now provide public registration entry points; the existing Mover and Config implementations are their first consumers.
+
+## 2. Architecture Direction
+
+### Keep the existing Hearthlight boundaries
+
+- `Core/Init.lua` remains the namespace, saved-variable, lifecycle, and combat-queue root.
+- `Core/Events.lua` remains the central event/throttle service.
+- `Atmosphere/` remains the deterministic source for biome, weather, time, and theme tokens.
+- `Modules/` remains feature-owned behavior.
+- `UI/` remains the setup/settings presentation layer.
+- `HearthlightUI/HearthlightUI.toc` remains the authoritative load order.
+
+### Add only the shared infrastructure needed by multiple features
+
+- `Core/Profiles.lua`: profile storage, assignment, migration, and import/export.
+- `Core/Editor.lua` or an expanded `Core/Mover.lua`: reusable element registration, grid/snap, guides, keyboard nudging, and overlap handling.
+- `UI/OptionsRegistry.lua`: option-row registration and global-search indexing.
+- `UI/StyleCards.lua`: reusable visual preset cards used by Setup and Config.
+- `Modules/Skinning.lua`: shared window primitives and public skin registration.
+
+Do not create a second module lifecycle or a second event bus. Existing modules should register through `HL:RegisterModule`, `HL.Events`, `HL.Theme`, `HL.Fader`, and `HL.Mover`.
+
+### Preserve zero-dependency and combat safety
+
+- Do not introduce Ace3, LibStub, LibDeflate, or other runtime libraries.
+- Implement profile serialization with a bounded, validated Hearthlight-specific format.
+- Keep secure action bars and the ContextualTray secure patterns intact.
+- Keep protected mutations behind `HL.SafeCombatCall` and `PLAYER_REGEN_ENABLED`.
+- Use `HL.SafeNumber`, `HL.SafeBool`, `_G`, and `pcall` for optional 1.60.1 APIs.
+
+## 3. Delivery Phases
+
+### Phase 0: Repository Guardrails and Reproducible Checks
+
+Goal: make every later change mechanically verifiable before adding more feature breadth.
+
+Deliverables:
+
+- Add `.luacheckrc` for Lua 5.1, verified 1.60.1 globals, `HearthlightDB`, and `HearthlightCharDB`.
+- Add `tests/` with Lua 5.1 Busted mocks and focused specs for `Biomes`, `ThemeEngine`, `Events`, `Fader`, `Profiles`, and `Mover`.
+- Maintain `.tools/guardrails.py`, which:
+  - compiles every changed Lua file with Lua 5.1;
+  - checks the Lua 5.1 200-local and 60-upvalue limits (future enhancement);
+  - blocks known deprecated 1.60.1 globals;
+  - rejects raw protected mutation/deferral patterns;
+  - verifies every TOC Lua path exists.
+- Add `.pkgmeta` and CI workflows for lint, Busted, TOC integrity, guardrails, and packager dry-run.
+- Add a single-test command documented in `AGENTS.md` and `docs/project/WORKFLOW.md`.
+
+Acceptance gate:
+
+- `luacheck HearthlightUI --no-color -q` passes.
+- A single Busted spec can be run without running the whole suite.
+- A deliberate Lua 5.2-only construct, deprecated global, or raw combat-queue pattern fails the guardrail.
+- Packager dry-run produces only `HearthlightUI/` runtime files.
+
+### Phase 1: Profiles, Migration, and Public Registration APIs
+
+Goal: provide the profile and registration foundation used by the editor, Config, and future modules.
+
+Deliverables:
+
+- Add `Core/Profiles.lua` and load it after `Core/Init.lua`.
+- `Core/Profiles.lua` is implemented and loaded after `Core/Init.lua`.
+- Define a versioned profile schema:
+  - named account profiles;
+  - active profile;
+  - per-character assignment;
+  - optional specialization assignment;
+  - per-module settings;
+  - positions and layout preset;
+  - schema version and migration callbacks.
+- Keep character-only data in `HearthlightCharDB`; never serialize character identity, gold, or other private account data into a profile.
+- Add safe export/import:
+  - bounded string length and nesting;
+  - schema/type validation;
+  - unknown-key removal;
+  - merge against current defaults;
+  - migration before apply;
+  - clear failure messages.
+- Add `HL.RegisterMovable(id, frame, options)` and `HL.RegisterOptionPage(module, page, builder)` APIs, with the current Mover/Config behavior as their first consumers.
+- Add profile controls to `UI/Config.lua`: create, copy, rename, delete, activate, assign to character/spec, import, and export.
+- `UI/Config.lua` now exposes save/use/delete/import/export controls for named profiles. Copy, rename, and character/spec assignment controls remain to be added.
+
+Acceptance gate:
+
+- Export -> import round-trip preserves supported settings and drops unknown/private fields.
+- Switching profiles applies all module settings and positions without requiring `/reload`.
+- A malformed or oversized profile is rejected without changing live state.
+- Existing `HearthlightDB` data migrates to the profile system without losing settings.
+
+### Phase 2: Ellesmere-Inspired Editor and Settings Discovery
+
+Goal: make editing and configuration predictable at scale without making the core UI monolithic.
+
+Deliverables:
+
+- Expand `Core/Mover.lua`:
+  - keyboard nudging, with Shift for coarse movement;
+  - 4px grid plus optional pixel mode;
+  - alignment guides and snap feedback;
+  - overlap cycling for movers that occupy the same screen area;
+  - position memory, reset-one, reset-all, and layout preset switching;
+  - combat-safe entry/exit and a deferred position apply queue.
+- Add a reusable options registry:
+  - row/section registration as pages build;
+  - localized label, tooltip, module, page, and selector context;
+  - prebuild pass for unopened pages;
+  - fuzzy/space-normalized search;
+  - deep-link to the exact page/selector/row.
+- Add global settings search to `UI/Config.lua`.
+- Add reusable visual style cards for Fantasy/Minimal and Parchment/Stone/Ornate.
+- Keep the existing Setup wizard as the first-run entry point, but make it reuse the same profile and style-card APIs as Config.
+
+Acceptance gate:
+
+- Every Config option can be discovered by label or tooltip without opening its page.
+- Search results restore the selector state required to reach a setting.
+- Edit Mode supports mouse, keyboard, grid/pixel snapping, guides, and overlap cycling.
+- Entering combat closes Edit Mode and no protected frame mutation occurs during lockdown.
+
+### Phase 3: Poulpix-Inspired Immersive HUD Parity
+
+Goal: complete the current HUD modules and make their behavior consistent with the atmosphere pipeline.
+
+Deliverables:
+
+- Extend `Core/Fader.lua` with:
+  - resting/moving/idle rules;
+  - per-element fade policy;
+  - damage/cast/target/low-health/low-power triggers;
+  - a stable "always visible" exception list;
+  - one shared simulation mode for editor previews.
+- Complete `UnitFrames.lua`:
+  - target/focus distance and threat information;
+  - smooth health/resource motion, trailing loss, heal/absorb prediction;
+  - class resources, auras, rare/elite/boss framing, and party range behavior;
+  - a data-only preview path for simulation.
+- Complete `CastBar.lua`:
+  - interrupt readiness, channel ticks, latency, GCD, swing, mana/energy ticks;
+  - consistent shape and atmosphere token behavior.
+- Complete `ActionBars.lua`:
+  - shape presets, range/mana tint, short hotkeys, extra bars, hover keybind mode;
+  - preserve Blizzard paging, stance, stealth, vehicle, and pet behavior.
+- Complete `Cooldowns.lua`, `Nameplates.lua`, and `RaidFrames.lua`:
+  - layout presets, aura placement, missing-buff badges, click-cast, and simulation data;
+  - keep Blizzard Compact Raid Frames and secure unit behavior untouched when disabled.
+- Extend `Modules/Effects.lua` to consume theme tokens and expose per-effect intensity and preview controls.
+
+Acceptance gate:
+
+- `/hl sim` renders representative player, target, cast, aura, action-bar, cooldown, nameplate, and raid data without live combat.
+- Fader rules behave consistently across all registered elements.
+- Secure action bars and unit buttons retain paging/stances/click-cast after `/reload` and combat transitions.
+- Every visual frame is registered with `HL.Theme:RegisterFrame`.
+
+### Phase 4: Blizzard Skinning, Data, Travel, and Bags
+
+Goal: add the broad feature areas currently planned but absent from the runtime.
+
+Deliverables:
+
+- Add `Modules/Skinning.lua`:
+  - reusable `panel`, `button`, `close`, `editbox`, `tab`, `scrollbar`, and tooltip primitives;
+  - a public `HearthlightUI.RegisterSkin(addonName, callback)` API;
+  - safe, opt-in Blizzard window skinning;
+  - no protected frame mutation in combat.
+- Add `Modules/DataBar.lua`:
+  - configurable telemetry for gold/hour, durability, FPS/MS, bag slots, XP/rep, zone/time;
+  - register with Mover, Fader, and Theme.
+- Add `Modules/Travel.lua`:
+  - waypoint diamond, live distance/ETA, flight timer, and hearthstone/recall countdown;
+  - use only verified 1.60.1 APIs.
+- Add `Modules/Bags.lua`:
+  - category/list views, search, sorting, quality borders, item level, and quick actions;
+  - automatically yield to Bagnon, AdiBags, Baganator, or another loaded bag addon;
+  - keep bag and bank state in a separate, bounded saved-variable schema.
+
+Acceptance gate:
+
+- Skinning can be disabled per window and produces no taint in combat or ESC-menu transitions.
+- Third-party skin registration can add a new window without editing `Skinning.lua`.
+- DataBar and Travel elements are movable/fadable and survive profile switching.
+- Loading a supported bag addon disables Hearthlight bag ownership cleanly.
+
+### Phase 5: Ecosystem Compatibility and Release
+
+Goal: make the feature-complete addon stable for real users and deployable from CI.
+
+Deliverables:
+
+- Expand `Modules/Compat.lua`:
+  - reserve non-overlapping zones for Polestar and Questie;
+  - compatibility hooks for Dialogue UI and Immersion;
+  - feature detection and clean disable paths for third-party addons.
+- Add integration tests for:
+  - profile migration/import/export;
+  - options search and deep-link registration;
+  - Mover state and combat deferral;
+  - theme composition and frame registration;
+  - package isolation.
+- Add CI release workflows for main-branch checks and SemVer tags.
+- Document the in-game taint/combat matrix and `/hl probe` API evidence in `docs/project/API_PROBE_RESULTS.md`.
+
+Acceptance gate:
+
+- CI passes lint, guardrails, Busted, TOC integrity, and packager dry-run.
+- `/reload` with Lua errors enabled reports zero errors.
+- Combat/mount/stance transitions and ContextualTray/ActionBars changes show no new taint.
+- Packager archive contains only runtime files from `HearthlightUI/`.
+
+## 4. Recommended Implementation Order
+
+1. Phase 0: guardrails and test/package infrastructure.
+2. Phase 1: profiles and registration APIs.
+3. Phase 2: editor and settings search.
+4. Phase 3: immersive HUD parity and simulation.
+5. Phase 4: skinning, data/travel, and bags.
+6. Phase 5: compatibility and release automation.
+
+Do not begin Phase 4 until Phase 0 and Phase 1 are green. The editor and profile APIs are dependencies for the broad feature modules; adding bags, skinning, or travel without them would duplicate settings and positioning code.
+
+## 5. Validation Matrix
+
+Run the smallest relevant check while iterating, then run the full gate before merge:
+
+- Lua 5.1 syntax and guardrails: changed Lua files.
+- Busted: one spec first, then the full suite.
+- TOC integrity: after every runtime file addition/removal.
+- Profile round-trip: after profile schema or serializer changes.
+- Combat/taint: after Mover, Fader, ActionBars, ContextualTray, UnitFrames, RaidFrames, or Skinning changes.
+- `/hl sim`: after editor, unit-frame, cast-bar, cooldown, nameplate, or raid-frame changes.
+- `/hl probe`: after any new 1.60.1 API dependency.
+- Packager dry-run: before release or when `.pkgmeta` changes.

@@ -1,0 +1,775 @@
+local _, HL = ...
+
+local MinimapMod = HL:RegisterModule("Minimap", {})
+
+local DEFAULT_SIZE = 156
+local MEDALLION_SIZE = 68
+
+local BLIZZARD_BLOCKLIST = {
+  MinimapBackdrop = true,
+  MinimapZoomIn = true,
+  MinimapZoomOut = true,
+  MinimapCompassTexture = true,
+  MinimapNorthTag = true,
+  GameTimeFrame = true,
+  TimeManagerClockButton = true,
+  MiniMapTracking = true,
+  MiniMapTrackingButton = true,
+  MiniMapTrackingFrame = true,
+  MiniMapMailFrame = true,
+  MiniMapMailIcon = true,
+  MiniMapWorldMapButton = true,
+  MiniMapBattlefieldFrame = true,
+  QueueStatusButton = true,
+  QueueStatusMinimapButton = true,
+  AddonCompartmentFrame = true,
+  ExpansionLandingPageMinimapButton = true,
+  GarrisonLandingPageMinimapButton = true,
+  HybridMinimap = true,
+  MinimapCluster = true,
+}
+
+local WEATHER_ICONS = {
+  submerged = "Interface\\Icons\\Spell_Shadow_DemonBreath",
+  rain = "Interface\\Icons\\Spell_Nature_Lightning",
+  snow = "Interface\\Icons\\Spell_Frost_FrostBolt02",
+  sandstorm = "Interface\\Icons\\Spell_Nature_EarthBind",
+  blight = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+  night = "Interface\\Icons\\Spell_Shadow_Twilight",
+  dawn = "Interface\\Icons\\Spell_Holy_SearingLight",
+  dusk = "Interface\\Icons\\Spell_Holy_SearingLight",
+  day = "Interface\\Icons\\Spell_Holy_InnerFire",
+}
+
+local SIM_CYCLE = { "clear", "rain", "snow", "sandstorm", "blight", "night" }
+local simCycleIdx = 1
+
+local minimapAnchor = nil
+local minimapChrome = nil
+local roundRingTex = nil
+local squareBg = nil
+local zoneHeader = nil
+local coordsPill = nil
+
+local drawerBtn = nil
+local drawerPanel = nil
+local collectedButtons = {}
+local collectedMap = {}
+
+local medallion = nil
+local wheelHooked = false
+
+local function ApplyTextShadow(fs)
+  if fs and fs.SetShadowOffset then
+    fs:SetShadowOffset(1, -1)
+    fs:SetShadowColor(0, 0, 0, 0.92)
+  end
+end
+
+local function SoftHideVisualChrome(frame)
+  if not frame then
+    return
+  end
+  if frame.IsProtected and frame:IsProtected() then
+    return
+  end
+  if frame.SetAlpha then
+    pcall(frame.SetAlpha, frame, 0)
+  end
+  if frame.EnableMouse then
+    pcall(frame.EnableMouse, frame, false)
+  end
+end
+
+local function FormatClockTime()
+  if _G.GetGameTime then
+    local rawH, rawM = _G.GetGameTime()
+    local h, m = HL.SafeNumber(rawH), HL.SafeNumber(rawM)
+    if h and m then
+      return string.format("%02d:%02d", h, m)
+    end
+  end
+  return ""
+end
+
+local function UpdateMinimapMeta()
+  if not _G.Minimap then
+    return
+  end
+  local cfg = HL.db and HL.db.minimap
+  if not cfg or not cfg.enabled then
+    return
+  end
+
+  if zoneHeader and zoneHeader.text then
+    local zName = (_G.GetMinimapZoneText and _G.GetMinimapZoneText())
+      or (_G.GetRealZoneText and _G.GetRealZoneText())
+      or "Azeroth"
+    if string.len(zName) > 20 then
+      zName = string.sub(zName, 1, 18) .. ".."
+    end
+    local clock = FormatClockTime()
+    if clock ~= "" then
+      zoneHeader.text:SetText(zName .. "  |cFFB8B4A8" .. clock .. "|r")
+    else
+      zoneHeader.text:SetText(zName)
+    end
+  end
+
+  if coordsPill and coordsPill.text then
+    if not cfg.showCoords then
+      coordsPill:Hide()
+      return
+    end
+    local posText = nil
+    if _G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition then
+      local mapID = _G.C_Map.GetBestMapForUnit("player")
+      if mapID then
+        local pos = _G.C_Map.GetPlayerMapPosition(mapID, "player")
+        if pos and pos.GetXY then
+          local x, y = pos:GetXY()
+          local sx, sy = HL.SafeNumber(x), HL.SafeNumber(y)
+          if sx and sy and (sx > 0 or sy > 0) then
+            posText = string.format("%.1f, %.1f", sx * 100, sy * 100)
+          end
+        end
+      end
+    end
+    if posText then
+      coordsPill.text:SetText(posText)
+      coordsPill:Show()
+    else
+      coordsPill:Hide()
+    end
+  end
+end
+
+local function ApplyChromeTheme(frame, tokens)
+  if not frame or not tokens then
+    return
+  end
+  local cfg = HL.db and HL.db.minimap
+  local shape = (cfg and cfg.shape) or "round"
+  local accent = tokens.accent or { 0.85, 0.72, 0.44, 1 }
+  local border = tokens.border or { 0.65, 0.52, 0.30, 1 }
+  local tp = tokens.textPrimary or { 0.96, 0.92, 0.84, 1 }
+
+  if roundRingTex then
+    if shape == "round" then
+      roundRingTex:SetVertexColor(border[1], border[2], border[3], 0.95)
+      roundRingTex:Show()
+    else
+      roundRingTex:Hide()
+    end
+  end
+
+  if squareBg then
+    if shape == "square" then
+      squareBg:Show()
+    else
+      squareBg:Hide()
+    end
+  end
+
+  if zoneHeader and zoneHeader.text then
+    zoneHeader.text:SetTextColor(tp[1], tp[2], tp[3], 1)
+  end
+  if coordsPill and coordsPill.text then
+    coordsPill.text:SetTextColor(accent[1], accent[2], accent[3], 1)
+  end
+end
+
+function MinimapMod:ApplyShape()
+  local mm = _G.Minimap
+  local cfg = HL.db and HL.db.minimap
+  if not mm or not cfg or not cfg.enabled then
+    return
+  end
+
+  local shape = (cfg.shape == "square") and "square" or "round"
+  local size = cfg.size or DEFAULT_SIZE
+
+  HL.SafeCombatCall("Minimap_ApplyShape", function()
+    if mm.SetSize then
+      mm:SetSize(size, size)
+    end
+    if minimapAnchor and minimapAnchor.SetSize then
+      minimapAnchor:SetSize(size, size)
+    end
+    if mm.SetMaskTexture then
+      if shape == "round" then
+        local mask = (HL.Media and HL.Media.minimapMask) or "Textures\\MinimapMask"
+        local ok = pcall(mm.SetMaskTexture, mm, mask)
+        if not ok then
+          pcall(mm.SetMaskTexture, mm, "Textures\\MinimapMask")
+        end
+      else
+        pcall(mm.SetMaskTexture, mm, "Interface\\Buttons\\WHITE8x8")
+      end
+    end
+  end)
+
+  if HL.Theme and HL.Theme.GetTokens then
+    local tokens = HL.Theme:GetTokens()
+    if tokens and minimapChrome then
+      ApplyChromeTheme(minimapChrome, tokens)
+    end
+  end
+end
+
+function MinimapMod:SetShape(shape)
+  local cfg = HL.db and HL.db.minimap
+  if not cfg then
+    return
+  end
+  local target = shape and string.lower(shape) or nil
+  if target ~= "round" and target ~= "square" then
+    target = (cfg.shape == "round") and "square" or "round"
+  end
+  cfg.shape = target
+  self:ApplyShape()
+  HL.Print("Minimap shape set to |cFFFFFFFF" .. target .. "|r.")
+end
+
+local function AnchorAndStyleBlizzardMinimap()
+  local mm = _G.Minimap
+  if not mm or not minimapAnchor then
+    return
+  end
+  local cfg = HL.db and HL.db.minimap
+  if not cfg or not cfg.enabled then
+    return
+  end
+
+  HL.SafeCombatCall("Minimap_AnchorCluster", function()
+    local cluster = _G.MinimapCluster
+    if cluster then
+      cluster:ClearAllPoints()
+      cluster:SetPoint("CENTER", minimapAnchor, "CENTER", 0, 10)
+    else
+      mm:ClearAllPoints()
+      mm:SetPoint("CENTER", minimapAnchor, "CENTER", 0, 0)
+    end
+  end)
+
+  if mm.EnableMouseWheel and not wheelHooked then
+    wheelHooked = true
+    HL.SafeCombatCall("Minimap_Wheel", function()
+      mm:EnableMouseWheel(true)
+    end)
+    mm:HookScript("OnMouseWheel", function(_, delta)
+      if delta > 0 and _G.Minimap_ZoomIn then
+        _G.Minimap_ZoomIn()
+      elseif delta < 0 and _G.Minimap_ZoomOut then
+        _G.Minimap_ZoomOut()
+      elseif mm.GetZoom and mm.SetZoom then
+        local z = mm:GetZoom() or 0
+        if delta > 0 then
+          mm:SetZoom(math.min(5, z + 1))
+        else
+          mm:SetZoom(math.max(0, z - 1))
+        end
+      end
+    end)
+  end
+
+  SoftHideVisualChrome(_G.MinimapBorder)
+  SoftHideVisualChrome(_G.MinimapBorderTop)
+  SoftHideVisualChrome(_G.MinimapCompassTexture)
+  SoftHideVisualChrome(_G.MinimapZoneTextButton)
+  SoftHideVisualChrome(_G.MinimapZoomIn)
+  SoftHideVisualChrome(_G.MinimapZoomOut)
+  if _G.MinimapCluster then
+    SoftHideVisualChrome(_G.MinimapCluster.BorderTop)
+    SoftHideVisualChrome(_G.MinimapCluster.ZoneTextButton)
+  end
+end
+
+-- Allowlist / Blocklist Minimap Button Drawer
+local function IsAllowlistedMinimapButton(child)
+  if not child or (child.IsProtected and child:IsProtected()) then
+    return false
+  end
+  if not child.GetName then
+    return false
+  end
+  local name = child:GetName()
+  if type(name) ~= "string" or name == "" then
+    return false
+  end
+  if string.find(name, "^Hearthlight") then
+    return false
+  end
+  if BLIZZARD_BLOCKLIST[name] then
+    return false
+  end
+  if string.find(name, "^LibDBIcon10_") or string.find(name, "MinimapButton$") or string.find(name, "MinimapIcon$") then
+    return true
+  end
+  return false
+end
+
+local function LayoutDrawerButtons()
+  if not drawerPanel or not drawerBtn then
+    return
+  end
+  local count = #collectedButtons
+  if count == 0 then
+    drawerBtn:Hide()
+    drawerPanel:Hide()
+    return
+  end
+
+  local cols = 4
+  local cellSize = 30
+  local pad = 8
+  local rows = math.ceil(count / cols)
+  local w = pad * 2 + math.min(count, cols) * cellSize
+  local h = pad * 2 + rows * cellSize
+
+  drawerPanel:SetSize(math.max(46, w), math.max(46, h))
+  drawerBtn.text:SetText(tostring(count))
+  drawerBtn:Show()
+
+  HL.SafeCombatCall("Minimap_LayoutDrawer", function()
+    for i = 1, count do
+      local btn = collectedButtons[i]
+      if btn then
+        local idx = i - 1
+        local col = idx % cols
+        local row = math.floor(idx / cols)
+        btn:SetParent(drawerPanel)
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", drawerPanel, "TOPLEFT", pad + col * cellSize + 2, -(pad + row * cellSize + 2))
+        btn:SetFrameStrata("DIALOG")
+        btn:SetFrameLevel(drawerPanel:GetFrameLevel() + 2)
+      end
+    end
+  end)
+end
+
+local function ScanMinimapButtons()
+  local cfg = HL.db and HL.db.minimap
+  if not cfg or not cfg.enabled or not cfg.drawerEnabled then
+    if drawerBtn then drawerBtn:Hide() end
+    if drawerPanel then drawerPanel:Hide() end
+    return
+  end
+
+  local roots = { _G.Minimap, _G.MinimapBackdrop }
+  for r = 1, #roots do
+    local root = roots[r]
+    if root and root.GetChildren then
+      local children = { root:GetChildren() }
+      for i = 1, #children do
+        local child = children[i]
+        if IsAllowlistedMinimapButton(child) and not collectedMap[child] then
+          collectedMap[child] = true
+          collectedButtons[#collectedButtons + 1] = child
+        end
+      end
+    end
+  end
+
+  LayoutDrawerButtons()
+end
+
+local function CreateMinimapChromeAndDrawer()
+  local mm = _G.Minimap
+  local cfg = HL.db and HL.db.minimap
+  local size = (cfg and cfg.size) or DEFAULT_SIZE
+
+  minimapAnchor = CreateFrame("Frame", "HearthlightMinimapAnchor", _G.UIParent)
+  minimapAnchor:SetSize(size, size)
+  minimapAnchor:SetFrameStrata("LOW")
+  minimapAnchor:EnableMouse(false)
+
+  if HL.Mover and HL.Mover.Register then
+    HL.Mover:Register("minimap", minimapAnchor, "Minimap", {
+      point = "TOPRIGHT",
+      relativePoint = "TOPRIGHT",
+      x = -20,
+      y = -20,
+    })
+  end
+
+  local faderTarget = _G.MinimapCluster or mm or minimapAnchor
+  if HL.Fader and HL.Fader.Register then
+    HL.Fader:Register("minimap", faderTarget, { defaultFade = false })
+  end
+
+  if not mm then
+    return
+  end
+
+  minimapChrome = CreateFrame("Frame", "HearthlightMinimapChrome", mm)
+  minimapChrome:SetAllPoints(mm)
+  minimapChrome:SetFrameLevel((mm:GetFrameLevel() or 2) + 3)
+  minimapChrome:EnableMouse(false)
+  minimapChrome._hlCustomChrome = true
+
+  roundRingTex = minimapChrome:CreateTexture(nil, "OVERLAY")
+  roundRingTex:SetPoint("TOPLEFT", mm, "TOPLEFT", -10, 10)
+  roundRingTex:SetPoint("BOTTOMRIGHT", mm, "BOTTOMRIGHT", 10, -10)
+  roundRingTex:SetTexture((HL.Media and HL.Media.minimapRing) or "Interface\\Minimap\\MiniMap-TrackingBorder")
+
+  squareBg = HL.CreateBackdropFrame("Frame", "HearthlightMinimapSquareFrame", mm)
+  squareBg:SetPoint("TOPLEFT", mm, "TOPLEFT", -4, 4)
+  squareBg:SetPoint("BOTTOMRIGHT", mm, "BOTTOMRIGHT", 4, -4)
+  squareBg:SetFrameLevel(math.max(0, (mm:GetFrameLevel() or 2) - 1))
+  squareBg:EnableMouse(false)
+  squareBg:Hide()
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(minimapChrome, "panel", ApplyChromeTheme)
+    HL.Theme:RegisterFrame(squareBg, "panel")
+  end
+
+  zoneHeader = HL.CreateBackdropFrame("Frame", "HearthlightMinimapZoneHeader", mm)
+  zoneHeader:SetHeight(18)
+  zoneHeader:SetPoint("BOTTOMLEFT", mm, "TOPLEFT", 0, 6)
+  zoneHeader:SetPoint("BOTTOMRIGHT", mm, "TOPRIGHT", -26, 6)
+  zoneHeader:SetFrameLevel((mm:GetFrameLevel() or 2) + 4)
+  zoneHeader:EnableMouse(false)
+
+  local zt = zoneHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  zt:SetPoint("CENTER", zoneHeader, "CENTER", 0, 0)
+  zt:SetWidth(size - 32)
+  zt:SetJustifyH("CENTER")
+  ApplyTextShadow(zt)
+  zoneHeader.text = zt
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(zoneHeader, "panel")
+  end
+
+  coordsPill = HL.CreateBackdropFrame("Frame", "HearthlightMinimapCoords", mm)
+  coordsPill:SetSize(74, 16)
+  coordsPill:SetPoint("TOP", mm, "BOTTOM", 0, -4)
+  coordsPill:SetFrameLevel((mm:GetFrameLevel() or 2) + 4)
+  coordsPill:EnableMouse(false)
+
+  local ct = coordsPill:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  ct:SetPoint("CENTER", coordsPill, "CENTER", 0, 0)
+  ApplyTextShadow(ct)
+  coordsPill.text = ct
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(coordsPill, "panel")
+  end
+
+  drawerBtn = HL.CreateBackdropFrame("Button", "HearthlightMinimapDrawerBtn", mm)
+  drawerBtn:SetSize(22, 22)
+  drawerBtn:SetPoint("BOTTOMLEFT", mm, "BOTTOMLEFT", -2, -2)
+  drawerBtn:SetFrameLevel((mm:GetFrameLevel() or 2) + 6)
+  drawerBtn:EnableMouse(true)
+  drawerBtn:Hide()
+
+  local dt = drawerBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  dt:SetPoint("CENTER", drawerBtn, "CENTER", 0, 0)
+  dt:SetText("0")
+  ApplyTextShadow(dt)
+  drawerBtn.text = dt
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(drawerBtn, "button", function(f, tokens)
+      f.text:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+    end)
+  end
+
+  drawerPanel = HL.CreateBackdropFrame("Frame", "HearthlightMinimapDrawer", _G.UIParent)
+  drawerPanel:SetSize(136, 48)
+  drawerPanel:SetPoint("TOPRIGHT", drawerBtn, "BOTTOMLEFT", -4, -4)
+  drawerPanel:SetFrameStrata("DIALOG")
+  drawerPanel:SetClampedToScreen(true)
+  drawerPanel:Hide()
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(drawerPanel, "panel")
+  end
+
+  drawerBtn:SetScript("OnClick", function()
+    ScanMinimapButtons()
+    if drawerPanel:IsShown() then
+      drawerPanel:Hide()
+    elseif #collectedButtons > 0 then
+      drawerPanel:Show()
+    end
+  end)
+  drawerBtn:SetScript("OnEnter", function(self)
+    if _G.GameTooltip then
+      _G.GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+      _G.GameTooltip:AddLine("Minimap Addon Drawer", 0.92, 0.72, 0.34)
+      _G.GameTooltip:AddLine(string.format("Collected buttons: %d", #collectedButtons), 1, 1, 1)
+      _G.GameTooltip:AddLine("Click to toggle drawer", 0.7, 0.85, 1)
+      _G.GameTooltip:Show()
+    end
+  end)
+  drawerBtn:SetScript("OnLeave", function()
+    if _G.GameTooltip then
+      _G.GameTooltip:Hide()
+    end
+  end)
+end
+
+-- Weather & Time Medallion
+local function SelectMedallionIcon(tokens)
+  if not tokens then
+    return WEATHER_ICONS.day
+  end
+  if tokens.submerged then
+    return WEATHER_ICONS.submerged
+  end
+  if tokens.weatherType and tokens.weatherType ~= "clear" and WEATHER_ICONS[tokens.weatherType] then
+    return WEATHER_ICONS[tokens.weatherType]
+  end
+  if tokens.timePhase and WEATHER_ICONS[tokens.timePhase] then
+    return WEATHER_ICONS[tokens.timePhase]
+  end
+  return WEATHER_ICONS.day
+end
+
+local function FormatCap(str)
+  if type(str) ~= "string" or str == "" then
+    return ""
+  end
+  return string.upper(string.sub(str, 1, 1)) .. string.sub(str, 2)
+end
+
+local function ApplyMedallionTheme(frame, tokens)
+  if not frame or not tokens then
+    return
+  end
+  local isFantasy = (tokens.style == "fantasy")
+  local accent = tokens.accent or { 0.85, 0.72, 0.44, 1 }
+  local border = tokens.border or { 0.65, 0.52, 0.30, 1 }
+  local tp = tokens.textPrimary or { 0.96, 0.92, 0.84, 1 }
+  local tm = tokens.textMuted or { 0.74, 0.72, 0.68, 1 }
+
+  if frame.iconTex then
+    frame.iconTex:SetTexture(SelectMedallionIcon(tokens))
+    if tokens.manualDimFog then
+      frame.iconTex:SetVertexColor(0.68, 0.74, 0.86, 1)
+    else
+      frame.iconTex:SetVertexColor(1, 1, 1, 1)
+    end
+  end
+
+  if frame.ringTex then
+    local rc = tokens.manualDimFog and accent or border
+    frame.ringTex:SetVertexColor(rc[1], rc[2], rc[3], isFantasy and 0.96 or 0.82)
+  end
+
+  if frame.intensityBar then
+    local val = HL.Clamp(tokens.weatherIntensity or 0, 0, 1)
+    frame.intensityBar:SetValue(val)
+    frame.intensityBar:SetStatusBarColor(accent[1], accent[2], accent[3], 1)
+  end
+
+  if frame.captionText then
+    local label
+    if tokens.manualDimFog then
+      label = "Dim"
+    elseif tokens.submerged then
+      label = "Deep"
+    elseif tokens.weatherType and tokens.weatherType ~= "clear" then
+      label = FormatCap(tokens.weatherType)
+    else
+      label = FormatCap(tokens.timePhase or "day")
+    end
+    frame.captionText:SetText(label)
+    local tc = tokens.manualDimFog and accent or tp
+    frame.captionText:SetTextColor(tc[1], tc[2], tc[3], 1)
+  end
+  if frame.intensityBg then
+    frame.intensityBg:SetVertexColor(tm[1] * 0.25, tm[2] * 0.25, tm[3] * 0.25, 0.85)
+  end
+end
+
+local function CreateWeatherMedallion()
+  local btn = CreateFrame("Button", "HearthlightMedallion", _G.UIParent)
+  btn:SetSize(MEDALLION_SIZE, MEDALLION_SIZE + 8)
+  btn:SetFrameStrata("MEDIUM")
+  btn:SetClampedToScreen(true)
+  btn:EnableMouse(true)
+  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+  btn._hlCustomChrome = true
+
+  local backing = btn:CreateTexture(nil, "BACKGROUND")
+  backing:SetSize(48, 48)
+  backing:SetPoint("TOP", btn, "TOP", 0, -2)
+  backing:SetTexture((HL.Media and HL.Media.minimapMask) or "Interface\\Buttons\\WHITE8x8")
+  backing:SetVertexColor(0.06, 0.06, 0.08, 0.92)
+  btn.backing = backing
+
+  local icon = btn:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(44, 44)
+  icon:SetPoint("CENTER", backing, "CENTER", 0, 0)
+  icon:SetTexture(WEATHER_ICONS.day)
+  icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  if btn.CreateMaskTexture and icon.AddMaskTexture then
+    local mask = btn:CreateMaskTexture()
+    mask:SetAllPoints(backing)
+    local ok = pcall(mask.SetTexture, mask, (HL.Media and HL.Media.minimapMask) or "Interface\\Buttons\\WHITE8x8")
+    if ok then
+      pcall(icon.AddMaskTexture, icon, mask)
+    end
+  end
+  btn.iconTex = icon
+
+  local ring = btn:CreateTexture(nil, "OVERLAY")
+  ring:SetSize(56, 56)
+  ring:SetPoint("CENTER", backing, "CENTER", 0, 0)
+  ring:SetTexture((HL.Media and HL.Media.medallionRing) or "Interface\\Minimap\\MiniMap-TrackingBorder")
+  btn.ringTex = ring
+
+  local barBg = btn:CreateTexture(nil, "BACKGROUND")
+  barBg:SetSize(54, 4)
+  barBg:SetPoint("TOP", backing, "BOTTOM", 0, -4)
+  barBg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  barBg:SetVertexColor(0.08, 0.08, 0.10, 0.85)
+  btn.intensityBg = barBg
+
+  local bar = CreateFrame("StatusBar", nil, btn)
+  bar:SetAllPoints(barBg)
+  bar:SetStatusBarTexture((HL.Media and HL.Media.barFlat) or "Interface\\Buttons\\WHITE8x8")
+  bar:SetMinMaxValues(0, 1)
+  bar:SetValue(0)
+  btn.intensityBar = bar
+
+  local caption = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  caption:SetPoint("TOP", barBg, "BOTTOM", 0, -2)
+  caption:SetJustifyH("CENTER")
+  ApplyTextShadow(caption)
+  btn.captionText = caption
+
+  btn:SetScript("OnClick", function(_, button)
+    if button == "MiddleButton" or (button == "LeftButton" and _G.IsShiftKeyDown and _G.IsShiftKeyDown()) then
+      if HL.Config and HL.Config.Toggle then
+        HL.Config:Toggle()
+      end
+      return
+    end
+    if button == "LeftButton" then
+      if HL.Weather and HL.Weather.ToggleManualDimFog then
+        HL.Weather:ToggleManualDimFog()
+      end
+    elseif button == "RightButton" then
+      if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+        if HL.Weather and HL.Weather.SetSimulation then
+          HL.Weather:SetSimulation("clear")
+        end
+      else
+        simCycleIdx = (simCycleIdx % #SIM_CYCLE) + 1
+        if HL.Weather and HL.Weather.SetSimulation then
+          HL.Weather:SetSimulation(SIM_CYCLE[simCycleIdx])
+        end
+      end
+    end
+  end)
+
+  btn:SetScript("OnEnter", function(self)
+    if not _G.GameTooltip then
+      return
+    end
+    local tokens = HL.Theme and HL.Theme:GetTokens()
+    _G.GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    _G.GameTooltip:AddLine("Hearthlight · Weather & Time Medallion", 0.94, 0.76, 0.36)
+    if tokens then
+      local zoneLabel = tokens.zoneName or tokens.biomeName
+      if tokens.subZoneName and tokens.subZoneName ~= "" and tokens.subZoneName ~= zoneLabel then
+        zoneLabel = zoneLabel .. " (" .. tokens.subZoneName .. ")"
+      end
+      local envStr = tokens.submerged and "Submerged" or (tokens.indoors and "Indoors" or "Outdoors")
+      local pct = math.floor(((tokens.weatherIntensity or 0) * 100) + 0.5)
+      _G.GameTooltip:AddDoubleLine("Biome:", tokens.biomeName, 0.72, 0.72, 0.72, 1, 1, 1)
+      _G.GameTooltip:AddDoubleLine("Zone:", zoneLabel, 0.72, 0.72, 0.72, 0.92, 0.92, 0.92)
+      _G.GameTooltip:AddDoubleLine("Weather:", string.format("%s (%d%%)", FormatCap(tokens.weatherType or "clear"), pct), 0.72, 0.72, 0.72, 0.65, 0.85, 1)
+      _G.GameTooltip:AddDoubleLine("Time / Env:", FormatCap(tokens.timePhase or "day") .. " · " .. envStr, 0.72, 0.72, 0.72, 1, 0.9, 0.65)
+      _G.GameTooltip:AddDoubleLine("Dim / Fog:", tokens.manualDimFog and "Active" or "Off", 0.72, 0.72, 0.72, tokens.manualDimFog and 0.5 or 0.7, tokens.manualDimFog and 0.95 or 0.7, tokens.manualDimFog and 0.5 or 0.7)
+    end
+    _G.GameTooltip:AddLine(" ")
+    _G.GameTooltip:AddLine("Left-Click: Toggle Manual Dim / Fog", 1, 1, 1)
+    _G.GameTooltip:AddLine("Shift+Left-Click: Open Hearthlight Settings", 0.94, 0.80, 0.42)
+    _G.GameTooltip:AddLine("Right-Click: Cycle Weather Preview (Shift: Clear)", 0.75, 0.9, 1)
+    _G.GameTooltip:Show()
+  end)
+
+  btn:SetScript("OnLeave", function()
+    if _G.GameTooltip then
+      _G.GameTooltip:Hide()
+    end
+  end)
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(btn, "medallion", ApplyMedallionTheme)
+  end
+  if HL.Mover and HL.Mover.Register then
+    HL.Mover:Register("medallion", btn, "Weather Medallion", {
+      point = "TOPRIGHT",
+      relativePoint = "TOPRIGHT",
+      x = -188,
+      y = -24,
+    })
+  end
+  if HL.Fader and HL.Fader.Register then
+    HL.Fader:Register("medallion", btn, { defaultFade = false })
+  end
+
+  local cfg = HL.db and HL.db.minimap
+  if cfg and cfg.medallionEnabled == false then
+    btn:Hide()
+  end
+  medallion = btn
+end
+
+function MinimapMod:OnInitialize()
+  local cfg = HL.db and HL.db.minimap
+  if not cfg or not cfg.enabled then
+    return
+  end
+  CreateMinimapChromeAndDrawer()
+  CreateWeatherMedallion()
+
+  if HL.Events then
+    HL.Events:Register("ZONE_CHANGED_NEW_AREA", "HL_MinimapMeta", UpdateMinimapMeta)
+    HL.Events:Register("ZONE_CHANGED", "HL_MinimapMeta", UpdateMinimapMeta)
+    HL.Events:Register("ZONE_CHANGED_INDOORS", "HL_MinimapMeta", UpdateMinimapMeta)
+  end
+end
+
+function MinimapMod:OnEnable()
+  local cfg = HL.db and HL.db.minimap
+  if not cfg or not cfg.enabled then
+    return
+  end
+
+  AnchorAndStyleBlizzardMinimap()
+  self:ApplyShape()
+  UpdateMinimapMeta()
+
+  if HL.Theme and HL.Theme.GetTokens and medallion then
+    local tokens = HL.Theme:GetTokens()
+    if tokens then
+      ApplyMedallionTheme(medallion, tokens)
+    end
+
+  end
+
+  if HL.Events then
+    HL.Events:RegisterThrottle("HL_MinimapCoords", 0.5, UpdateMinimapMeta)
+    HL.Events:RegisterThrottle("HL_MinimapInitScan", 1.5, function()
+      HL.Events:UnregisterThrottle("HL_MinimapInitScan")
+      ScanMinimapButtons()
+    end)
+    HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_MinimapEnter", function()
+      AnchorAndStyleBlizzardMinimap()
+      UpdateMinimapMeta()
+      ScanMinimapButtons()
+    end)
+  end
+end
+
+function MinimapMod:OnProfileApplied()
+  self:ApplyShape()
+end

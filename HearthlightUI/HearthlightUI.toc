@@ -1,0 +1,36 @@
+## Interface: 16001
+## Title: |cFFD4A054Hearthlight UI|r
+## Notes: Atmosphere-reactive, biome- and weather-driven immersive UI suite for World of Warcraft: Forever.
+## Author: Hearthlight
+## Version: @project-version@
+## SavedVariables: HearthlightDB
+## SavedVariablesPerCharacter: HearthlightCharDB
+## X-Curse-Project-ID: 000000
+
+Core\Init.lua
+Core\Profiles.lua
+Core\Events.lua
+Core\Mover.lua
+Core\Fader.lua
+Atmosphere\Biomes.lua
+Atmosphere\Weather.lua
+Atmosphere\ThemeEngine.lua
+Modules\Vignette.lua
+Modules\Effects.lua
+Modules\UnitFrames.lua
+Modules\CastBar.lua
+Modules\CombatAlerts.lua
+Modules\World.lua
+Modules\Camera.lua
+Modules\Minimap.lua
+Modules\ContextualTray.lua
+Modules\AutoSheathe.lua
+Modules\ActionBars.lua
+Modules\Cooldowns.lua
+Modules\QoL.lua
+Modules\Compat.lua
+Modules\Nameplates.lua
+Modules\RaidFrames.lua
+Modules\SpecProfiles.lua
+UI\Setup.lua
+UI\Config.lua

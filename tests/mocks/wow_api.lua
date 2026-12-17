@@ -1,0 +1,89 @@
+local M = {}
+
+local state = {}
+
+local function NewFrame()
+  local frame = {
+    _alpha = 1,
+    _scripts = {},
+  }
+
+  function frame:SetAlpha(alpha)
+    self._alpha = alpha
+  end
+
+  function frame:GetAlpha()
+    return self._alpha
+  end
+
+  function frame:SetScript(name, fn)
+    self._scripts[name] = fn
+  end
+
+  function frame:GetScript(name)
+    return self._scripts[name]
+  end
+
+  function frame:HookScript(name, fn)
+    self._scripts[name] = fn
+  end
+
+  function frame:RegisterEvent()
+  end
+
+  function frame:UnregisterEvent()
+  end
+
+  return frame
+end
+
+function M.reset(overrides)
+  state = overrides or {}
+
+  _G.InCombatLockdown = function()
+    return state.combat or false
+  end
+  _G.UnitAffectingCombat = function()
+    return state.unitCombat or false
+  end
+  _G.UnitExists = function()
+    return state.targetExists or false
+  end
+  _G.UnitCastingInfo = function()
+    return state.casting
+  end
+  _G.UnitChannelInfo = function()
+    return state.channeling
+  end
+  _G.UnitHealth = function()
+    return state.health or 100
+  end
+  _G.UnitHealthMax = function()
+    return state.healthMax or 100
+  end
+  _G.UnitIsDeadOrGhost = function()
+    return state.dead or false
+  end
+  _G.UnitPower = function()
+    return state.power or 100
+  end
+  _G.UnitPowerMax = function()
+    return state.powerMax or 100
+  end
+  _G.UnitPowerType = function()
+    return state.powerType or 0
+  end
+  _G.CreateFrame = function()
+    return NewFrame()
+  end
+
+  return state
+end
+
+function M.frame(alpha)
+  local frame = NewFrame()
+  frame._alpha = alpha or 1
+  return frame
+end
+
+return M

@@ -1,0 +1,441 @@
+local _, HL = ...
+
+local Mover = HL:RegisterModule("Mover", {})
+
+local GRID_SIZE = 4
+
+local LAYOUT_PRESETS = {
+  explorer = {
+    player        = { point = "BOTTOM", relativePoint = "BOTTOM", x = -195, y = 175 },
+    target        = { point = "BOTTOM", relativePoint = "BOTTOM", x = 195,  y = 175 },
+    targettarget  = { point = "BOTTOM", relativePoint = "BOTTOM", x = 382,  y = 175 },
+    focus         = { point = "BOTTOM", relativePoint = "BOTTOM", x = -382, y = 228 },
+    pet           = { point = "BOTTOM", relativePoint = "BOTTOM", x = -255, y = 128 },
+    party         = { point = "LEFT",   relativePoint = "LEFT",   x = 24,   y = 90 },
+    playerCastBar = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0,    y = 138 },
+    targetCastBar = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0,    y = 245 },
+    utilityBars    = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0,    y = 100 },
+    combatAlerts   = { point = "CENTER", relativePoint = "CENTER", x = 0,    y = 150 },
+    minimap        = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = -20,  y = -20 },
+    medallion      = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = -188, y = -24 },
+    zoneBanner     = { point = "TOP",      relativePoint = "TOP",      x = 0,    y = -135 },
+    mirrorBars     = { point = "TOP",      relativePoint = "TOP",      x = 0,    y = -86 },
+    contextualTray = { point = "BOTTOM",   relativePoint = "BOTTOM",   x = -345, y = 128 },
+    cooldowns      = { point = "BOTTOM",   relativePoint = "BOTTOM",   x = 0,    y = 212 },
+    raidFrames     = { point = "LEFT",     relativePoint = "LEFT",     x = 24,   y = -40 },
+  },
+  classic = {
+    player        = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 32,  y = -32 },
+    target        = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 285, y = -32 },
+    targettarget  = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 515, y = -32 },
+    focus         = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 285, y = -112 },
+    pet           = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 44,  y = -108 },
+    party         = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 32,  y = -185 },
+    playerCastBar = { point = "BOTTOM",  relativePoint = "BOTTOM",  x = 0,   y = 145 },
+    targetCastBar = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 285, y = -158 },
+    utilityBars    = { point = "BOTTOM",  relativePoint = "BOTTOM",  x = 0,   y = 112 },
+    combatAlerts   = { point = "CENTER",  relativePoint = "CENTER",  x = 0,   y = 150 },
+    minimap        = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = -20,  y = -20 },
+    medallion      = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = -188, y = -24 },
+    zoneBanner     = { point = "TOP",      relativePoint = "TOP",      x = 0,    y = -135 },
+    mirrorBars     = { point = "TOP",      relativePoint = "TOP",      x = 0,    y = -86 },
+    contextualTray = { point = "BOTTOM",   relativePoint = "BOTTOM",   x = -290, y = 145 },
+    cooldowns      = { point = "CENTER",   relativePoint = "CENTER",   x = 0,    y = -145 },
+    raidFrames     = { point = "TOPLEFT",  relativePoint = "TOPLEFT",  x = 32,   y = -260 },
+  },
+}
+
+local registered = {}
+local registeredOrder = {}
+local overlays = {}
+local toolbar = nil
+local editMode = false
+
+local function RoundToGrid(val, snap)
+  if not snap then
+    return math.floor(val + 0.5)
+  end
+  return math.floor((val / GRID_SIZE) + 0.5) * GRID_SIZE
+end
+
+local function GetPresetPosition(id, presetName)
+  local active = presetName or (HL.db and HL.db.layout) or "explorer"
+  local preset = LAYOUT_PRESETS[active] or LAYOUT_PRESETS.explorer
+  local pos = preset[id]
+  if pos then
+    return pos
+  end
+  local entry = registered[id]
+  if entry and entry.customDefaults then
+    return entry.customDefaults
+  end
+  return { point = "CENTER", relativePoint = "CENTER", x = 0, y = 0 }
+end
+
+local function ComputeQuadrantAnchor(overlay, snap)
+  local uiParent = _G.UIParent
+  local screenW, screenH = uiParent:GetWidth(), uiParent:GetHeight()
+  local cx, cy = overlay:GetCenter()
+  if not cx or not cy or not screenW or not screenH or screenW == 0 or screenH == 0 then
+    return "CENTER", "CENTER", 0, 0
+  end
+
+  local left, right = overlay:GetLeft(), overlay:GetRight()
+  local top, bottom = overlay:GetTop(), overlay:GetBottom()
+  local rx = cx / screenW
+  local ry = cy / screenH
+
+  local hZone, xOffset
+  if rx < 0.36 then
+    hZone = "LEFT"
+    xOffset = left or (cx - overlay:GetWidth() * 0.5)
+  elseif rx > 0.64 then
+    hZone = "RIGHT"
+    xOffset = (right or (cx + overlay:GetWidth() * 0.5)) - screenW
+  else
+    hZone = "CENTER"
+    xOffset = cx - screenW * 0.5
+  end
+
+  local vZone, yOffset
+  if ry > 0.64 then
+    vZone = "TOP"
+    yOffset = (top or (cy + overlay:GetHeight() * 0.5)) - screenH
+  elseif ry < 0.36 then
+    vZone = "BOTTOM"
+    yOffset = bottom or (cy - overlay:GetHeight() * 0.5)
+  else
+    vZone = "CENTER"
+    yOffset = cy - screenH * 0.5
+  end
+
+  local point
+  if vZone == "CENTER" and hZone == "CENTER" then
+    point = "CENTER"
+  elseif vZone == "CENTER" then
+    point = hZone
+  elseif hZone == "CENTER" then
+    point = vZone
+  else
+    point = vZone .. hZone
+  end
+
+  return point, point, RoundToGrid(xOffset, snap), RoundToGrid(yOffset, snap)
+end
+
+local function SyncOverlayToFrame(id)
+  local entry = registered[id]
+  local overlay = overlays[id]
+  if not entry or not overlay then
+    return
+  end
+  local frame = entry.frame
+  local w = math.max(40, frame:GetWidth() or 120)
+  local h = math.max(20, frame:GetHeight() or 32)
+  overlay:SetSize(w, h)
+  overlay:ClearAllPoints()
+  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  overlay:SetPoint(pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+end
+
+local function EnsureOverlay(id)
+  if overlays[id] then
+    return overlays[id]
+  end
+
+  local entry = registered[id]
+  local overlay = HL.CreateBackdropFrame("Frame", "HearthlightMover_" .. id, _G.UIParent)
+  overlay:SetFrameStrata("DIALOG")
+  overlay:SetFrameLevel(20)
+  overlay:SetClampedToScreen(true)
+  overlay:SetMovable(true)
+  overlay:EnableMouse(true)
+  overlay:RegisterForDrag("LeftButton")
+
+  local bg = overlay:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints(overlay)
+  bg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  bg:SetVertexColor(0.12, 0.28, 0.44, 0.42)
+  overlay.bgTex = bg
+
+  local border = overlay:CreateTexture(nil, "BORDER")
+  border:SetPoint("TOPLEFT", overlay, "TOPLEFT", 0, 0)
+  border:SetPoint("BOTTOMRIGHT", overlay, "BOTTOMRIGHT", 0, 0)
+  border:SetTexture("Interface\\Buttons\\WHITE8x8")
+  border:SetVertexColor(0.32, 0.72, 0.96, 0.25)
+  overlay.borderTex = border
+
+  local text = overlay:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  text:SetPoint("CENTER", overlay, "CENTER", 0, 0)
+  text:SetText((entry and entry.label) or id)
+  text:SetTextColor(1.0, 0.92, 0.68, 1.0)
+  overlay.labelText = text
+
+  overlay:SetScript("OnDragStart", function(self)
+    self._dragging = true
+    self:StartMoving()
+  end)
+
+  overlay:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    self._dragging = false
+    local snap = not (IsShiftKeyDown and IsShiftKeyDown())
+    local point, relativePoint, x, y = ComputeQuadrantAnchor(self, snap)
+    local pos = { point = point, relativePoint = relativePoint, x = x, y = y }
+    if HL.db then
+      HL.db.positions = HL.db.positions or {}
+      HL.db.positions[id] = pos
+    end
+    self:ClearAllPoints()
+    self:SetPoint(point, _G.UIParent, relativePoint, x, y)
+    Mover:ApplyPosition(id)
+  end)
+
+  overlay:SetScript("OnMouseUp", function(self, button)
+    if button == "RightButton" and not self._dragging then
+      Mover:ResetElement(id)
+    end
+  end)
+
+  overlay:SetScript("OnEnter", function(self)
+    self.bgTex:SetVertexColor(0.20, 0.45, 0.68, 0.60)
+    if _G.GameTooltip then
+      _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      _G.GameTooltip:AddLine((entry and entry.label) or id, 0.96, 0.80, 0.38)
+      local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+      _G.GameTooltip:AddLine(string.format("%s (%d, %d)", pos.point or "CENTER", pos.x or 0, pos.y or 0), 0.85, 0.85, 0.85)
+      _G.GameTooltip:AddLine("Left-Drag: Move (Hold Shift to disable 4px snap)", 1, 1, 1)
+      _G.GameTooltip:AddLine("Right-Click: Reset to layout default", 0.7, 0.9, 1)
+      _G.GameTooltip:Show()
+    end
+  end)
+
+  overlay:SetScript("OnLeave", function(self)
+    self.bgTex:SetVertexColor(0.12, 0.28, 0.44, 0.42)
+    if _G.GameTooltip then
+      _G.GameTooltip:Hide()
+    end
+  end)
+
+  overlay:Hide()
+  overlays[id] = overlay
+  return overlay
+end
+
+local function CreateToolbarButton(parent, width, label, onClick)
+  local btn = HL.CreateBackdropFrame("Button", nil, parent)
+  btn:SetSize(width, 24)
+  btn:EnableMouse(true)
+  local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  fs:SetPoint("CENTER")
+  fs:SetText(label)
+  btn.text = fs
+
+  if HL.Theme then
+    HL.Theme:RegisterFrame(btn, "button", function(f, tokens)
+      f.text:SetTextColor(tokens.textPrimary[1], tokens.textPrimary[2], tokens.textPrimary[3], 1)
+    end)
+  end
+
+  btn:SetScript("OnClick", onClick)
+  return btn
+end
+
+local function EnsureToolbar()
+  if toolbar then
+    return toolbar
+  end
+
+  local bar = HL.CreateBackdropFrame("Frame", "HearthlightMoverBar", _G.UIParent)
+  bar:SetSize(520, 62)
+  bar:SetPoint("TOP", _G.UIParent, "TOP", 0, -28)
+  bar:SetFrameStrata("DIALOG")
+  bar:SetFrameLevel(30)
+  bar:SetMovable(true)
+  bar:EnableMouse(true)
+  bar:RegisterForDrag("LeftButton")
+  bar:SetScript("OnDragStart", function(self) self:StartMoving() end)
+  bar:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+
+  local title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOP", bar, "TOP", 0, -8)
+  title:SetText("Hearthlight Edit Mode")
+  bar.titleText = title
+
+  local explorerBtn = CreateToolbarButton(bar, 88, "Explorer", function()
+    if HL.db then HL.db.layout = "explorer" end
+    Mover:ApplyLayout("explorer", true)
+  end)
+  explorerBtn:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 12, 8)
+
+  local classicBtn = CreateToolbarButton(bar, 88, "Classic", function()
+    if HL.db then HL.db.layout = "classic" end
+    Mover:ApplyLayout("classic", true)
+  end)
+  classicBtn:SetPoint("LEFT", explorerBtn, "RIGHT", 8, 0)
+
+  local resetBtn = CreateToolbarButton(bar, 96, "Reset All", function()
+    Mover:ResetAll()
+  end)
+  resetBtn:SetPoint("LEFT", classicBtn, "RIGHT", 8, 0)
+
+  local lockBtn = CreateToolbarButton(bar, 96, "Lock HUD", function()
+    Mover:SetEditMode(false)
+  end)
+  lockBtn:SetPoint("LEFT", resetBtn, "RIGHT", 8, 0)
+
+  local settingsBtn = CreateToolbarButton(bar, 84, "Settings", function()
+    if HL.Config and HL.Config.Toggle then
+      HL.Config:Toggle()
+    end
+  end)
+  settingsBtn:SetPoint("LEFT", lockBtn, "RIGHT", 8, 0)
+
+  if HL.Theme then
+    HL.Theme:RegisterFrame(bar, "panel", function(f, tokens)
+      f.titleText:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+    end)
+  end
+
+  bar:Hide()
+  toolbar = bar
+  return bar
+end
+
+function Mover:Register(id, frame, label, customDefaults)
+  if not id or not frame then
+    return
+  end
+  if not registered[id] then
+    registeredOrder[#registeredOrder + 1] = id
+  end
+  registered[id] = {
+    id = id,
+    frame = frame,
+    label = label or id,
+    customDefaults = customDefaults,
+  }
+  self:ApplyPosition(id)
+end
+
+function Mover:ApplyPosition(id)
+  local entry = registered[id]
+  if not entry or not entry.frame then
+    return
+  end
+  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  local frame = entry.frame
+  HL.SafeCombatCall("MoverPos_" .. id, function()
+    frame:ClearAllPoints()
+    frame:SetPoint(pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+  end)
+  if overlays[id] and editMode then
+    SyncOverlayToFrame(id)
+  end
+end
+
+function Mover:ApplyLayout(presetName, clearSaved)
+  local target = (presetName == "classic") and "classic" or "explorer"
+  if HL.db then
+    HL.db.layout = target
+    if clearSaved then
+      HL.db.positions = {}
+    end
+  end
+  for i = 1, #registeredOrder do
+    local id = registeredOrder[i]
+    self:ApplyPosition(id)
+  end
+  if editMode then
+    for i = 1, #registeredOrder do
+      SyncOverlayToFrame(registeredOrder[i])
+    end
+  end
+end
+
+function Mover:ResetElement(id)
+  if HL.db and HL.db.positions then
+    HL.db.positions[id] = nil
+  end
+  self:ApplyPosition(id)
+end
+
+function Mover:ResetAll()
+  if HL.db then
+    HL.db.positions = {}
+  end
+  for i = 1, #registeredOrder do
+    self:ApplyPosition(registeredOrder[i])
+  end
+end
+
+function Mover:IsEditMode()
+  return editMode
+end
+
+function Mover:SetEditMode(enabled)
+  local nextState = not not enabled
+  if nextState and InCombatLockdown and InCombatLockdown() then
+    HL.Print("Cannot enter Edit Mode while in combat.")
+    return
+  end
+
+  if nextState == editMode then
+    return
+  end
+  editMode = nextState
+
+  if editMode then
+    local bar = EnsureToolbar()
+    bar:Show()
+    for i = 1, #registeredOrder do
+      local id = registeredOrder[i]
+      local ov = EnsureOverlay(id)
+      SyncOverlayToFrame(id)
+      ov:Show()
+    end
+    HL.Print("Edit Mode |cFF88EE88unlocked|r. Drag frames to reposition; right-click to reset.")
+  else
+    if toolbar then
+      toolbar:Hide()
+    end
+    for _, ov in pairs(overlays) do
+      ov:Hide()
+    end
+    HL.Print("Edit Mode |cFFEE8888locked|r.")
+  end
+
+  if HL.Fader and HL.Fader.Evaluate then
+    HL.Fader:Evaluate()
+  end
+end
+
+function Mover:Toggle()
+  self:SetEditMode(not editMode)
+end
+
+function Mover:OnInitialize()
+  if HL.Events then
+    HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_MoverCombat", function()
+      if editMode then
+        editMode = false
+        if toolbar then
+          toolbar:Hide()
+        end
+
+        for _, ov in pairs(overlays) do
+          ov:Hide()
+        end
+
+        if HL.Fader and HL.Fader.Evaluate then
+          HL.Fader:Evaluate()
+        end
+      end
+
+    end)
+  end
+end
+
+function Mover:OnProfileApplied()
+  self:ApplyLayout(HL.db and HL.db.layout or "explorer", false)
+end
