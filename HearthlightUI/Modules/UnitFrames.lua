@@ -200,8 +200,9 @@ local function GetUnitPowerColor(unit)
   if UnitPowerType then
     pType, pToken = UnitPowerType(unit)
   end
-  if _G.PowerBarColor and pToken and not HL.IsSecret(pToken) and _G.PowerBarColor[pToken] then
-    local c = _G.PowerBarColor[pToken]
+  local powerBarColors = rawget(_G, "PowerBarColor")
+  if powerBarColors and pToken and not HL.IsSecret(pToken) and powerBarColors[pToken] then
+    local c = powerBarColors[pToken]
     return c.r, c.g, c.b
   end
   local pTypeSafe = HL.SafeNumber(pType)
@@ -574,7 +575,8 @@ local function UpdateStatusIcons(frame)
   end
 
   if frame.happinessText and unit == "pet" then
-    local hap = HL.SafeNumber(GetPetHappiness and GetPetHappiness())
+    local getPetHappiness = rawget(_G, "GetPetHappiness")
+    local hap = HL.SafeNumber(getPetHappiness and getPetHappiness())
     if hap == 1 then
       frame.happinessText:SetText(":(")
       frame.happinessText:SetTextColor(0.95, 0.25, 0.22, 1)

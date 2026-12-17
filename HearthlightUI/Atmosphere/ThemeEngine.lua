@@ -489,17 +489,19 @@ local function StepLerp(_, elapsed)
     local k = COLOR_KEYS[i]
     local cur = currentTokens[k]
     local tgt = targetTokens[k]
-    for c = 1, 4 do
-      local diff = tgt[c] - cur[c]
-      if math.abs(diff) > EPSILON then
-        cur[c] = cur[c] + diff * step
-        if math.abs(tgt[c] - cur[c]) > EPSILON then
-          done = false
+    if cur and tgt then
+      for c = 1, 4 do
+        local diff = tgt[c] - cur[c]
+        if math.abs(diff) > EPSILON then
+          cur[c] = cur[c] + diff * step
+          if math.abs(tgt[c] - cur[c]) > EPSILON then
+            done = false
+          else
+            cur[c] = tgt[c]
+          end
         else
           cur[c] = tgt[c]
         end
-      else
-        cur[c] = tgt[c]
       end
     end
   end

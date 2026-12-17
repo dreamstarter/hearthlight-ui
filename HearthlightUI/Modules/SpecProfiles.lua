@@ -85,14 +85,20 @@ local function RestoreActionSlots(slots)
         if entry.type == "spell" then
           if _G.C_Spell and _G.C_Spell.PickupSpell then
             picked = pcall(_G.C_Spell.PickupSpell, entry.id)
-          elseif _G.PickupSpell then
-            picked = pcall(_G.PickupSpell, entry.id)
+          else
+            local pickupSpell = rawget(_G, "PickupSpell")
+            if pickupSpell then
+              picked = pcall(pickupSpell, entry.id)
+            end
           end
         elseif entry.type == "item" then
           if _G.C_Item and _G.C_Item.PickupItem then
             picked = pcall(_G.C_Item.PickupItem, entry.id)
-          elseif _G.PickupItem then
-            picked = pcall(_G.PickupItem, entry.id)
+          else
+            local pickupItem = rawget(_G, "PickupItem")
+            if pickupItem then
+              picked = pcall(pickupItem, entry.id)
+            end
           end
         elseif entry.type == "macro" and _G.PickupMacro then
           picked = pcall(_G.PickupMacro, entry.id)

@@ -29,7 +29,12 @@
     "~\\.vscode\\extensions\\ketho.wow-api-0.22.3\\Annotations\\Core"
 ],
   "Lua.diagnostics.globals": [
-    "RegisterUnitWatch"
-],
+    "RegisterUnitWatch",
+    "before_each",
+    "describe",
+    "it",
+    "loadfile",
+    "require"
+  ],
   "Lua.type.weakUnionCheck": true
 }

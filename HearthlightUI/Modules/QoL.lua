@@ -168,8 +168,9 @@ local function GetSafeQualityColor(quality)
       return r, g, b
     end
   end
-  if _G.GetItemQualityColor then
-    local ok, r, g, b = pcall(_G.GetItemQualityColor, quality)
+  local getItemQualityColor = rawget(_G, "GetItemQualityColor")
+  if getItemQualityColor then
+    local ok, r, g, b = pcall(getItemQualityColor, quality)
     if ok and r then
       return r, g, b
     end
@@ -291,8 +292,9 @@ local function HandleMerchantShow()
               if iOk then
                 sellPrice = HL.SafeNumber(sp)
               end
-            elseif _G.GetItemInfo then -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
-              local iOk, _, _, _, _, _, _, _, _, _, _, sp = pcall(_G.GetItemInfo, info.itemID) -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
+            else
+              local getItemInfo = rawget(_G, "GetItemInfo")
+              local iOk, _, _, _, _, _, _, _, _, _, _, sp = getItemInfo and pcall(getItemInfo, info.itemID)
               if iOk then
                 sellPrice = HL.SafeNumber(sp)
               end

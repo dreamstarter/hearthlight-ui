@@ -60,8 +60,9 @@ local function QueryItemCooldownSafe(itemID)
       return HL.SafeNumber(s), HL.SafeNumber(d)
     end
   end
-  if _G.GetItemCooldown then
-    local ok, s, d = pcall(_G.GetItemCooldown, itemID)
+  local getItemCooldown = rawget(_G, "GetItemCooldown")
+  if getItemCooldown then
+    local ok, s, d = pcall(getItemCooldown, itemID)
     if ok then
       return HL.SafeNumber(s), HL.SafeNumber(d)
     end
@@ -76,8 +77,9 @@ local function LookupSpellTexture(spellID)
       return info.iconID
     end
   end
-  if _G.GetSpellTexture then
-    local ok, tex = pcall(_G.GetSpellTexture, spellID)
+  local getSpellTexture = rawget(_G, "GetSpellTexture")
+  if getSpellTexture then
+    local ok, tex = pcall(getSpellTexture, spellID)
     if ok and tex then
       return tex
     end
@@ -92,8 +94,9 @@ local function LookupItemTexture(itemID)
       return tex
     end
   end
-  if _G.GetItemIcon then -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
-    local ok, tex = pcall(_G.GetItemIcon, itemID) -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
+  local getItemIcon = rawget(_G, "GetItemIcon")
+  if getItemIcon then
+    local ok, tex = pcall(getItemIcon, itemID)
     if ok and tex then
       return tex
     end

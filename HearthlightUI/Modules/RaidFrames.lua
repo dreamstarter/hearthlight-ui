@@ -45,7 +45,7 @@ end
 
 local function SyncBlizzardCompactRaidSuppression()
   local cfg = HL.db and HL.db.raidFrames
-  local crf = _G.CompactRaidFrameContainer
+  local crf = rawget(_G, "CompactRaidFrameContainer")
   if not crf then
     return
   end
@@ -96,11 +96,12 @@ local function UpdateRaidButton(btn)
 
   -- Class or Monochrome color
   local mono = HL.db and HL.db.unitFrames and HL.db.unitFrames.monochrome
+  local raidClassColors = rawget(_G, "RAID_CLASS_COLORS")
   if mono then
     btn.hpBar:SetStatusBarColor(0.28, 0.30, 0.34, 1)
-  elseif _G.RAID_CLASS_COLORS then
+  elseif raidClassColors then
     local _, classFile = _G.UnitClass(unit)
-    local cc = classFile and _G.RAID_CLASS_COLORS[classFile]
+    local cc = classFile and raidClassColors[classFile]
     if cc then
       btn.hpBar:SetStatusBarColor(cc.r, cc.g, cc.b, 1)
     else
@@ -237,7 +238,8 @@ function RaidFrames:HandleClickCastSlash(slot, spell)
     HL.Print("All Raid Click-Cast bindings cleared.")
     return
   end
-  if not slot or not CLICK_SLOTS[slot] then
+  local spec = slot and CLICK_SLOTS[slot]
+  if not spec then
     HL.Print("Usage: /hl clickcast <shiftleft|ctrlleft|altleft|right|shiftright|middle|clear> [SpellName]")
     for k, spec in pairs(CLICK_SLOTS) do
       local cur = HL.charDB.clickCast[k]
@@ -255,7 +257,7 @@ function RaidFrames:HandleClickCastSlash(slot, spell)
 
   HL.charDB.clickCast[slot] = spell
   self:ApplyClickCasting()
-  HL.Print("Bound |cFF88EE88" .. CLICK_SLOTS[slot].label .. "|r -> |cFFFFFFFF" .. spell .. "|r.")
+  HL.Print("Bound |cFF88EE88" .. spec.label .. "|r -> |cFFFFFFFF" .. spell .. "|r.")
 end
 
 local function LayoutGrid()
@@ -267,6 +269,8 @@ local function LayoutGrid()
   local h = (cfg and cfg.height) or 34
   local totalW = COLS * w + (COLS - 1) * GAP
   local totalH = ROWS * h + (ROWS - 1) * GAP
+  local registerUnitWatch = rawget(_G, "RegisterUnitWatch")
+  local unregisterUnitWatch = rawget(_G, "UnregisterUnitWatch")
 
   HL.SafeCombatCall("RaidFrames_Layout", function()
     raidContainer:SetSize(totalW, totalH)
@@ -279,12 +283,12 @@ local function LayoutGrid()
         btn:ClearAllPoints()
         btn:SetPoint("TOPLEFT", raidContainer, "TOPLEFT", groupIdx * (w + GAP), -rowIdx * (h + GAP))
         if cfg and cfg.enabled then
-          if _G.RegisterUnitWatch then
-            _G.RegisterUnitWatch(btn)
+          if registerUnitWatch then
+            registerUnitWatch(btn)
           end
         else
-          if _G.UnregisterUnitWatch then
-            _G.UnregisterUnitWatch(btn)
+          if unregisterUnitWatch then
+            unregisterUnitWatch(btn)
           end
           btn:Hide()
         end

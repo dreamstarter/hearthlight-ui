@@ -515,7 +515,10 @@ local function BuildUnitsCombatPage(page, idx)
     CreateCheckbox(page, idx, colX, y, item.label, nil, function()
       return HL.db[item.tbl][item.k]
     end, function(v)
-      HL.db[item.tbl][item.k] = v
+      local target = HL.db[item.tbl]
+      if type(target) == "table" then
+        target[item.k] = v
+      end
       if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
       if HL.CastBar and HL.CastBar.RefreshLayout then HL.CastBar:RefreshLayout() end
     end)

@@ -801,11 +801,16 @@ function Effects:OnEnable()
   }
   for i = 1, 4 do
     local sp = cornerSpecs[i]
+    local point = tostring(sp[1])
+    local left = tonumber(sp[2]) or 0
+    local right = tonumber(sp[3]) or 0
+    local top = tonumber(sp[4]) or 0
+    local bottom = tonumber(sp[5]) or 0
     local tex = fxFrame:CreateTexture(nil, "BACKGROUND")
     tex:SetSize(220, 220)
-    tex:SetPoint(sp[1], fxFrame, sp[1], 0, 0)
+    tex:SetPoint(point, fxFrame, point, 0, 0)
     tex:SetTexture(cornerTexPath)
-    tex:SetTexCoord(sp[2], sp[3], sp[4], sp[5])
+    tex:SetTexCoord(left, right, top, bottom)
     tex:SetAlpha(0)
     tex:Hide()
     corners[i] = tex

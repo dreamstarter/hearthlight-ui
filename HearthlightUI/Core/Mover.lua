@@ -96,7 +96,7 @@ end
 
 local function EnsureGuides()
   if not guideVertical then
-    guideVertical = _G.UIParent:CreateTexture(nil, "TOOLTIP")
+    guideVertical = _G.UIParent:CreateTexture(nil, "OVERLAY")
     guideVertical:SetTexture("Interface\\Buttons\\WHITE8x8")
     guideVertical:SetVertexColor(0.96, 0.72, 0.32, 0.90)
     guideVertical:SetWidth(1)
@@ -104,7 +104,7 @@ local function EnsureGuides()
     guideVertical:Hide()
   end
   if not guideHorizontal then
-    guideHorizontal = _G.UIParent:CreateTexture(nil, "TOOLTIP")
+    guideHorizontal = _G.UIParent:CreateTexture(nil, "OVERLAY")
     guideHorizontal:SetTexture("Interface\\Buttons\\WHITE8x8")
     guideHorizontal:SetVertexColor(0.96, 0.72, 0.32, 0.90)
     guideHorizontal:SetHeight(1)
@@ -154,19 +154,24 @@ local function UpdateAlignmentGuides(overlay)
   overlay._alignX = alignX
   overlay._alignY = alignY
   EnsureGuides()
+  local verticalGuide = guideVertical
+  local horizontalGuide = guideHorizontal
+  if not verticalGuide or not horizontalGuide then
+    return
+  end
   if alignX then
-    guideVertical:ClearAllPoints()
-    guideVertical:SetPoint("TOP", _G.UIParent, "TOP", alignX - screenW * 0.5, 0)
-    guideVertical:Show()
+    verticalGuide:ClearAllPoints()
+    verticalGuide:SetPoint("TOP", _G.UIParent, "TOP", alignX - screenW * 0.5, 0)
+    verticalGuide:Show()
   else
-    guideVertical:Hide()
+    verticalGuide:Hide()
   end
   if alignY then
-    guideHorizontal:ClearAllPoints()
-    guideHorizontal:SetPoint("LEFT", _G.UIParent, "LEFT", 0, alignY - screenH * 0.5)
-    guideHorizontal:Show()
+    horizontalGuide:ClearAllPoints()
+    horizontalGuide:SetPoint("LEFT", _G.UIParent, "LEFT", 0, alignY - screenH * 0.5)
+    horizontalGuide:Show()
   else
-    guideHorizontal:Hide()
+    horizontalGuide:Hide()
   end
 end
 
@@ -355,7 +360,7 @@ local function EnsureOverlay(id)
     self.bgTex:SetVertexColor(0.20, 0.45, 0.68, 0.60)
     if _G.GameTooltip then
       _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
-      _G.GameTooltip:AddLine((entry and entry.label) or id, 0.96, 0.80, 0.38)
+      _G.GameTooltip:AddLine(tostring((entry and entry.label) or id), 0.96, 0.80, 0.38)
       local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
       _G.GameTooltip:AddLine(string.format("%s (%d, %d)", pos.point or "CENTER", pos.x or 0, pos.y or 0), 0.85, 0.85, 0.85)
       _G.GameTooltip:AddLine("Left-Drag: Move (Hold Shift to disable 4px snap)", 1, 1, 1)

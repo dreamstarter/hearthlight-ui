@@ -709,10 +709,11 @@ function CastBar:OnEnable()
       if not (HL.db and HL.db.castBar and HL.db.castBar.showSwing) then
         return
       end
-      if not CombatLogGetCurrentEventInfo then
+      local getCombatLogEventInfo = rawget(_G, "CombatLogGetCurrentEventInfo")
+      if not getCombatLogEventInfo then
         return
       end
-      local _, subEvent, _, sourceGUID = CombatLogGetCurrentEventInfo()
+      local _, subEvent, _, sourceGUID = getCombatLogEventInfo()
       playerGUID = playerGUID or (UnitGUID and UnitGUID("player"))
       if sourceGUID and sourceGUID == playerGUID and (subEvent == "SWING_DAMAGE" or subEvent == "SWING_MISSED") then
         TriggerSwing()

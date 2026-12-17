@@ -80,8 +80,9 @@ local function ResolveWeatherType(rawType)
 end
 
 local function PollNativeWeather()
-  if _G.C_Weather and type(_G.C_Weather.GetCurrentWeather) == "function" then
-    local ok, info = pcall(_G.C_Weather.GetCurrentWeather)
+  local cWeather = rawget(_G, "C_Weather")
+  if cWeather and type(cWeather.GetCurrentWeather) == "function" then
+    local ok, info = pcall(cWeather.GetCurrentWeather)
     if ok and type(info) == "table" then
       local wType = ResolveWeatherType(info.type)
       local wIntensity = HL.Clamp(tonumber(info.intensity) or 0, 0, 1)
@@ -260,10 +261,11 @@ end
 local function InspectCWeather()
   local keys = {}
   local values = {}
-  if type(_G.C_Weather) ~= "table" then
+  local cWeather = rawget(_G, "C_Weather")
+  if type(cWeather) ~= "table" then
     return keys, values
   end
-  for k, v in pairs(_G.C_Weather) do
+  for k, v in pairs(cWeather) do
     local kStr = tostring(k)
     keys[#keys + 1] = kStr .. " (" .. type(v) .. ")"
     if type(v) == "function" and (string.find(kStr, "^Get") or string.find(kStr, "^Is") or string.find(kStr, "^Has")) then
@@ -331,7 +333,7 @@ local function ProbeCandidateEvents()
     if type(isEventValid) == "function" then
       local callOk, res = pcall(isEventValid, ev)
       ok = callOk and res == true
-    else
+    elseif tmpFrame then
       ok = pcall(tmpFrame.RegisterEvent, tmpFrame, ev)
     end
     if ok then
@@ -365,7 +367,7 @@ local function ScanWeatherFunctions()
 end
 
 function Weather:RunProbe()
-  local buildVersion, buildNum, buildDate, interfaceVer = "", "", "", ""
+  local buildVersion, buildNum, buildDate, interfaceVer = "", "", "", 0
   if _G.GetBuildInfo then
     buildVersion, buildNum, buildDate, interfaceVer = _G.GetBuildInfo()
   end
@@ -397,6 +399,7 @@ function Weather:RunProbe()
   local weatherEnums = InspectWeatherEnums()
   local validWeatherEvents = ProbeCandidateEvents()
   local apiMatches = ScanWeatherFunctions()
+  local settings = rawget(_G, "Settings")
 
   local report = {
     timestamp = _G.date and _G.date("%Y-%m-%d %H:%M:%S") or "unknown",
@@ -405,28 +408,28 @@ function Weather:RunProbe()
     cMapBestMap = (_G.C_Map and type(_G.C_Map.GetBestMapForUnit) == "function") and ("OK (mapID=" .. tostring(mapId) .. ")") or "MISSING",
     zoneTexts = tostring(_G.GetRealZoneText and _G.GetRealZoneText() or "?") .. " / " .. tostring(_G.GetSubZoneText and _G.GetSubZoneText() or ""),
     instanceInfo = type(_G.GetInstanceInfo) == "function",
-    settingsModern = (_G.Settings and type(_G.Settings.RegisterCanvasLayoutCategory) == "function") or false,
-    settingsLegacy = type(_G.InterfaceOptions_AddCategory) == "function",
+    settingsModern = (settings and type(settings.RegisterCanvasLayoutCategory) == "function") or false,
+    settingsLegacy = type(rawget(_G, "InterfaceOptions_AddCategory")) == "function",
     focusUnit = focusOk,
-    focusSlash = _G.SLASH_FOCUS1 ~= nil,
+    focusSlash = rawget(_G, "SLASH_FOCUS1") ~= nil,
     incomingHeals = type(_G.UnitGetIncomingHeals) == "function",
     totalAbsorbs = type(_G.UnitGetTotalAbsorbs) == "function",
     actionCamOverShoulder = _G.GetCVar and _G.GetCVar("test_cameraOverShoulder") or nil,
     actionCamDynamicPitch = _G.GetCVar and _G.GetCVar("test_cameraDynamicPitch") or nil,
     getMouseFoci = type(_G.GetMouseFoci) == "function",
-    getMouseFocus = type(_G.GetMouseFocus) == "function",
+    getMouseFocus = type(rawget(_G, "GetMouseFocus")) == "function",
     isIndoors = type(_G.IsIndoors) == "function",
     isSubmerged = type(_G.IsSubmerged) == "function",
     getGameTime = type(_G.GetGameTime) == "function",
     -- Modern 11.x / 12.x engine checks
     cUnitAuras = (_G.C_UnitAuras and type(_G.C_UnitAuras.GetAuraDataByIndex) == "function") or false,
-    legacyUnitBuff = type(_G.UnitBuff) == "function",
+    legacyUnitBuff = type(rawget(_G, "UnitBuff")) == "function",
     cSpell = (_G.C_Spell and type(_G.C_Spell.GetSpellInfo) == "function") or false,
-    legacyGetSpellInfo = type(_G.GetSpellInfo) == "function",
+    legacyGetSpellInfo = type(rawget(_G, "GetSpellInfo")) == "function",
     cContainer = (_G.C_Container and type(_G.C_Container.GetContainerNumSlots) == "function") or false,
     cItem = (_G.C_Item and type(_G.C_Item.GetItemCount) == "function") or false,
-    mirrorTimerContainer = _G.MirrorTimerContainer ~= nil,
-    mirrorTimer1 = _G.MirrorTimer1 ~= nil,
+    mirrorTimerContainer = rawget(_G, "MirrorTimerContainer") ~= nil,
+    mirrorTimer1 = rawget(_G, "MirrorTimer1") ~= nil,
     cEventUtils = (_G.C_EventUtils and type(_G.C_EventUtils.IsEventValid) == "function") or false,
     -- Deep weather inspection
     cWeatherKeys = cWeatherKeys,

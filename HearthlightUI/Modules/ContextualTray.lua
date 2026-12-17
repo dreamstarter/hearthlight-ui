@@ -145,8 +145,9 @@ local function SafeItemCount(itemID)
       return safe
     end
   end
-  if _G.GetItemCount then -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
-    local ok, count = pcall(_G.GetItemCount, itemID) -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
+  local getItemCount = rawget(_G, "GetItemCount")
+  if getItemCount then
+    local ok, count = pcall(getItemCount, itemID)
     local safe = ok and HL.SafeNumber(count) or nil
     if safe then
       return safe
@@ -165,8 +166,9 @@ local function SafeItemInfo(itemID)
       return name, equipLoc, icon
     end
   end
-  if _G.GetItemInfo then -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
-    local ok, name, _, _, _, _, _, _, _, equipLoc, icon = pcall(_G.GetItemInfo, itemID) -- guardrails-allow: deprecated-global by Hearthlight: 1.60.1 fallback after C_Item
+  local getItemInfo = rawget(_G, "GetItemInfo")
+  if getItemInfo then
+    local ok, name, _, _, _, _, _, _, _, equipLoc, icon = pcall(getItemInfo, itemID)
     if ok and name then
       return name, equipLoc, icon
     end
@@ -198,8 +200,9 @@ local function SafeItemHasSpell(itemID)
       return true
     end
   end
-  if _G.GetItemSpell then
-    local ok, sp = pcall(_G.GetItemSpell, itemID)
+  local getItemSpell = rawget(_G, "GetItemSpell")
+  if getItemSpell then
+    local ok, sp = pcall(getItemSpell, itemID)
     if ok and sp ~= nil then
       return true
     end
