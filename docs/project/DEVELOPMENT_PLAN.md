@@ -159,7 +159,7 @@ Acceptance gate:
 
 Goal: complete the current HUD modules and make their behavior consistent with the atmosphere pipeline.
 
-Current status: the shared Fader simulation, always-visible exception policy, and data-only unit-frame preview path are implemented. Phase 3 remains in progress.
+Current status: shared Fader simulation, data-only unit-frame/cast-bar/action-bar/cooldown/nameplate/raid preview paths, and always-visible exceptions are implemented. Phase 3 remains in progress until live combat/secure-frame validation is complete.
 
 Deliverables:
 

@@ -409,7 +409,7 @@ local function PrintHelp()
   HL.Print("  /hl dim - Toggle manual Dim/Fog atmosphere filter")
   HL.Print("  /hl torch [set|clear] [itemID] - Configure Night Watch Torch override")
   HL.Print("  /hl test <rain|snow|sandstorm|blight|night|day|dawn|dusk|indoors|submerged|clear> - Simulate atmosphere")
-  HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Simulate fader state")
+  HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Preview representative HUD data")
   HL.Print("  /hl test biome <biomeId> - Simulate a biome (e.g. lush_forest, alpine_snow, blighted_undead)")
   HL.Print("  /hl probe - Inspect WoW: Forever 1.60.1 client APIs & save results")
   HL.Print("  /hl pill - Toggle draggable debug pill")
@@ -779,6 +779,27 @@ local function HandleSlashCommand(input)
   if cmd == "reset" then
     if HL.Weather and HL.Weather.SetSimulation then
       HL.Weather:SetSimulation("clear")
+    end
+    if HL.Fader and HL.Fader.SetSimulation then
+      HL.Fader:SetSimulation("off")
+    end
+    if HL.UnitFrames and HL.UnitFrames.SetPreview then
+      HL.UnitFrames:SetPreview(false)
+    end
+    if HL.CastBar and HL.CastBar.SetPreview then
+      HL.CastBar:SetPreview(false)
+    end
+    if HL.ActionBars and HL.ActionBars.SetPreview then
+      HL.ActionBars:SetPreview(false)
+    end
+    if HL.Cooldowns and HL.Cooldowns.SetPreview then
+      HL.Cooldowns:SetPreview(false)
+    end
+    if HL.Nameplates and HL.Nameplates.SetPreview then
+      HL.Nameplates:SetPreview(false)
+    end
+    if HL.RaidFrames and HL.RaidFrames.SetPreview then
+      HL.RaidFrames:SetPreview(false)
     end
     if arg1 == "positions" then
       if HL.Mover and HL.Mover.ResetAll then
