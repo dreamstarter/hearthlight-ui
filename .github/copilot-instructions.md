@@ -37,7 +37,7 @@ Every Lua file in `HearthlightUI.toc` must exist. Add new runtime Lua files to t
 python .tools/guardrails.py
 ```
 
-This compiles every runtime Lua file with Lua 5.1, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration. Run the guardrail tests with `python .tools/tests/test_guardrails.py`.
+This compiles every runtime Lua file with Lua 5.1, enforces the 200-local/60-upvalue limits, verifies TOC paths, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration. Run the guardrail tests with `python .tools/tests/test_guardrails.py`.
 
 ### Headless tests
 
@@ -55,7 +55,7 @@ The current suite contains a focused `Fader` spec and WoW API mock. Add specs un
 
 ### Build/package
 
-There is no local build command. The documented release dry-run uses BigWigsMods/packager with `ARGS: "-d -z"` and requires `.pkgmeta`; neither `.pkgmeta` nor `.github/workflows/` exists in the current checkout. Do not claim packaging succeeds until those files and the packager tool are present.
+There is no local build command. `.pkgmeta` defines the addon-only package, and `.github/workflows/ci.yml` runs BigWigsMods/packager with `ARGS: "-d -z"` for the release dry-run. `.github/workflows/release.yml` runs the CI gate before publishing tags.
 
 ### In-game verification
 

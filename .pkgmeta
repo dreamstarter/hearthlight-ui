@@ -1,0 +1,18 @@
+package-as: HearthlightUI
+enable-nolib-creation: no
+
+move-folders:
+  HearthlightUI: HearthlightUI
+
+ignore:
+  - .agents
+  - .github
+  - .tools
+  - .vscode
+  - docs
+  - tests
+  - AGENTS.md
+  - .gitignore
+  - .luacheckrc
+  - .token-counter
+  - .wowluarc.json

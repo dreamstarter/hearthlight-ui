@@ -30,6 +30,35 @@ class GuardrailTests(unittest.TestCase):
             self.assertEqual(GUARDRAILS.check_compile([valid], luac), [])
             self.assertTrue(GUARDRAILS.check_compile([invalid], luac))
 
+    def test_local_and_upvalue_limits_are_enforced(self) -> None:
+        listing = "\n".join(
+            [
+                "main <limits.lua:0,0> (1 instruction, 4 bytes at 0)",
+                "0 params, 2 upvalues, 2 stacks, 201 locals",
+                "function <limits.lua:1,2> (1 instruction, 4 bytes at 0)",
+                "0 params, 61 upvalues, 2 stacks, 1 locals",
+            ]
+        )
+        errors = GUARDRAILS.check_limit_listing(Path("limits.lua"), listing)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("201 locals", errors[0])
+        self.assertIn("61 upvalues", errors[1])
+
+    def test_toc_requires_existing_and_listed_runtime_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "Core").mkdir()
+            (root / "Core" / "Init.lua").write_text("", encoding="utf-8")
+            (root / "Core" / "Extra.lua").write_text("", encoding="utf-8")
+            (root / "HearthlightUI.toc").write_text(
+                "Core\\Init.lua\nCore\\Missing.lua\n",
+                encoding="utf-8",
+            )
+            errors = GUARDRAILS.check_toc(root)
+            self.assertEqual(len(errors), 2)
+            self.assertTrue(any("Missing.lua" in error for error in errors))
+            self.assertTrue(any("Extra.lua" in error for error in errors))
+
     def test_deprecated_globals_allow_c_api_and_documented_exception(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = self.write_lua(

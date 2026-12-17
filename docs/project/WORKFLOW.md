@@ -73,7 +73,7 @@ Run the repository guardrails with:
 python .tools/guardrails.py
 ```
 
-The guardrails compile every runtime Lua file with Lua 5.1, block known deprecated globals, and reject raw `PLAYER_REGEN_ENABLED` registration.
+The guardrails compile every runtime Lua file with Lua 5.1, enforce the 200-local/60-upvalue limits, verify TOC entries, block known deprecated globals, and reject raw `PLAYER_REGEN_ENABLED` registration.
 
 Run one spec with:
 
@@ -93,7 +93,7 @@ python .tools/tests/test_guardrails.py
 
 1. **Pull Requests & `main` Pushes (`.github/workflows/ci.yml`):**
    * Installs Lua 5.1, `luacheck`, and `busted`.
-   * Runs `luacheck`, TOC integrity verification, and `busted` unit tests.
+   * Runs `luacheck`, repository guardrails/TOC integrity, guardrail unit tests, and `busted` unit tests.
    * Runs `BigWigsMods/packager@v2` in dry-run mode (`ARGS: "-d -z"`) to verify `.pkgmeta` excludes all non-addon files.
 2. **Tag Releases (`.github/workflows/release.yml`):**
    * Re-runs the CI gate job first; if green, executes `BigWigsMods/packager@v2` with `CF_API_KEY` and `GITHUB_TOKEN`.

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.1"
+
+      - name: Install LuaRocks
+        uses: leafo/gh-actions-luarocks@v4
+
+      - name: Install Lua tooling
+        run: luarocks install luacheck && luarocks install busted
+
+      - name: Lint Lua 5.1
+        run: luacheck HearthlightUI --no-color -q
+
+      - name: Run repository guardrails
+        run: python .tools/guardrails.py
+
+      - name: Run guardrail tests
+        run: python .tools/tests/test_guardrails.py
+
+      - name: Run unit tests
+        run: busted --lua=lua5.1 --output=plainTerminal tests
+
+      - name: Packager dry-run
+        uses: BigWigsMods/packager@v2
+        env:
+          ARGS: "-d -z"

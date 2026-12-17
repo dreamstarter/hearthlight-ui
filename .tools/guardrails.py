@@ -46,6 +46,9 @@ DEPRECATED_GLOBALS = {
     "GetTradeSkillTools",
 }
 
+MAX_LOCALS = 200
+MAX_UPVALUES = 60
+
 ALLOW_RE = re.compile(
     r"guardrails-allow:\s*(?P<check>[\w-]+)\s+by\s+[^:]+:\s*\S"
 )
@@ -178,6 +181,70 @@ def check_compile(files: list[Path], luac: str) -> list[str]:
     return errors
 
 
+def parse_luac_limits(output: str) -> list[tuple[str, int, int]]:
+    """Return (function name, local count, upvalue count) from luac listing."""
+    entries = []
+    function_name = None
+    header = re.compile(r"^\s*(?:function|main)\s+<(.+?)>")
+    stats = re.compile(
+        r"^\s*\d+\s+params,\s*(\d+)\s+upvalues,\s*"
+        r"\d+\s+stacks,\s*(\d+)\s+locals"
+    )
+    for line in output.splitlines():
+        match = header.match(line)
+        if match:
+            function_name = match.group(1)
+            continue
+        match = stats.match(line)
+        if match and function_name:
+            entries.append(
+                (function_name, int(match.group(2)), int(match.group(1)))
+            )
+            function_name = None
+    return entries
+
+
+def check_limit_listing(path: Path, output: str) -> list[str]:
+    errors = []
+    entries = parse_luac_limits(output)
+    if not entries:
+        return [f"{path}: cannot parse Lua 5.1 local/upvalue listing"]
+    for function_name, local_count, upvalue_count in entries:
+        if local_count > MAX_LOCALS:
+            errors.append(
+                f"{path}: {function_name} has {local_count} locals "
+                f"(limit {MAX_LOCALS})"
+            )
+        if upvalue_count > MAX_UPVALUES:
+            errors.append(
+                f"{path}: {function_name} has {upvalue_count} upvalues "
+                f"(limit {MAX_UPVALUES})"
+            )
+    return errors
+
+
+def check_limits(files: list[Path], luac: str) -> list[str]:
+    errors = []
+    for path in files:
+        try:
+            result = subprocess.run(
+                [luac, "-l", "-p", str(path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            errors.append(f"{path}: cannot inspect Lua 5.1 limits: {error}")
+            continue
+        if result.returncode != 0:
+            message = (result.stderr or result.stdout).strip()
+            errors.append(f"{path}: cannot inspect Lua 5.1 limits: {message}")
+            continue
+        errors.extend(check_limit_listing(path, result.stdout))
+    return errors
+
+
 def check_deprecated_globals(files: list[Path]) -> list[str]:
     errors = []
     names = "|".join(re.escape(name) for name in sorted(DEPRECATED_GLOBALS))
@@ -238,6 +305,43 @@ def lua_files(root: Path) -> list[Path]:
     return sorted(path for path in root.rglob("*.lua") if path.is_file())
 
 
+def check_toc(root: Path) -> list[str]:
+    errors = []
+    toc = root / "HearthlightUI.toc"
+    if not toc.is_file():
+        return [f"{toc}: TOC file not found"]
+
+    listed = set()
+    duplicates = set()
+    for line_number, line in enumerate(
+        toc.read_text(encoding="utf-8").splitlines(), 1
+    ):
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        entry = entry.split()[0]
+        if not entry.lower().endswith(".lua"):
+            continue
+        normalized = entry.replace("\\", "/")
+        if normalized in listed:
+            duplicates.add(normalized)
+        listed.add(normalized)
+        path = root.joinpath(*normalized.split("/"))
+        if not path.is_file():
+            errors.append(
+                f"{toc}:{line_number}: missing Lua file {entry}"
+            )
+
+    for duplicate in sorted(duplicates):
+        errors.append(f"{toc}: duplicate Lua entry {duplicate}")
+
+    for path in lua_files(root):
+        relative = path.relative_to(root).as_posix()
+        if relative not in listed:
+            errors.append(f"{toc}: runtime Lua file not listed: {relative}")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -264,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
         errors.append(problem)
     else:
         errors.extend(check_compile(files, luac))
+        errors.extend(check_limits(files, luac))
+    errors.extend(check_toc(root))
     errors.extend(check_deprecated_globals(files))
     errors.extend(check_combat_deferral(files))
 

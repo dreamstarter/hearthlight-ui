@@ -23,11 +23,11 @@ This is a functional synthesis, not a source-port plan. Hearthlight UI remains p
 
 ### Important gaps
 
-- The current checkout now has `.luacheckrc`, `tests/mocks/wow_api.lua`, and a focused `tests/fader_spec.lua`. It still has no `.pkgmeta` or `.github/workflows/`.
+- The current checkout has `.luacheckrc`, `tests/mocks/wow_api.lua`, focused Busted specs, `.pkgmeta`, and CI/release workflows.
 - `UI/Config.lua` has categorized pages but no global settings search or prebuilt option index.
 - `Core/Mover.lua` lacks keyboard nudging, alignment guides, overlap cycling, pixel-precise controls, and reusable element registration beyond the current frame list.
 - Profile switching currently updates the saved settings table and notifies modules. Module-specific `OnProfileApplied` refresh hooks still need completion for every feature module.
-- `.tools/guardrails.py` now compiles runtime Lua files with Lua 5.1, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration. Local/upvalue-limit checks remain a future Phase 0 task.
+- `.tools/guardrails.py` compiles runtime Lua files with Lua 5.1, enforces 200-local/60-upvalue limits, verifies TOC entries, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration.
 - `Modules/Skinning.lua`, `Modules/DataBar.lua`, `Modules/Travel.lua`, and `Modules/Bags.lua` are planned in the blueprint but are not present.
 - The current weather simulator changes atmosphere state but does not provide Poulpix-style sample combat/unit/action-bar data for editor testing.
 - The current Config and Mover APIs still need module-owned option builders and movable-element metadata to be migrated to the new public registration entry points.
@@ -73,8 +73,8 @@ Deliverables:
 - Add `.luacheckrc` for Lua 5.1, verified 1.60.1 globals, `HearthlightDB`, and `HearthlightCharDB`.
 - Add `tests/` with Lua 5.1 Busted mocks and focused specs for `Biomes`, `ThemeEngine`, `Events`, `Fader`, `Profiles`, and `Mover`.
 - Maintain `.tools/guardrails.py`, which:
-  - compiles every changed Lua file with Lua 5.1;
-  - checks the Lua 5.1 200-local and 60-upvalue limits (future enhancement);
+  - compiles every runtime Lua file with Lua 5.1;
+  - checks the Lua 5.1 200-local and 60-upvalue limits;
   - blocks known deprecated 1.60.1 globals;
   - rejects raw protected mutation/deferral patterns;
   - verifies every TOC Lua path exists.
