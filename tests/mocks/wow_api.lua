@@ -88,6 +88,9 @@ function M.reset(overrides)
   _G.CreateFrame = function()
     return NewFrame()
   end
+  _G.GetTime = function()
+    return 100
+  end
 
   return state
 end

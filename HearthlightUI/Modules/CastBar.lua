@@ -16,6 +16,7 @@ local utilityContainer = nil
 local gcdBar = nil
 local swingBar = nil
 local tickBar = nil
+local previewActive = false
 
 local playerCastSentTime = {}
 local playerGUID = nil
@@ -221,7 +222,16 @@ local function OnCastUpdate(_, elapsed)
       local dur = math.max(0.01, s.endTime - s.startTime)
       local progress
       local remaining
-      if s.channeling then
+      if previewActive and s.preview then
+        local cycle = (now - s.startTime) % dur
+        if s.channeling then
+          remaining = dur - cycle
+          progress = remaining
+        else
+          remaining = dur - cycle
+          progress = cycle
+        end
+      elseif s.channeling then
         remaining = math.max(0, s.endTime - now)
         progress = remaining
       else
@@ -239,7 +249,7 @@ local function OnCastUpdate(_, elapsed)
       frame.spark:SetPoint("CENTER", frame.statusBar, "LEFT", sbW * pct, 0)
       frame.spark:Show()
 
-      if now >= s.endTime then
+      if not (previewActive and s.preview) and now >= s.endTime then
         s.casting = false
         s.channeling = false
         s.fadingOut = true
@@ -269,7 +279,13 @@ local function OnCastUpdate(_, elapsed)
     if b and b.state.active then
       local st = b.state
       local elapsedBar = now - st.startTime
-      if elapsedBar >= st.duration then
+      if previewActive and st.preview then
+        anyActive = true
+        local cycle = elapsedBar % st.duration
+        local val = st.reverse and (st.duration - cycle) or cycle
+        b:SetMinMaxValues(0, st.duration)
+        b:SetValue(val)
+      elseif elapsedBar >= st.duration then
         st.active = false
         b:Hide()
         utilChanged = true
@@ -300,6 +316,9 @@ local function EnsureDriver()
 end
 
 local function StartCastFromUnit(unit, isChannel)
+  if previewActive then
+    return
+  end
   local frame = bars[unit]
   if not frame then
     return
@@ -418,6 +437,9 @@ local function StopCast(unit, isFailure, reasonText)
 end
 
 local function TriggerGCD()
+  if previewActive then
+    return
+  end
   local cfg = HL.db and HL.db.castBar
   if not gcdBar or not (cfg and cfg.showGCD) then
     return
@@ -445,6 +467,9 @@ local function TriggerGCD()
 end
 
 local function TriggerSwing()
+  if previewActive then
+    return
+  end
   local cfg = HL.db and HL.db.castBar
   if not swingBar or not (cfg and cfg.showSwing) or not UnitAttackSpeed then
     return
@@ -462,6 +487,9 @@ local function TriggerSwing()
 end
 
 local function TriggerTick()
+  if previewActive then
+    return
+  end
   local cfg = HL.db and HL.db.castBar
   if not tickBar or not (cfg and cfg.showTick) then
     return
@@ -475,12 +503,95 @@ local function TriggerTick()
   EnsureDriver()
 end
 
+function CastBar:SetPreview(enabled)
+  previewActive = not not enabled
+  if previewActive then
+    local now = GetTime()
+    local playerFrame = bars.player
+    local targetFrame = bars.target
+
+    if playerFrame then
+      local s = playerFrame.state
+      s.casting = true
+      s.channeling = false
+      s.fadingOut = false
+      s.preview = true
+      s.startTime = now
+      s.endTime = now + 4.0
+      playerFrame.spellText:SetText("Hearthlight Bolt")
+      playerFrame.timeText:SetText("4.0")
+      playerFrame.icon:SetTexture(134400)
+      playerFrame.statusBar:SetStatusBarColor(0.86, 0.66, 0.28, 1)
+      playerFrame:SetAlpha(1)
+      playerFrame:Show()
+    end
+
+    if targetFrame then
+      local s = targetFrame.state
+      s.casting = false
+      s.channeling = true
+      s.fadingOut = false
+      s.preview = true
+      s.startTime = now
+      s.endTime = now + 3.5
+      targetFrame.spellText:SetText("Dreadfang Channel")
+      targetFrame.timeText:SetText("3.5")
+      targetFrame.icon:SetTexture(134400)
+      targetFrame.statusBar:SetStatusBarColor(0.86, 0.66, 0.28, 1)
+      targetFrame:SetAlpha(1)
+      targetFrame:Show()
+    end
+
+    local utilList = {
+      { bar = gcdBar, duration = 1.5, reverse = false },
+      { bar = swingBar, duration = 2.5, reverse = true },
+      { bar = tickBar, duration = 2.0, reverse = false },
+    }
+    for i = 1, #utilList do
+      local item = utilList[i]
+      local bar = item.bar
+      if bar then
+        bar.state.active = true
+        bar.state.preview = true
+        bar.state.startTime = now
+        bar.state.duration = item.duration
+        bar.state.reverse = item.reverse
+        bar:Show()
+      end
+    end
+    LayoutUtilityContainer()
+    EnsureDriver()
+  else
+    for _, frame in pairs(bars) do
+      frame.state.casting = false
+      frame.state.channeling = false
+      frame.state.fadingOut = false
+      frame.state.preview = false
+      frame:Hide()
+    end
+    local utilList = { gcdBar, swingBar, tickBar }
+    for i = 1, #utilList do
+      local bar = utilList[i]
+      if bar then
+        bar.state.active = false
+        bar.state.preview = false
+        bar:Hide()
+      end
+    end
+    LayoutUtilityContainer()
+  end
+  return previewActive
+end
+
+function CastBar:IsPreviewActive()
+  return previewActive
+end
+
 function CastBar:OnEnable()
   local cfg = HL.db and HL.db.castBar
   if not cfg or not cfg.enabled then
     return
   end
-
   HL.SafeCombatCall("HL_HideBlizzCastBars", HideBlizzardCastBars)
   if UnitGUID then
     playerGUID = UnitGUID("player")
