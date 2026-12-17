@@ -3,6 +3,9 @@ local _, HL = ...
 local Mover = HL:RegisterModule("Mover", {})
 
 local GRID_SIZE = 4
+local PIXEL_COARSE_STEP = 10
+local GRID_COARSE_STEP = 16
+local ALIGNMENT_THRESHOLD = 8
 
 local LAYOUT_PRESETS = {
   explorer = {
@@ -50,12 +53,141 @@ local registeredOrder = {}
 local overlays = {}
 local toolbar = nil
 local editMode = false
+local selectedId = nil
+local pixelMode = false
+local guideVertical = nil
+local guideHorizontal = nil
 
 local function RoundToGrid(val, snap)
   if not snap then
     return math.floor(val + 0.5)
   end
   return math.floor((val / GRID_SIZE) + 0.5) * GRID_SIZE
+end
+
+local function RoundForMode(val, snap)
+  if snap == false then
+    return math.floor(val + 0.5)
+  end
+  if pixelMode then
+    return math.floor(val + 0.5)
+  end
+  return RoundToGrid(val, true)
+end
+
+local function SetSelected(id)
+  if selectedId and overlays[selectedId] then
+    overlays[selectedId].borderTex:SetVertexColor(0.32, 0.72, 0.96, 0.25)
+  end
+  selectedId = id
+  if selectedId and overlays[selectedId] then
+    overlays[selectedId].borderTex:SetVertexColor(0.96, 0.72, 0.32, 0.90)
+  end
+end
+
+local function HideGuides()
+  if guideVertical then
+    guideVertical:Hide()
+  end
+  if guideHorizontal then
+    guideHorizontal:Hide()
+  end
+end
+
+local function EnsureGuides()
+  if not guideVertical then
+    guideVertical = _G.UIParent:CreateTexture(nil, "TOOLTIP")
+    guideVertical:SetTexture("Interface\\Buttons\\WHITE8x8")
+    guideVertical:SetVertexColor(0.96, 0.72, 0.32, 0.90)
+    guideVertical:SetWidth(1)
+    guideVertical:SetHeight(_G.UIParent:GetHeight())
+    guideVertical:Hide()
+  end
+  if not guideHorizontal then
+    guideHorizontal = _G.UIParent:CreateTexture(nil, "TOOLTIP")
+    guideHorizontal:SetTexture("Interface\\Buttons\\WHITE8x8")
+    guideHorizontal:SetVertexColor(0.96, 0.72, 0.32, 0.90)
+    guideHorizontal:SetHeight(1)
+    guideHorizontal:SetWidth(_G.UIParent:GetWidth())
+    guideHorizontal:Hide()
+  end
+end
+
+local function UpdateAlignmentGuides(overlay)
+  local cx, cy = overlay:GetCenter()
+  local screenW, screenH = _G.UIParent:GetWidth(), _G.UIParent:GetHeight()
+  if not cx or not cy or not screenW or not screenH then
+    HideGuides()
+    return
+  end
+
+  local alignX, alignY
+  local bestX, bestY = ALIGNMENT_THRESHOLD + 1, ALIGNMENT_THRESHOLD + 1
+  local targets = {
+    { x = screenW * 0.5, y = screenH * 0.5 },
+  }
+
+  for i = 1, #registeredOrder do
+    local id = registeredOrder[i]
+    if id ~= overlay._moverId and overlays[id] then
+      local tx, ty = overlays[id]:GetCenter()
+      if tx and ty then
+        targets[#targets + 1] = { x = tx, y = ty }
+      end
+    end
+  end
+
+  for i = 1, #targets do
+    local target = targets[i]
+    local dx = math.abs(cx - target.x)
+    local dy = math.abs(cy - target.y)
+    if dx <= ALIGNMENT_THRESHOLD and dx < bestX then
+      bestX = dx
+      alignX = target.x
+    end
+    if dy <= ALIGNMENT_THRESHOLD and dy < bestY then
+      bestY = dy
+      alignY = target.y
+    end
+  end
+
+  overlay._alignX = alignX
+  overlay._alignY = alignY
+  EnsureGuides()
+  if alignX then
+    guideVertical:ClearAllPoints()
+    guideVertical:SetPoint("TOP", _G.UIParent, "TOP", alignX - screenW * 0.5, 0)
+    guideVertical:Show()
+  else
+    guideVertical:Hide()
+  end
+  if alignY then
+    guideHorizontal:ClearAllPoints()
+    guideHorizontal:SetPoint("LEFT", _G.UIParent, "LEFT", 0, alignY - screenH * 0.5)
+    guideHorizontal:Show()
+  else
+    guideHorizontal:Hide()
+  end
+end
+
+local function ApplyAlignmentSnap(overlay)
+  local alignX, alignY = overlay._alignX, overlay._alignY
+  if not alignX and not alignY then
+    return
+  end
+  local cx, cy = overlay:GetCenter()
+  local screenW, screenH = _G.UIParent:GetWidth(), _G.UIParent:GetHeight()
+  if not cx or not cy or not screenW or not screenH then
+    return
+  end
+  overlay:ClearAllPoints()
+  overlay:SetPoint(
+    "CENTER",
+    _G.UIParent,
+    "CENTER",
+    (alignX or cx) - screenW * 0.5,
+    (alignY or cy) - screenH * 0.5
+  )
 end
 
 local function GetPresetPosition(id, presetName)
@@ -120,7 +252,7 @@ local function ComputeQuadrantAnchor(overlay, snap)
     point = vZone .. hZone
   end
 
-  return point, point, RoundToGrid(xOffset, snap), RoundToGrid(yOffset, snap)
+  return point, point, RoundForMode(xOffset, snap), RoundForMode(yOffset, snap)
 end
 
 local function SyncOverlayToFrame(id)
@@ -170,8 +302,10 @@ local function EnsureOverlay(id)
   text:SetText((entry and entry.label) or id)
   text:SetTextColor(1.0, 0.92, 0.68, 1.0)
   overlay.labelText = text
+  overlay._moverId = id
 
   overlay:SetScript("OnDragStart", function(self)
+    SetSelected(id)
     self._dragging = true
     self:StartMoving()
   end)
@@ -179,6 +313,8 @@ local function EnsureOverlay(id)
   overlay:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     self._dragging = false
+    ApplyAlignmentSnap(self)
+    HideGuides()
     local snap = not (IsShiftKeyDown and IsShiftKeyDown())
     local point, relativePoint, x, y = ComputeQuadrantAnchor(self, snap)
     local pos = { point = point, relativePoint = relativePoint, x = x, y = y }
@@ -191,6 +327,23 @@ local function EnsureOverlay(id)
     Mover:ApplyPosition(id)
   end)
 
+  overlay:SetScript("OnUpdate", function(self)
+    if self._dragging then
+      UpdateAlignmentGuides(self)
+    end
+  end)
+
+  overlay:SetScript("OnMouseDown", function(self)
+    SetSelected(id)
+  end)
+
+  overlay:SetScript("OnKeyDown", function(self, key)
+    local handled = Mover:HandleKeyDown(key)
+    if self.SetPropagateKeyboardInput then
+      self:SetPropagateKeyboardInput(not handled)
+    end
+  end)
+
   overlay:SetScript("OnMouseUp", function(self, button)
     if button == "RightButton" and not self._dragging then
       Mover:ResetElement(id)
@@ -198,6 +351,7 @@ local function EnsureOverlay(id)
   end)
 
   overlay:SetScript("OnEnter", function(self)
+    SetSelected(id)
     self.bgTex:SetVertexColor(0.20, 0.45, 0.68, 0.60)
     if _G.GameTooltip then
       _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -205,6 +359,7 @@ local function EnsureOverlay(id)
       local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
       _G.GameTooltip:AddLine(string.format("%s (%d, %d)", pos.point or "CENTER", pos.x or 0, pos.y or 0), 0.85, 0.85, 0.85)
       _G.GameTooltip:AddLine("Left-Drag: Move (Hold Shift to disable 4px snap)", 1, 1, 1)
+      _G.GameTooltip:AddLine("Arrow Keys: Nudge (Hold Shift for coarse movement)", 1, 1, 1)
       _G.GameTooltip:AddLine("Right-Click: Reset to layout default", 0.7, 0.9, 1)
       _G.GameTooltip:Show()
     end
@@ -219,6 +374,9 @@ local function EnsureOverlay(id)
 
   overlay:Hide()
   overlays[id] = overlay
+  if overlay.EnableKeyboard then
+    overlay:EnableKeyboard(true)
+  end
   return overlay
 end
 
@@ -247,7 +405,7 @@ local function EnsureToolbar()
   end
 
   local bar = HL.CreateBackdropFrame("Frame", "HearthlightMoverBar", _G.UIParent)
-  bar:SetSize(520, 62)
+  bar:SetSize(700, 62)
   bar:SetPoint("TOP", _G.UIParent, "TOP", 0, -28)
   bar:SetFrameStrata("DIALOG")
   bar:SetFrameLevel(30)
@@ -291,6 +449,17 @@ local function EnsureToolbar()
   end)
   settingsBtn:SetPoint("LEFT", lockBtn, "RIGHT", 8, 0)
 
+  local snapBtn = CreateToolbarButton(bar, 80, "Grid: 4px", function()
+    Mover:SetPixelMode(not pixelMode)
+  end)
+  snapBtn:SetPoint("LEFT", settingsBtn, "RIGHT", 8, 0)
+  bar.snapBtn = snapBtn
+
+  local cycleBtn = CreateToolbarButton(bar, 96, "Cycle Overlap", function()
+    Mover:CycleOverlap()
+  end)
+  cycleBtn:SetPoint("LEFT", snapBtn, "RIGHT", 8, 0)
+
   if HL.Theme then
     HL.Theme:RegisterFrame(bar, "panel", function(f, tokens)
       f.titleText:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
@@ -299,7 +468,126 @@ local function EnsureToolbar()
 
   bar:Hide()
   toolbar = bar
+  Mover:_UpdateToolbarMode()
   return bar
+end
+
+function Mover:SelectElement(id)
+  if id and registered[id] then
+    SetSelected(id)
+    return true
+  end
+  return false
+end
+
+function Mover:_UpdateToolbarMode()
+  if toolbar and toolbar.snapBtn then
+    toolbar.snapBtn.text:SetText(pixelMode and "Pixel: 1px" or "Grid: 4px")
+  end
+end
+
+function Mover:SetPixelMode(enabled)
+  pixelMode = not not enabled
+  if HL.db then
+    HL.db.editor = HL.db.editor or {}
+    HL.db.editor.pixelMode = pixelMode
+  end
+  self:_UpdateToolbarMode()
+end
+
+function Mover:NudgeElement(id, dx, dy)
+  local entry = registered[id]
+  if not entry then
+    return false
+  end
+  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  local step = (IsShiftKeyDown and IsShiftKeyDown())
+    and (pixelMode and PIXEL_COARSE_STEP or GRID_COARSE_STEP)
+    or (pixelMode and 1 or GRID_SIZE)
+  local x = RoundForMode((pos.x or 0) + (dx or 0) * step)
+  local y = RoundForMode((pos.y or 0) + (dy or 0) * step)
+  local nextPos = {
+    point = pos.point or "CENTER",
+    relativePoint = pos.relativePoint or pos.point or "CENTER",
+    x = x,
+    y = y,
+  }
+  if HL.db then
+    HL.db.positions = HL.db.positions or {}
+    HL.db.positions[id] = nextPos
+  end
+  self:ApplyPosition(id)
+  if overlays[id] and editMode then
+    SyncOverlayToFrame(id)
+  end
+  return true
+end
+
+function Mover:HandleKeyDown(key)
+  if not editMode or not selectedId then
+    return false
+  end
+  local dx, dy
+  if key == "LEFT" then
+    dx, dy = -1, 0
+  elseif key == "RIGHT" then
+    dx, dy = 1, 0
+  elseif key == "UP" then
+    dx, dy = 0, 1
+  elseif key == "DOWN" then
+    dx, dy = 0, -1
+  else
+    return false
+  end
+  return self:NudgeElement(selectedId, dx, dy)
+end
+
+function Mover:CycleOverlap()
+  if not selectedId or not overlays[selectedId] then
+    return false
+  end
+  local selected = overlays[selectedId]
+  local left, right = selected:GetLeft(), selected:GetRight()
+  local top, bottom = selected:GetTop(), selected:GetBottom()
+  if not left or not right or not top or not bottom then
+    return false
+  end
+
+  local candidates = {}
+  for i = 1, #registeredOrder do
+    local id = registeredOrder[i]
+    local overlay = overlays[id]
+    if overlay then
+      local otherLeft, otherRight = overlay:GetLeft(), overlay:GetRight()
+      local otherTop, otherBottom = overlay:GetTop(), overlay:GetBottom()
+      if otherLeft and otherRight and otherTop and otherBottom
+        and left < otherRight and right > otherLeft
+        and bottom < otherTop and top > otherBottom then
+        candidates[#candidates + 1] = id
+      end
+    end
+  end
+  if #candidates < 2 then
+    HL.Print("No overlapping movers to cycle.")
+    return false
+  end
+
+  local currentIndex = 1
+  for i = 1, #candidates do
+    if candidates[i] == selectedId then
+      currentIndex = i
+      break
+    end
+  end
+  local nextIndex = (currentIndex % #candidates) + 1
+  local nextId = candidates[nextIndex]
+  for i = 1, #candidates do
+    overlays[candidates[i]]:SetFrameLevel(20)
+  end
+  overlays[nextId]:SetFrameLevel(21)
+  SetSelected(nextId)
+  HL.Print("Overlap cycle: " .. (registered[nextId].label or nextId))
+  return true
 end
 
 function Mover:Register(id, frame, label, customDefaults)
@@ -394,8 +682,12 @@ function Mover:SetEditMode(enabled)
       SyncOverlayToFrame(id)
       ov:Show()
     end
+    if not selectedId and registeredOrder[1] then
+      SetSelected(registeredOrder[1])
+    end
     HL.Print("Edit Mode |cFF88EE88unlocked|r. Drag frames to reposition; right-click to reset.")
   else
+    HideGuides()
     if toolbar then
       toolbar:Hide()
     end
@@ -430,6 +722,20 @@ function Mover:OnInitialize()
         if HL.Fader and HL.Fader.Evaluate then
           HL.Fader:Evaluate()
         end
+        if _G.UIParent and _G.UIParent.EnableKeyboard then
+          _G.UIParent:EnableKeyboard(true)
+        end
+        if _G.UIParent and _G.UIParent.HookScript then
+          _G.UIParent:HookScript("OnKeyDown", function(_, key)
+            local handled = Mover:HandleKeyDown(key)
+            if _G.UIParent.SetPropagateKeyboardInput then
+              _G.UIParent:SetPropagateKeyboardInput(not handled)
+            end
+          end)
+        end
+        if HL.db and HL.db.editor then
+          self:SetPixelMode(HL.db.editor.pixelMode)
+        end
       end
 
     end)
@@ -437,5 +743,8 @@ function Mover:OnInitialize()
 end
 
 function Mover:OnProfileApplied()
+  if HL.db and HL.db.editor then
+    self:SetPixelMode(HL.db.editor.pixelMode)
+  end
   self:ApplyLayout(HL.db and HL.db.layout or "explorer", false)
 end

@@ -33,6 +33,9 @@ local DEFAULTS_DB = {
   fantasySkin = "parchment",
   density = "light",
   layout = "explorer",
+  editor = {
+    pixelMode = false,
+  },
   atmosphere = {
     enabled = true,
     intensity = 1.0,
