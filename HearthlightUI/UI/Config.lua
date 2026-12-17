@@ -11,6 +11,8 @@ local activeTabIndex = 1
 local tabButtons = {}
 local tabPages = {}
 local pageRefreshes = {}
+local searchResultButtons = {}
+local RegisterOption
 
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
@@ -193,6 +195,7 @@ local function CreateCheckbox(parent, pageIdx, x, yOffset, label, tooltip, gette
 
   AddRefresh(pageIdx, Refresh)
   Refresh()
+  RegisterOption(pageIdx, label, tooltip, row)
   return yOffset - 24
 end
 
@@ -265,6 +268,7 @@ local function CreateSlider(parent, pageIdx, x, yOffset, width, label, minV, max
 
   AddRefresh(pageIdx, Refresh)
   Refresh()
+  RegisterOption(pageIdx, label, nil, wrap)
   return yOffset - 42
 end
 
@@ -286,6 +290,7 @@ local function CreateToggleGroup(parent, pageIdx, x, yOffset, label, options, ge
     end)
     btn:SetPoint("TOPLEFT", parent, "TOPLEFT", curX, btnY)
     btns[i] = { btn = btn, value = opt.value }
+    RegisterOption(pageIdx, opt.label, "Select " .. label, btn)
     curX = curX + w + 6
   end
 
@@ -307,22 +312,36 @@ end
 -- Build 8 Category Pages
 local function BuildAtmospherePage(page, idx)
   local y = CreateSectionHeader(page, -10, "Aesthetic, Layout & Atmosphere")
-  CreateToggleGroup(page, idx, 14, y, "Visual Aesthetic:", {
-    { label = "Fantasy", value = "fantasy", width = 84 },
-    { label = "Minimal", value = "minimal", width = 84 },
-  }, function() return HL.db.style end, function(v)
-    HL.db.style = v
-    if HL.Theme then HL.Theme:Refresh(true) end
-  end)
+  local styleOptions = HL.StyleCards and HL.StyleCards:GetStyleOptions()
+    or {
+      { label = "Fantasy", value = "fantasy", width = 84 },
+      { label = "Minimal", value = "minimal", width = 84 },
+    }
+  CreateToggleGroup(page, idx, 14, y, "Visual Aesthetic:", styleOptions,
+    function() return HL.db.style end, function(v)
+      if HL.StyleCards and HL.StyleCards.ApplyStyle then
+        HL.StyleCards:ApplyStyle(v)
+      else
+        HL.db.style = v
+        if HL.Theme then HL.Theme:Refresh(true) end
+      end
+    end)
 
-  y = CreateToggleGroup(page, idx, 210, y, "Fantasy Skin Pack:", {
-    { label = "Parchment", value = "parchment", width = 86 },
-    { label = "Stone", value = "stone", width = 72 },
-    { label = "Ornate", value = "ornate", width = 76 },
-  }, function() return HL.db.fantasySkin or "parchment" end, function(v)
-    HL.db.fantasySkin = v
-    if HL.Theme then HL.Theme:Refresh(true) end
-  end)
+  local skinOptions = HL.StyleCards and HL.StyleCards:GetSkinOptions()
+    or {
+      { label = "Parchment", value = "parchment", width = 86 },
+      { label = "Stone", value = "stone", width = 72 },
+      { label = "Ornate", value = "ornate", width = 76 },
+    }
+  y = CreateToggleGroup(page, idx, 210, y, "Fantasy Skin Pack:", skinOptions,
+    function() return HL.db.fantasySkin or "parchment" end, function(v)
+      if HL.StyleCards and HL.StyleCards.ApplySkin then
+        HL.StyleCards:ApplySkin(v)
+      else
+        HL.db.fantasySkin = v
+        if HL.Theme then HL.Theme:Refresh(true) end
+      end
+    end)
 
   y = CreateToggleGroup(page, idx, 14, y, "Screen Layout:", {
     { label = "Explorer Centered", value = "explorer", width = 132 },
@@ -1060,6 +1079,27 @@ local CATEGORIES = {
   { title = "Profiles & Compat", build = BuildCompatResetPage },
 }
 
+RegisterOption = function(pageIdx, label, tooltip, target)
+  if not HL.OptionsRegistry or not HL.OptionsRegistry.Register then
+    return
+  end
+  local category = CATEGORIES[pageIdx]
+  HL.OptionsRegistry:Register({
+    module = "Config",
+    page = category and category.title or "Settings",
+    pageIndex = pageIdx,
+    label = label,
+    tooltip = tooltip,
+    selector = label,
+    target = target,
+    activate = function()
+      if target and target.SetFrameLevel then
+        target:SetFrameLevel(60)
+      end
+    end,
+  })
+end
+
 local function SelectTab(idx)
   activeTabIndex = idx
   for i = 1, #CATEGORIES do
@@ -1118,6 +1158,35 @@ local function EnsureConfigFrame()
   sidebar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 14)
   sidebar:SetWidth(SIDEBAR_WIDTH)
 
+  local searchBox = CreateEditBox(sidebar, SIDEBAR_WIDTH - 16, 22, "")
+  searchBox:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 8, -8)
+  searchBox:SetScript("OnTextChanged", function(self)
+    Config:RefreshSearch(self:GetText())
+  end)
+
+  local searchResults = HL.CreateBackdropFrame("Frame", nil, sidebar)
+  searchResults:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 8, -34)
+  searchResults:SetPoint("TOPRIGHT", sidebar, "TOPRIGHT", -8, -34)
+  searchResults:SetHeight(190)
+  searchResults:SetFrameLevel(80)
+  searchResults:Hide()
+  searchResults.searchBox = searchBox
+  sidebar.searchResults = searchResults
+
+  for i = 1, 6 do
+    local btn = CreateButton(searchResults, SIDEBAR_WIDTH - 24, 24, "", function()
+      local entry = searchResultButtons[i] and searchResultButtons[i].entry
+      if entry then
+        Config:OpenOption(entry)
+      end
+    end)
+    btn:SetPoint("TOPLEFT", searchResults, "TOPLEFT", 4, -4 - (i - 1) * 30)
+    searchResultButtons[i] = {
+      button = btn,
+      entry = nil,
+    }
+  end
+
   local content = HL.CreateBackdropFrame("Frame", nil, f)
   content:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, 0)
   content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 14)
@@ -1137,7 +1206,7 @@ local function EnsureConfigFrame()
     local tb = CreateButton(sidebar, SIDEBAR_WIDTH - 16, 26, cat.title, function()
       SelectTab(i)
     end)
-    tb:SetPoint("TOP", sidebar, "TOP", 0, -10 - (i - 1) * 30)
+    tb:SetPoint("TOP", sidebar, "TOP", 0, -44 - (i - 1) * 30)
     tabButtons[i] = tb
 
     local page = CreateFrame("Frame", nil, content)
@@ -1149,6 +1218,7 @@ local function EnsureConfigFrame()
   end
 
   configFrame = f
+  f.searchResults = searchResults
   SelectTab(1)
   return f
 end
@@ -1240,9 +1310,56 @@ function Config:Show(tabIdx)
   if _G.InCombatLockdown and _G.InCombatLockdown() then
     HL.Print("Note: Opening Settings during combat; protected frame changes will queue until combat ends.")
   end
+
   local f = EnsureConfigFrame()
   SelectTab(tabIdx or activeTabIndex or 1)
   f:Show()
+end
+
+function Config:RefreshSearch(query)
+  local results = HL.OptionsRegistry and HL.OptionsRegistry.Search
+    and HL.OptionsRegistry:Search(query, 6) or {}
+  local panel = configFrame and configFrame.searchResults
+  if not panel then
+    return
+  end
+  if not query or query == "" then
+    panel:Hide()
+    return
+  end
+  if #results == 0 then
+    panel:Hide()
+    return
+  end
+
+  panel:Show()
+  for i = 1, #searchResultButtons do
+    local item = searchResultButtons[i]
+    local entry = results[i]
+    item.entry = entry
+    if entry then
+      item.button.text:SetText(entry.label)
+      item.button:Show()
+    else
+      item.button:Hide()
+    end
+  end
+end
+
+function Config:OpenOption(entry)
+  if not entry or not entry.pageIndex then
+    return false
+  end
+  local f = EnsureConfigFrame()
+  SelectTab(entry.pageIndex)
+  f:Show()
+  if f.searchResults then
+    f.searchResults:Hide()
+  end
+  if entry.activate then
+    entry.activate()
+  end
+  return true
 end
 
 function Config:Hide()

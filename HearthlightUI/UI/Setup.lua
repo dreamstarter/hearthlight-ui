@@ -171,29 +171,56 @@ local function BuildStep1(parent)
   desc:SetJustifyH("LEFT")
   desc:SetText("Hearthlight adapts dynamically to your biome, weather, and time of day. Pick your base chrome (changes apply live):")
 
-  local fantasyBtn = CreateWizardButton(p, 200, 44, "Textured Fantasy (Default)", function()
-    if HL.db then HL.db.style = "fantasy" end
-    if HL.Theme then HL.Theme:Refresh(true) end
-    RefreshAllControls()
-  end)
+  local styleCards = HL.StyleCards and HL.StyleCards:GetStyles() or {}
+  local fantasyCard = styleCards[1] or {
+    id = "fantasy",
+    title = "Textured Fantasy (Default)",
+    description = "Parchment backdrops, beveled trims, and subtle weather edge frost/rain accents.",
+  }
+  local minimalCard = styleCards[2] or {
+    id = "minimal",
+    title = "Modern Minimal",
+    description = "Clean 1px dark slate borders, crisp flat bars, and distraction-free contrast.",
+  }
+
+  local fantasyBtn
+  if HL.StyleCards and HL.StyleCards.CreateCard then
+    fantasyBtn = HL.StyleCards:CreateCard(p, 200, 44, fantasyCard, function()
+      HL.StyleCards:ApplyStyle(fantasyCard.id)
+      RefreshAllControls()
+    end)
+  else
+    fantasyBtn = CreateWizardButton(p, 200, 44, fantasyCard.title, function()
+      if HL.db then HL.db.style = fantasyCard.id end
+      if HL.Theme then HL.Theme:Refresh(true) end
+      RefreshAllControls()
+    end)
+  end
   fantasyBtn:SetPoint("TOPLEFT", p, "TOPLEFT", 28, -96)
 
-  local minimalBtn = CreateWizardButton(p, 200, 44, "Modern Minimal", function()
-    if HL.db then HL.db.style = "minimal" end
-    if HL.Theme then HL.Theme:Refresh(true) end
-    RefreshAllControls()
-  end)
+  local minimalBtn
+  if HL.StyleCards and HL.StyleCards.CreateCard then
+    minimalBtn = HL.StyleCards:CreateCard(p, 200, 44, minimalCard, function()
+      HL.StyleCards:ApplyStyle(minimalCard.id)
+      RefreshAllControls()
+    end)
+  else
+    minimalBtn = CreateWizardButton(p, 200, 44, minimalCard.title, function()
+      if HL.db then HL.db.style = minimalCard.id end
+      if HL.Theme then HL.Theme:Refresh(true) end
+      RefreshAllControls()
+    end)
+  end
   minimalBtn:SetPoint("LEFT", fantasyBtn, "RIGHT", 24, 0)
 
-  local fDesc = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  fDesc:SetPoint("TOP", fantasyBtn, "BOTTOM", 0, -8)
-  fDesc:SetWidth(200)
-  fDesc:SetText("Parchment backdrops, beveled trims, and subtle weather edge frost/rain accents.")
-
-  local mDesc = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  mDesc:SetPoint("TOP", minimalBtn, "BOTTOM", 0, -8)
-  mDesc:SetWidth(200)
-  mDesc:SetText("Clean 1px dark slate borders, crisp flat bars, and distraction-free contrast.")
+  local fDesc = fantasyBtn.description
+  if fDesc then
+    fDesc:SetPoint("TOP", fantasyBtn, "BOTTOM", 0, -8)
+  end
+  local mDesc = minimalBtn.description
+  if mDesc then
+    mDesc:SetPoint("TOP", minimalBtn, "BOTTOM", 0, -8)
+  end
 
   local currentLabel = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   currentLabel:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 20, 18)
@@ -363,6 +390,9 @@ local function FinishSetup(skipped)
   end
   if wizardFrame then
     wizardFrame:Hide()
+  end
+  if HL.Profiles and HL.Profiles.Save and HL.Profiles.GetActiveName then
+    HL.Profiles:Save(HL.Profiles:GetActiveName(), true)
   end
   if not skipped and HL.Compat and HL.Compat.ApplyEcosystemPreset then
     HL.Compat:ApplyEcosystemPreset(true)

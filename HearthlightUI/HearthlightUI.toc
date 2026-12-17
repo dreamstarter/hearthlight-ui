@@ -33,4 +33,6 @@ Modules\Nameplates.lua
 Modules\RaidFrames.lua
 Modules\SpecProfiles.lua
 UI\Setup.lua
+UI\OptionsRegistry.lua
+UI\StyleCards.lua
 UI\Config.lua

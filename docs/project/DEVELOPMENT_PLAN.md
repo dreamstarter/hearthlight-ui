@@ -127,6 +127,8 @@ Acceptance gate:
 
 Goal: make editing and configuration predictable at scale without making the core UI monolithic.
 
+Current status: the Mover editor slice, reusable options registry/search, and shared style-card API are implemented. Phase 2 remains in progress until the full acceptance gate is validated in-game.
+
 Deliverables:
 
 - Expand `Core/Mover.lua`:
