@@ -13,6 +13,7 @@ local trackedItems = {}
 local trackedItemOrder = {}
 local activeList = {}
 local tickerActive = false
+local previewActive = false
 
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
@@ -248,34 +249,47 @@ function Cooldowns:UpdateCooldowns()
   local now = (_G.GetTime and _G.GetTime()) or 0
   local list = {}
 
-  for i = 1, #trackedSpellOrder do
-    local spellID = trackedSpellOrder[i]
-    local s, d = QuerySpellCooldownSafe(spellID)
-    if s and d and s > 0 and d > 2.0 then
-      local rem = (s + d) - now
-      if rem > 0.1 then
-        list[#list + 1] = {
-          start = s,
-          duration = d,
-          remaining = rem,
-          texture = LookupSpellTexture(spellID),
-        }
+  if previewActive then
+    local durations = { 12, 18, 27, 35, 44, 58, 72, 95 }
+    for i = 1, #durations do
+      list[#list + 1] = {
+        start = now,
+        duration = durations[i],
+        remaining = durations[i],
+        texture = 134400,
+      }
+    end
+  else
+
+    for i = 1, #trackedSpellOrder do
+      local spellID = trackedSpellOrder[i]
+      local s, d = QuerySpellCooldownSafe(spellID)
+      if s and d and s > 0 and d > 2.0 then
+        local rem = (s + d) - now
+        if rem > 0.1 then
+          list[#list + 1] = {
+            start = s,
+            duration = d,
+            remaining = rem,
+            texture = LookupSpellTexture(spellID),
+          }
+        end
       end
     end
-  end
 
-  for i = 1, #trackedItemOrder do
-    local itemID = trackedItemOrder[i]
-    local s, d = QueryItemCooldownSafe(itemID)
-    if s and d and s > 0 and d > 2.0 then
-      local rem = (s + d) - now
-      if rem > 0.1 then
-        list[#list + 1] = {
-          start = s,
-          duration = d,
-          remaining = rem,
-          texture = LookupItemTexture(itemID),
-        }
+    for i = 1, #trackedItemOrder do
+      local itemID = trackedItemOrder[i]
+      local s, d = QueryItemCooldownSafe(itemID)
+      if s and d and s > 0 and d > 2.0 then
+        local rem = (s + d) - now
+        if rem > 0.1 then
+          list[#list + 1] = {
+            start = s,
+            duration = d,
+            remaining = rem,
+            texture = LookupItemTexture(itemID),
+          }
+        end
       end
     end
   end
@@ -300,6 +314,16 @@ function Cooldowns:UpdateCooldowns()
 
   LayoutCooldownSlots(shownCount)
   SyncCooldownTicker()
+end
+
+function Cooldowns:SetPreview(enabled)
+  previewActive = not not enabled
+  self:UpdateCooldowns()
+  return previewActive
+end
+
+function Cooldowns:IsPreviewActive()
+  return previewActive
 end
 
 function Cooldowns:RefreshLayout()

@@ -16,6 +16,44 @@ local function NewFrame()
     return self._alpha
   end
 
+  function frame:SetSize()
+  end
+
+  function frame:SetPoint()
+  end
+
+  function frame:SetFrameStrata()
+  end
+
+  function frame:SetFrameLevel()
+  end
+
+  function frame:EnableMouse()
+  end
+
+  function frame:SetTexture()
+  end
+
+  function frame:SetTexCoord()
+  end
+
+  function frame:SetText()
+  end
+
+  function frame:SetTextColor()
+  end
+
+  function frame:SetAllPoints()
+  end
+
+  function frame:CreateTexture()
+    return NewFrame()
+  end
+
+  function frame:CreateFontString()
+    return NewFrame()
+  end
+
   function frame:Show()
     self._shown = true
   end

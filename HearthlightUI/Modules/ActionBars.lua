@@ -27,12 +27,73 @@ local keybindCatcher = nil
 local hoveredBindButton = nil
 local hoveredBindCmd = nil
 local scanElapsed = 0
+local previewActive = false
+local previewFrame = nil
+local previewSlots = {}
 
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
     fs:SetShadowOffset(1, -1)
     fs:SetShadowColor(0, 0, 0, 0.95)
   end
+
+end
+
+local function EnsurePreviewFrame()
+  if previewFrame then
+    return previewFrame
+  end
+
+  previewFrame = HL.CreateBackdropFrame("Frame", "HearthlightActionBarPreview", _G.UIParent)
+  previewFrame:SetSize(468, 38)
+  previewFrame:SetPoint("BOTTOM", _G.UIParent, "BOTTOM", 0, 212)
+  previewFrame:SetFrameStrata("MEDIUM")
+  previewFrame:SetFrameLevel(6)
+  previewFrame:EnableMouse(false)
+  previewFrame:Hide()
+
+  local textures = {
+    135806, 136096, 136205, 135860, 136012, 135937,
+    136075, 135901, 136210, 135846, 136224, 135991,
+  }
+  for i = 1, 12 do
+    local slot = CreateFrame("Frame", nil, previewFrame)
+    slot:SetSize(34, 34)
+    slot:SetPoint("LEFT", previewFrame, "LEFT", (i - 1) * 39 + 2, 0)
+
+    local icon = slot:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(slot)
+    icon:SetTexture(textures[i])
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    slot.icon = icon
+
+    local text = slot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -2, 2)
+    text:SetText(tostring(i))
+    ApplyTextShadow(text)
+    slot.text = text
+
+    if HL.Theme and HL.Theme.RegisterFrame then
+      HL.Theme:RegisterFrame(slot, "button")
+    end
+    previewSlots[i] = slot
+  end
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(previewFrame, "panel")
+  end
+  if HL.RegisterMovable then
+    HL:RegisterMovable("actionBarPreview", previewFrame, "Action Bar Preview", {
+      point = "BOTTOM",
+      relativePoint = "BOTTOM",
+      x = 0,
+      y = 212,
+    })
+  end
+  if HL.Fader and HL.Fader.Register then
+    HL.Fader:Register("actionBarPreview", previewFrame)
+  end
+  return previewFrame
 end
 
 local function CreateEdgeBorderOverlay(btn)
@@ -250,6 +311,21 @@ function ActionBars:RefreshStyles()
       end
     end
   end
+end
+
+function ActionBars:SetPreview(enabled)
+  previewActive = not not enabled
+  local frame = EnsurePreviewFrame()
+  if previewActive then
+    frame:Show()
+  else
+    frame:Hide()
+  end
+  return previewActive
+end
+
+function ActionBars:IsPreviewActive()
+  return previewActive
 end
 
 -- Hover-to-Keybind Mode (/hl kb) using 1.60.1 GetMouseFoci()
