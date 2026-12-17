@@ -46,6 +46,27 @@ local function NewFrame()
   function frame:SetAllPoints()
   end
 
+  function frame:SetMinMaxValues()
+  end
+
+  function frame:SetValue()
+  end
+
+  function frame:SetStatusBarTexture()
+  end
+
+  function frame:SetStatusBarColor()
+  end
+
+  function frame:SetWidth()
+  end
+
+  function frame:SetHeight()
+  end
+
+  function frame:SetBlendMode()
+  end
+
   function frame:CreateTexture()
     return NewFrame()
   end

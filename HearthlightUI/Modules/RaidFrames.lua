@@ -32,6 +32,7 @@ local MOCK_CLASSES = {
 
 local raidContainer = nil
 local previewFrame = nil
+local previewActive = false
 local buttons = {}
 local rangeTickerActive = false
 
@@ -374,11 +375,7 @@ local function CreateRaidUnitButton(index)
   return btn
 end
 
-function RaidFrames:TogglePreview()
-  if _G.InCombatLockdown and _G.InCombatLockdown() then
-    HL.Print("Cannot toggle Raid Preview during combat.")
-    return
-  end
+local function EnsurePreviewFrame()
   if not previewFrame and raidContainer then
     local cfg = HL.db and HL.db.raidFrames
     local w = (cfg and cfg.width) or 76
@@ -414,16 +411,32 @@ function RaidFrames:TogglePreview()
     end
     previewFrame = p
   end
+  return previewFrame
+end
 
-  if previewFrame then
-    if previewFrame:IsShown() then
-      previewFrame:Hide()
-      HL.Print("Raid Preview |cFFEE8888hidden|r.")
+function RaidFrames:SetPreview(enabled)
+  if enabled and _G.InCombatLockdown and _G.InCombatLockdown() then
+    HL.Print("Cannot enter Raid Preview during combat.")
+    return false
+  end
+  previewActive = not not enabled
+  local frame = EnsurePreviewFrame()
+  if frame then
+    if previewActive then
+      frame:Show()
     else
-      previewFrame:Show()
-      HL.Print("Raid Preview |cFF88EE88shown|r (10 mock cells).")
+      frame:Hide()
     end
   end
+  return previewActive
+end
+
+function RaidFrames:IsPreviewActive()
+  return previewActive
+end
+
+function RaidFrames:TogglePreview()
+  self:SetPreview(not previewActive)
 end
 
 function RaidFrames:RefreshConfig()
@@ -461,6 +474,7 @@ function RaidFrames:OnInitialize()
     HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_RaidCombat", function()
       if previewFrame and previewFrame:IsShown() then
         previewFrame:Hide()
+        previewActive = false
       end
     end)
     HL.Events:Register("GROUP_ROSTER_UPDATE", "HL_RaidRoster", function()

@@ -504,6 +504,12 @@ local function HandleSlashCommand(input)
         if HL.Cooldowns and HL.Cooldowns.SetPreview then
           HL.Cooldowns:SetPreview(HL.Fader:IsSimulationActive())
         end
+        if HL.Nameplates and HL.Nameplates.SetPreview then
+          HL.Nameplates:SetPreview(HL.Fader:IsSimulationActive())
+        end
+        if HL.RaidFrames and HL.RaidFrames.SetPreview then
+          HL.RaidFrames:SetPreview(HL.Fader:IsSimulationActive())
+        end
         HL.Print("Fader simulation: |cFFFFFFFF" .. tostring(arg1 or "toggle") .. "|r")
       else
         HL.Print("Usage: /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower]")

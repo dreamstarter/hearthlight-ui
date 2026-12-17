@@ -7,6 +7,8 @@ local MAX_DEBUFFS = 4
 local plateOverlays = setmetatable({}, { __mode = "k" })
 local unitToOverlay = {}
 local activeCasters = {}
+local previewActive = false
+local previewFrame = nil
 
 local castDriver = CreateFrame("Frame")
 local castUpdating = false
@@ -16,6 +18,74 @@ local function ApplyTextShadow(fs)
     fs:SetShadowOffset(1, -1)
     fs:SetShadowColor(0, 0, 0, 0.95)
   end
+
+end
+
+local function EnsurePreviewFrame()
+  if previewFrame then
+    return previewFrame
+  end
+
+  previewFrame = HL.CreateBackdropFrame("Frame", "HearthlightNameplatePreview", _G.UIParent)
+  previewFrame:SetSize(180, 112)
+  previewFrame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 120)
+  previewFrame:SetFrameStrata("MEDIUM")
+  previewFrame:SetFrameLevel(6)
+  previewFrame:EnableMouse(false)
+  previewFrame:Hide()
+
+  local names = { "Dreadfang", "Mosswood Guardian", "Blighted Scout" }
+  local health = { 0.68, 0.91, 0.43 }
+  local colors = {
+    { 0.86, 0.24, 0.22 },
+    { 0.24, 0.76, 0.34 },
+    { 0.82, 0.54, 0.24 },
+  }
+  for i = 1, 3 do
+    local slot = HL.CreateBackdropFrame("Frame", nil, previewFrame)
+    slot:SetSize(160, 24)
+    slot:SetPoint("TOPLEFT", previewFrame, "TOPLEFT", 10, -10 - (i - 1) * 32)
+
+    local hp = CreateFrame("StatusBar", nil, slot)
+    hp:SetAllPoints(slot)
+    hp:SetMinMaxValues(0, 1)
+    hp:SetValue(health[i])
+    hp:SetStatusBarColor(colors[i][1], colors[i][2], colors[i][3], 1)
+
+    local name = slot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    name:SetPoint("CENTER", slot, "CENTER", 0, 0)
+    name:SetText(names[i])
+    ApplyTextShadow(name)
+
+    local cast = CreateFrame("StatusBar", nil, slot)
+    cast:SetSize(120, 6)
+    cast:SetPoint("TOPLEFT", slot, "BOTTOMLEFT", 20, -3)
+    cast:SetMinMaxValues(0, 1)
+    cast:SetValue(i == 1 and 0.72 or 0.35)
+    cast:SetStatusBarColor(0.86, 0.66, 0.28, 1)
+    cast:Show()
+    slot.castBar = cast
+
+    if HL.Theme and HL.Theme.RegisterFrame then
+      HL.Theme:RegisterFrame(slot, "unitframe")
+    end
+  end
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(previewFrame, "panel")
+  end
+  if HL.RegisterMovable then
+    HL:RegisterMovable("nameplatePreview", previewFrame, "Nameplate Preview", {
+      point = "CENTER",
+      relativePoint = "CENTER",
+      x = 0,
+      y = 120,
+    })
+  end
+  if HL.Fader and HL.Fader.Register then
+    HL.Fader:Register("nameplatePreview", previewFrame)
+  end
+  return previewFrame
 end
 
 local function IsFrameForbidden(f)
@@ -429,6 +499,7 @@ function Nameplates:RefreshAll()
           elseif plate.UnitFrame and not IsFrameForbidden(plate.UnitFrame) and plate.UnitFrame.unit then
             RefreshUnitPlate(plate.UnitFrame.unit)
           end
+
         end
       end
     end
@@ -436,6 +507,21 @@ function Nameplates:RefreshAll()
   for unit in pairs(unitToOverlay) do
     RefreshUnitPlate(unit)
   end
+end
+
+function Nameplates:SetPreview(enabled)
+  previewActive = not not enabled
+  local frame = EnsurePreviewFrame()
+  if previewActive then
+    frame:Show()
+  else
+    frame:Hide()
+  end
+  return previewActive
+end
+
+function Nameplates:IsPreviewActive()
+  return previewActive
 end
 
 function Nameplates:OnInitialize()
