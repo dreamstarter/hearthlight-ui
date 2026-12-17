@@ -52,6 +52,7 @@ local DEFAULTS_DB = {
     holdDuration = 1.5,
     hpThreshold = 0.99,
     powerThreshold = 0.99,
+    alwaysVisible = {},
     elements = {
       minimap = { fade = false },
       medallion = { fade = false },
@@ -408,6 +409,7 @@ local function PrintHelp()
   HL.Print("  /hl dim - Toggle manual Dim/Fog atmosphere filter")
   HL.Print("  /hl torch [set|clear] [itemID] - Configure Night Watch Torch override")
   HL.Print("  /hl test <rain|snow|sandstorm|blight|night|day|dawn|dusk|indoors|submerged|clear> - Simulate atmosphere")
+  HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Simulate fader state")
   HL.Print("  /hl test biome <biomeId> - Simulate a biome (e.g. lush_forest, alpine_snow, blighted_undead)")
   HL.Print("  /hl probe - Inspect WoW: Forever 1.60.1 client APIs & save results")
   HL.Print("  /hl pill - Toggle draggable debug pill")
@@ -482,7 +484,21 @@ local function HandleSlashCommand(input)
       HL.Print("Weather module not loaded.")
       return
     end
+
     HL.Weather:SetSimulation(arg1, arg2)
+    return
+  end
+
+  if cmd == "sim" then
+    if HL.Fader and HL.Fader.SetSimulation then
+      if HL.Fader:SetSimulation(arg1 or "toggle") then
+        HL.Print("Fader simulation: |cFFFFFFFF" .. tostring(arg1 or "toggle") .. "|r")
+      else
+        HL.Print("Usage: /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower]")
+      end
+    else
+      HL.Print("Fader module not loaded.")
+    end
     return
   end
 

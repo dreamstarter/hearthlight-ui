@@ -159,6 +159,8 @@ Acceptance gate:
 
 Goal: complete the current HUD modules and make their behavior consistent with the atmosphere pipeline.
 
+Current status: the shared Fader simulation and always-visible exception policy are implemented. Phase 3 remains in progress.
+
 Deliverables:
 
 - Extend `Core/Fader.lua` with:

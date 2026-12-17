@@ -76,4 +76,21 @@ describe("Fader", function()
     Fader:Evaluate(true)
     assert.are.equal(1, frame:GetAlpha())
   end)
+
+  it("supports shared simulation states and always-visible exceptions", function()
+    local frame = wow.frame(1)
+    Fader:Register("test", frame)
+    Fader:SetSimulation("busy")
+    assert.are.equal(1, frame:GetAlpha())
+
+    Fader:SetSimulation("idle")
+    assert.are.equal(0, frame:GetAlpha())
+
+    Fader:Register("always", frame, { alwaysVisible = true })
+    Fader:SetSimulation("busy")
+    assert.are.equal(1, frame:GetAlpha())
+
+    assert.is_true(Fader:SetSimulation("off"))
+    assert.is_false(Fader:IsSimulationActive())
+  end)
 end)

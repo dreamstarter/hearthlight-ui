@@ -12,6 +12,10 @@ local holdRemaining = 0
 local dialogueFadeActive = false
 local lastPlayerHP = nil
 local lastIsCasting = false
+local simulation = {
+  active = false,
+  state = "idle",
+}
 local hookedFrames = setmetatable({}, { __mode = "k" })
 
 local function GetElementConfig(id)
@@ -22,6 +26,11 @@ local function GetElementConfig(id)
 end
 
 local function ShouldFadeElement(entry)
+  local faderDb = HL.db and HL.db.fader
+  local alwaysVisible = faderDb and faderDb.alwaysVisible
+  if entry.alwaysVisible or (type(alwaysVisible) == "table" and alwaysVisible[entry.id]) then
+    return false
+  end
   local cfg = GetElementConfig(entry.id)
   if cfg and cfg.fade ~= nil then
     return cfg.fade
@@ -44,6 +53,15 @@ local function GetMinAlpha(entry)
 end
 
 local function IsPlayerBusy()
+  if simulation.active then
+    local state = simulation.state
+    return state == "busy"
+      or state == "damage"
+      or state == "cast"
+      or state == "target"
+      or state == "lowhealth"
+      or state == "lowpower"
+  end
   if InCombatLockdown and InCombatLockdown() then
     return true
   end
@@ -204,6 +222,45 @@ function Fader:TriggerHold(seconds)
   self:Evaluate()
 end
 
+function Fader:SetSimulation(state)
+  if state == nil or state == "clear" or state == "off" or state == "reset" then
+    simulation.active = false
+    simulation.state = "idle"
+    self:Evaluate(true)
+    return true
+  end
+
+  local normalized = string.lower(tostring(state))
+  if normalized == "on" or normalized == "toggle" then
+    simulation.active = not simulation.active
+    if simulation.active then
+      simulation.state = "busy"
+    else
+      simulation.state = "idle"
+    end
+  elseif normalized == "idle" or normalized == "resting" or normalized == "moving" then
+    simulation.active = true
+    simulation.state = normalized
+  elseif normalized == "busy"
+    or normalized == "damage"
+    or normalized == "cast"
+    or normalized == "target"
+    or normalized == "lowhealth"
+    or normalized == "lowpower" then
+    simulation.active = true
+    simulation.state = normalized
+  else
+    return false
+  end
+
+  self:Evaluate(true)
+  return true
+end
+
+function Fader:IsSimulationActive()
+  return simulation.active
+end
+
 function Fader:Register(id, frame, opts)
   if not id or not frame then
     return
@@ -221,6 +278,7 @@ function Fader:Register(id, frame, opts)
     defaultFade = opts.defaultFade,
     ignoreDialogue = opts.ignoreDialogue or false,
     maxAlpha = opts.maxAlpha or 1,
+    alwaysVisible = opts.alwaysVisible or false,
     hoverCount = (elements[id] and elements[id].hoverCount) or 0,
     currentAlpha = initialAlpha,
     targetAlpha = initialAlpha,
