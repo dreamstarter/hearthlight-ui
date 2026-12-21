@@ -2,9 +2,9 @@ local _, HL = ...
 
 local Config = HL:RegisterModule("Config", {})
 
-local WINDOW_WIDTH = 760
-local WINDOW_HEIGHT = 590
-local SIDEBAR_WIDTH = 180
+local WINDOW_WIDTH = 900
+local WINDOW_HEIGHT = 650
+local SIDEBAR_WIDTH = 190
 
 local configFrame = nil
 local activeTabIndex = 1
@@ -42,6 +42,12 @@ local function CreateSectionHeader(parent, yOffset, text)
   fs:SetPoint("TOPLEFT", parent, "TOPLEFT", 12, yOffset)
   fs:SetText(text)
   ApplyTextShadow(fs)
+  local line = parent:CreateTexture(nil, "OVERLAY")
+  line:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -4)
+  line:SetWidth(520)
+  line:SetHeight(1)
+  line:SetTexture("Interface\\Buttons\\WHITE8x8")
+  line:SetVertexColor(0.72, 0.56, 0.34, 0.55)
   if HL.Theme and HL.Theme.RegisterFrame then
     local wrap = CreateFrame("Frame", nil, parent)
     wrap:SetSize(1, 1)
@@ -49,6 +55,7 @@ local function CreateSectionHeader(parent, yOffset, text)
     HL.Theme:RegisterFrame(wrap, "panel", function(_, tokens)
       if tokens and tokens.accent then
         fs:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+        line:SetVertexColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 0.55)
       end
     end)
   end
@@ -309,7 +316,192 @@ local function CreateToggleGroup(parent, pageIdx, x, yOffset, label, options, ge
   return btnY - 30
 end
 
--- Build 8 Category Pages
+local function BuildDataTravelBagsPage(page, idx)
+  local y = CreateSectionHeader(page, -10, "Slim Telemetry Data Bar")
+  y = CreateCheckbox(page, idx, 14, y, "Enable Data Bar", "Shows configurable gold, durability, FPS/MS, bags, XP/rep, and zone telemetry.", function()
+    return HL.db.dataBar and HL.db.dataBar.enabled
+  end, function(v)
+    HL.db.dataBar = HL.db.dataBar or {}
+    HL.db.dataBar.enabled = v
+    if HL.DataBar and HL.DataBar.Refresh then
+      HL.DataBar:Refresh()
+    end
+  end)
+
+  local dbToggles = {
+    { k = "gold", label = "Show Gold & Gold/hr" },
+    { k = "durability", label = "Show Gear Durability" },
+    { k = "fps", label = "Show FPS & Latency" },
+    { k = "bagSlots", label = "Show Free Bag Slots" },
+    { k = "progress", label = "Show XP / Reputation" },
+    { k = "zone", label = "Show Zone & Clock" },
+  }
+  for i = 1, #dbToggles do
+    local item = dbToggles[i]
+    local colX = ((i % 2) == 1) and 14 or 280
+    CreateCheckbox(page, idx, colX, y, item.label, nil, function()
+      return HL.db.dataBar and HL.db.dataBar[item.k]
+    end, function(v)
+      HL.db.dataBar = HL.db.dataBar or {}
+      HL.db.dataBar[item.k] = v
+      if HL.DataBar and HL.DataBar.Update then
+        HL.DataBar:Update()
+      end
+    end)
+    if (i % 2) == 0 then
+      y = y - 24
+    end
+  end
+
+  y = CreateSectionHeader(page, y - 6, "Travel & Waypoint Bar")
+  y = CreateCheckbox(page, idx, 14, y, "Enable Travel & Waypoint Bar", "Shows user waypoint distance/ETA, flight timer, and hearthstone cooldown.", function()
+    return HL.db.travel and HL.db.travel.enabled
+  end, function(v)
+    HL.db.travel = HL.db.travel or {}
+    HL.db.travel.enabled = v
+    if HL.Travel and HL.Travel.Refresh then
+      HL.Travel:Refresh()
+    end
+  end)
+
+  local resetFlightBtn = CreateButton(page, 168, 22, "Reset Flight Timer", function()
+    if HL.Travel and HL.Travel.ResetFlightTimer then
+      HL.Travel:ResetFlightTimer()
+    end
+  end)
+  resetFlightBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 2)
+  y = y - 34
+
+  y = CreateSectionHeader(page, y, "Unified Bags & Bank")
+  local statusFs = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  statusFs:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+  statusFs:SetJustifyH("LEFT")
+  ApplyTextShadow(statusFs)
+  AddRefresh(idx, function()
+    local yielded = HL.Bags and HL.Bags.IsYielded and HL.Bags:IsYielded()
+    if yielded then
+      statusFs:SetText("Status: |cFFFFCC66Yielded to third-party bag addon|r")
+    else
+      statusFs:SetText("Status: |cFF88EE88Active (/hl bags)|r")
+    end
+  end)
+  y = y - 22
+
+  y = CreateCheckbox(page, idx, 14, y, "Enable Unified Hearthlight Bags", "Automatically yields when Bagnon, AdiBags, Baganator, or similar bag addons are loaded.", function()
+    return not (HL.db.bags and HL.db.bags.enabled == false)
+  end, function(v)
+    HL.db.bags = HL.db.bags or {}
+    HL.db.bags.enabled = v
+    if HL.Bags then
+      if HL.Bags.ApplyOwnership then HL.Bags:ApplyOwnership() end
+      if HL.Bags.Refresh then HL.Bags:Refresh() end
+    end
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y, "Bag View Mode:", {
+    { label = "Category", value = "category", width = 96 },
+    { label = "List", value = "list", width = 96 },
+  }, function()
+    return (HL.charDB and HL.charDB.bags and HL.charDB.bags.view) or "category"
+  end, function(v)
+    if HL.Bags and HL.Bags.SetView then
+      HL.Bags:SetView(v)
+    end
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y, "Default Sort:", {
+    { label = "Name", value = "name", width = 82 },
+    { label = "Quality", value = "quality", width = 82 },
+    { label = "Item Level", value = "itemlevel", width = 92 },
+  }, function()
+    return (HL.charDB and HL.charDB.bags and HL.charDB.bags.sort) or "name"
+  end, function(v)
+    if HL.Bags and HL.Bags.SetSort then
+      HL.Bags:SetSort(v)
+    end
+  end)
+
+  local toggleBagsBtn = CreateButton(page, 196, 24, "Toggle Unified Bags (/hl bags)", function()
+    if HL.Bags and HL.Bags.Toggle then
+      HL.Bags:Toggle()
+    end
+  end)
+  toggleBagsBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
+end
+
+local function BuildSkinningPage(page, idx)
+  local y = CreateSectionHeader(page, -10, "Blizzard Window Skinning")
+  local intro = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  intro:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+  intro:SetWidth(620)
+  intro:SetJustifyH("LEFT")
+  intro:SetText("Apply Hearthlight's warm, high-contrast styling to standard Blizzard windows. Changes are deferred safely during combat.")
+  y = y - 38
+
+  y = CreateCheckbox(page, idx, 14, y, "Enable Blizzard Window Skinning", "Opt in to themed Blizzard panels, chat, bags, character, spellbook, and talent windows.", function()
+    return HL.db.skinning and HL.db.skinning.enabled
+  end, function(v)
+    HL.db.skinning = HL.db.skinning or {}
+    HL.db.skinning.enabled = v
+    if HL.Skinning and HL.Skinning.ApplyAll then
+      HL.Skinning:ApplyAll()
+    end
+  end)
+
+  y = CreateSectionHeader(page, y - 8, "Window Groups")
+  local groups = {
+    { name = "Chat", label = "Chat Frames & Edit Boxes", tooltip = "Skin chat frames, edit boxes, and chat controls." },
+    { name = "Bags", label = "Bags & Bank", tooltip = "Skin backpack, bag, bank, and combined bag panels." },
+    { name = "Character", label = "Character Screens", tooltip = "Skin character, paper doll, reputation, skills, honor, tokens, and companions." },
+    { name = "Spellbook", label = "Spellbook & Talents", tooltip = "Skin spellbook, talents, specialization, and player spells." },
+    { name = "Quest", label = "Quest & Social", tooltip = "Skin quest, gossip, friends, guild, and group finder windows." },
+    { name = "Profession", label = "Crafting & Auction", tooltip = "Skin crafting, professions, auction house, and trade windows." },
+    { name = "System", label = "System & Utility", tooltip = "Skin game menu, options, help, macros, key bindings, and popups." },
+  }
+
+  for i = 1, #groups do
+    local group = groups[i]
+    local colX = ((i % 2) == 1) and 14 or 330
+    CreateCheckbox(page, idx, colX, y, group.label, group.tooltip, function()
+      local cfg = HL.db.skinning and HL.db.skinning.windows
+      return not cfg or cfg[group.name] ~= false
+    end, function(v)
+      HL.db.skinning = HL.db.skinning or {}
+      HL.db.skinning.windows = HL.db.skinning.windows or {}
+      HL.db.skinning.windows[group.name] = v
+      if HL.Skinning and HL.Skinning.SetGroupEnabled then
+        HL.Skinning:SetGroupEnabled(group.name, v)
+      end
+    end)
+    if (i % 2) == 0 or i == #groups then
+      y = y - 26
+    end
+  end
+
+  y = CreateSectionHeader(page, y - 8, "Safety & Restore")
+  local safety = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  safety:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+  safety:SetWidth(620)
+  safety:SetJustifyH("LEFT")
+  safety:SetText("Skinning is opt-in and restores original backdrops when disabled. Protected frame mutations are queued until combat ends.")
+  y = y - 48
+
+  local applyBtn = CreateButton(page, 180, 24, "Apply Skins Now", function()
+    if HL.Skinning and HL.Skinning.ApplyAll then
+      HL.Skinning:ApplyAll()
+    end
+  end)
+  applyBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+
+  local restoreBtn = CreateButton(page, 180, 24, "Restore All Windows", function()
+    if HL.Skinning and HL.Skinning.RestoreAll then
+      HL.Skinning:RestoreAll()
+    end
+  end)
+  restoreBtn:SetPoint("LEFT", applyBtn, "RIGHT", 10, 0)
+end
+
+-- Build category pages
 local function BuildAtmospherePage(page, idx)
   local y = CreateSectionHeader(page, -10, "Aesthetic, Layout & Atmosphere")
   local styleOptions = HL.StyleCards and HL.StyleCards:GetStyleOptions()
@@ -1091,15 +1283,17 @@ local function BuildEffectsPage(page, idx)
 end
 
 local CATEGORIES = {
-  { title = "Atmosphere", build = BuildAtmospherePage },
-  { title = "Atmosphere FX", build = BuildEffectsPage },
-  { title = "HUD & Fader", build = BuildFaderPage },
-  { title = "Units & Combat", build = BuildUnitsCombatPage },
-  { title = "Action Bars & CDs", build = BuildActionBarsCooldownsPage },
-  { title = "Nameplates & Raid", build = BuildNameplatesRaidPage },
-  { title = "Minimap & World", build = BuildMinimapWorldPage },
-  { title = "Contextual & QoL", build = BuildContextualQoLPage },
-  { title = "Profiles & Compat", build = BuildCompatResetPage },
+  { title = "Atmosphere", description = "Aesthetic, layout, weather, and atmosphere tools.", build = BuildAtmospherePage },
+  { title = "Atmosphere FX", description = "Peripheral effects and live previews.", build = BuildEffectsPage },
+  { title = "HUD & Fader", description = "Smart fade rules and per-element visibility.", build = BuildFaderPage },
+  { title = "Units & Combat", description = "Unit frames, cast bars, alerts, and vignette.", build = BuildUnitsCombatPage },
+  { title = "Action Bars & CDs", description = "Action bar styling, keybinds, and cooldowns.", build = BuildActionBarsCooldownsPage },
+  { title = "Nameplates & Raid", description = "Nameplate and raid frame presentation.", build = BuildNameplatesRaidPage },
+  { title = "Minimap & World", description = "Minimap, world, camera, and immersion controls.", build = BuildMinimapWorldPage },
+  { title = "Contextual & QoL", description = "Utility tray, chat, bags, and quality-of-life tools.", build = BuildContextualQoLPage },
+  { title = "Data, Travel & Bags", description = "Telemetry data bar, waypoint tracker, and unified bags.", build = BuildDataTravelBagsPage },
+  { title = "Blizzard Skins", description = "Opt-in styling for standard Blizzard windows.", build = BuildSkinningPage },
+  { title = "Profiles & Compat", description = "Profiles, compatibility, diagnostics, and reset.", build = BuildCompatResetPage },
 }
 
 RegisterOption = function(pageIdx, label, tooltip, target)
@@ -1140,6 +1334,11 @@ local function SelectTab(idx)
         tabButtons[i].text:SetTextColor(0.84, 0.84, 0.84, 1)
       end
     end
+  end
+  if configFrame and configFrame.contentTitle then
+    local category = CATEGORIES[idx]
+    configFrame.contentTitle:SetText(category and category.title or "Settings")
+    configFrame.contentDescription:SetText(category and category.description or "")
   end
   RefreshPage(idx)
 end
@@ -1196,10 +1395,42 @@ local function EnsureConfigFrame()
   content:SetPoint("TOPLEFT", sidebar, "TOPRIGHT", 8, 0)
   content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 14)
 
+  local contentHeader = CreateFrame("Frame", nil, content)
+  contentHeader:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
+  contentHeader:SetPoint("TOPRIGHT", content, "TOPRIGHT", -6, -6)
+  contentHeader:SetHeight(54)
+
+  local contentTitle = contentHeader:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  contentTitle:SetPoint("TOPLEFT", contentHeader, "TOPLEFT", 10, -8)
+  ApplyTextShadow(contentTitle)
+
+  local contentDescription = contentHeader:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  contentDescription:SetPoint("TOPLEFT", contentTitle, "BOTTOMLEFT", 0, -4)
+  contentDescription:SetTextColor(0.78, 0.78, 0.78, 1)
+
+  local contentLine = contentHeader:CreateTexture(nil, "OVERLAY")
+  contentLine:SetPoint("BOTTOMLEFT", contentHeader, "BOTTOMLEFT", 10, 0)
+  contentLine:SetPoint("BOTTOMRIGHT", contentHeader, "BOTTOMRIGHT", -10, 0)
+  contentLine:SetHeight(1)
+  contentLine:SetTexture("Interface\\Buttons\\WHITE8x8")
+  contentLine:SetVertexColor(0.72, 0.56, 0.34, 0.35)
+
+  f.contentTitle = contentTitle
+  f.contentDescription = contentDescription
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(contentHeader, "panel", function(_, tokens)
+      if tokens and tokens.accent then
+        contentTitle:SetTextColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 1)
+        contentLine:SetVertexColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 0.35)
+      end
+    end)
+  end
+
   local searchResults = HL.CreateBackdropFrame("Frame", nil, content)
   searchResults:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
   searchResults:SetPoint("TOPRIGHT", content, "TOPRIGHT", -6, -6)
-  searchResults:SetHeight(224)
+  searchResults:SetHeight(272)
   searchResults:SetFrameLevel(80)
   searchResults:Hide()
   searchResults.searchBox = searchBox
@@ -1210,14 +1441,21 @@ local function EnsureConfigFrame()
   ApplyTextShadow(searchResultsLabel)
 
   local resultWidth = WINDOW_WIDTH - SIDEBAR_WIDTH - 56
-  for i = 1, 6 do
-    local btn = CreateButton(searchResults, resultWidth, 24, "", function()
+  for i = 1, 8 do
+    local btn = CreateButton(searchResults, resultWidth, 28, "", function()
       local entry = searchResultButtons[i] and searchResultButtons[i].entry
       if entry then
         Config:OpenOption(entry)
       end
     end)
     btn:SetPoint("TOPLEFT", searchResults, "TOPLEFT", 12, -34 - (i - 1) * 30)
+    btn.pageText = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    btn.pageText:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+    btn.pageText:SetJustifyH("RIGHT")
+    btn.pageText:SetTextColor(0.72, 0.72, 0.72, 1)
+    btn.text:ClearAllPoints()
+    btn.text:SetPoint("LEFT", btn, "LEFT", 8, 0)
+    btn.text:SetJustifyH("LEFT")
     searchResultButtons[i] = {
       button = btn,
       entry = nil,
@@ -1249,7 +1487,7 @@ local function EnsureConfigFrame()
     tabButtons[i] = tb
 
     local page = CreateFrame("Frame", nil, content)
-    page:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
+    page:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -66)
     page:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -6, 6)
     page:Hide()
     cat.build(page, i)
@@ -1378,6 +1616,7 @@ function Config:RefreshSearch(query)
     item.entry = entry
     if entry then
       item.button.text:SetText(entry.label)
+      item.button.pageText:SetText(entry.page or "")
       item.button:Show()
     else
       item.button:Hide()

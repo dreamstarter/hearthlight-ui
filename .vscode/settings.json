@@ -35,6 +35,6 @@
     "it",
     "loadfile",
     "require"
-  ],
+],
   "Lua.type.weakUnionCheck": true
 }

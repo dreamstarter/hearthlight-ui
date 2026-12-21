@@ -10,9 +10,17 @@ local SUPPORTED_BAG_ADDONS = {
   "ArkInventory",
 }
 
+local COLS = 8
+local ROWS = 7
+local SLOTS_PER_PAGE = COLS * ROWS
+local SLOT_SIZE = 40
+local SLOT_PITCH = 44
+
 local bagFrame = nil
 local itemButtons = {}
 local yielded = false
+local currentPage = 1
+local totalPages = 1
 local EnsureFrame
 
 local function SafeNumber(value)
@@ -186,11 +194,19 @@ end
 local function ApplyItemButton(button, item)
   button.item = item
   if item then
-    if button.icon and item.icon and button.icon.SetTexture then
-      pcall(button.icon.SetTexture, button.icon, item.icon)
+    if button.icon then
+      if item.icon and button.icon.SetTexture then
+        pcall(button.icon.SetTexture, button.icon, item.icon)
+      end
+      if button.icon.Show then
+        button.icon:Show()
+      end
     end
     if button.levelText then
       button.levelText:SetText(item.itemLevel > 0 and tostring(item.itemLevel) or "")
+    end
+    if button.countText then
+      button.countText:SetText(item.stackCount > 1 and tostring(item.stackCount) or "")
     end
     local qualityColors = rawget(_G, "ITEM_QUALITY_COLORS")
     local color = qualityColors and qualityColors[item.quality]
@@ -203,8 +219,22 @@ local function ApplyItemButton(button, item)
     end
   else
     button.item = nil
+    if button.icon then
+      if button.icon.SetTexture then
+        pcall(button.icon.SetTexture, button.icon, nil)
+      end
+      if button.icon.Hide then
+        button.icon:Hide()
+      end
+    end
     if button.levelText then
       button.levelText:SetText("")
+    end
+    if button.countText then
+      button.countText:SetText("")
+    end
+    if button.border and button.border.SetVertexColor then
+      button.border:SetVertexColor(0.25, 0.25, 0.25, 0.55)
     end
   end
 end
@@ -225,27 +255,78 @@ local function QuickUse(item, mouseButton)
   end
 end
 
+local function CreateSlotBorder(button)
+  local edges = {}
+  local top = button:CreateTexture(nil, "OVERLAY")
+  top:SetTexture("Interface\\Buttons\\WHITE8x8")
+  top:SetHeight(1)
+  top:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+  top:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+  edges[1] = top
+
+  local bottom = button:CreateTexture(nil, "OVERLAY")
+  bottom:SetTexture("Interface\\Buttons\\WHITE8x8")
+  bottom:SetHeight(1)
+  bottom:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
+  bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
+  edges[2] = bottom
+
+  local left = button:CreateTexture(nil, "OVERLAY")
+  left:SetTexture("Interface\\Buttons\\WHITE8x8")
+  left:SetWidth(1)
+  left:SetPoint("TOPLEFT", button, "TOPLEFT", 0, -1)
+  left:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 1)
+  edges[3] = left
+
+  local right = button:CreateTexture(nil, "OVERLAY")
+  right:SetTexture("Interface\\Buttons\\WHITE8x8")
+  right:SetWidth(1)
+  right:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, -1)
+  right:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 1)
+  edges[4] = right
+
+  return {
+    edges = edges,
+    SetVertexColor = function(self, r, g, b, a)
+      for i = 1, #self.edges do
+        local edge = self.edges[i]
+        if edge and edge.SetVertexColor then
+          edge:SetVertexColor(r, g, b, a)
+        end
+      end
+    end,
+  }
+end
+
 local function EnsureItemButtons()
   if not bagFrame then
     return
   end
-  for i = 1, 40 do
+  for i = 1, SLOTS_PER_PAGE do
     if not itemButtons[i] then
       local button = HL.CreateBackdropFrame("Button", "HearthlightBagSlot" .. tostring(i), bagFrame)
-      button:SetSize(44, 44)
-      local col = (i - 1) % 6
-      local row = math.floor((i - 1) / 6)
-      button:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16 + col * 48, -74 - row * 48)
+      button:SetSize(SLOT_SIZE, SLOT_SIZE)
+      local col = (i - 1) % COLS
+      local row = math.floor((i - 1) / COLS)
+      button:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16 + col * SLOT_PITCH, -72 - row * SLOT_PITCH)
       button:EnableMouse(true)
+      if button.RegisterForClicks then
+        button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+      end
 
       local icon = button:CreateTexture(nil, "ARTWORK")
-      icon:SetAllPoints(button)
+      icon:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
+      icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+      if icon.SetTexCoord then
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+      end
       button.icon = icon
 
-      local border = button:CreateTexture(nil, "OVERLAY")
-      border:SetAllPoints(button)
-      border:SetTexture("Interface\\Buttons\\WHITE8x8")
-      button.border = border
+      button.border = CreateSlotBorder(button)
+
+      local countText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      countText:SetPoint("TOPRIGHT", button, "TOPRIGHT", -2, -2)
+      button.countText = countText
 
       local levelText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
       levelText:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
@@ -253,6 +334,24 @@ local function EnsureItemButtons()
 
       button:SetScript("OnClick", function(self, mouseButton)
         QuickUse(self.item, mouseButton)
+      end)
+      button:SetScript("OnEnter", function(self)
+        local tooltip = rawget(_G, "GameTooltip")
+        if self.item and tooltip and tooltip.SetOwner then
+          tooltip:SetOwner(self, "ANCHOR_RIGHT")
+          if tooltip.SetBagItem then
+            pcall(tooltip.SetBagItem, tooltip, self.item.bag, self.item.slot)
+          end
+          if tooltip.Show then
+            tooltip:Show()
+          end
+        end
+      end)
+      button:SetScript("OnLeave", function()
+        local tooltip = rawget(_G, "GameTooltip")
+        if tooltip and tooltip.Hide then
+          tooltip:Hide()
+        end
       end)
       itemButtons[i] = button
       if HL.Theme and HL.Theme.RegisterFrame then
@@ -262,19 +361,33 @@ local function EnsureItemButtons()
   end
 end
 
+local function IsBagsEnabled()
+  return not (HL.db and HL.db.bags and HL.db.bags.enabled == false)
+end
+
 function Bags:Refresh()
   EnsureFrame()
-  if yielded then
+  if yielded or not IsBagsEnabled() then
     bagFrame:Hide()
     return
   end
   local items = self:GetItems()
+  totalPages = math.max(1, math.ceil(#items / SLOTS_PER_PAGE))
+  if currentPage > totalPages then
+    currentPage = totalPages
+  elseif currentPage < 1 then
+    currentPage = 1
+  end
+  local offset = (currentPage - 1) * SLOTS_PER_PAGE
   EnsureItemButtons()
   for i = 1, #itemButtons do
-    ApplyItemButton(itemButtons[i], items[i])
+    ApplyItemButton(itemButtons[i], items[offset + i])
   end
   if bagFrame.searchText then
-    bagFrame.searchText:SetText(HL.charDB.bags.search or "")
+    local targetQuery = (HL.charDB and HL.charDB.bags and HL.charDB.bags.search) or ""
+    if (not bagFrame.searchText.GetText) or (bagFrame.searchText:GetText() ~= targetQuery) then
+      bagFrame.searchText:SetText(targetQuery)
+    end
   end
   if bagFrame.viewText then
     bagFrame.viewText:SetText(HL.charDB.bags.view == "list" and "List" or "Category")
@@ -282,12 +395,48 @@ function Bags:Refresh()
   if bagFrame.sortText then
     bagFrame.sortText:SetText(HL.charDB.bags.sort or "name")
   end
+  if bagFrame.pageText then
+    bagFrame.pageText:SetText(string.format("Page %d/%d (%d items)", currentPage, totalPages, #items))
+  end
+end
+
+function Bags:GetPage()
+  return currentPage
+end
+
+function Bags:GetTotalPages()
+  return totalPages
+end
+
+function Bags:SetPage(page)
+  local target = tonumber(page) or 1
+  if target < 1 then
+    target = 1
+  elseif target > totalPages then
+    target = totalPages
+  end
+  currentPage = target
+  self:Refresh()
+end
+
+function Bags:NextPage()
+  self:SetPage(currentPage + 1)
+end
+
+function Bags:PrevPage()
+  self:SetPage(currentPage - 1)
+end
+
+function Bags:GetSlotButtons()
+  EnsureItemButtons()
+  return itemButtons
 end
 
 function Bags:SetView(view)
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
   HL.charDB.bags.view = view == "list" and "list" or "category"
+  currentPage = 1
   self:Refresh()
 end
 
@@ -295,6 +444,7 @@ function Bags:SetSearch(query)
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
   HL.charDB.bags.search = tostring(query or "")
+  currentPage = 1
   self:Refresh()
 end
 
@@ -306,6 +456,7 @@ function Bags:SetSort(sort)
   else
     HL.charDB.bags.sort = "name"
   end
+  currentPage = 1
   self:Refresh()
 end
 
@@ -313,12 +464,13 @@ function Bags:SetBankOpen(open)
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
   HL.charDB.bags.bankOpen = open and true or false
+  currentPage = 1
   self:Refresh()
 end
 
 function Bags:ApplyOwnership()
   yielded = IsThirdPartyBagAddonLoaded()
-  if yielded and bagFrame then
+  if (yielded or not IsBagsEnabled()) and bagFrame then
     bagFrame:Hide()
   end
   return not yielded
@@ -329,7 +481,7 @@ function Bags:IsYielded()
 end
 
 function Bags:Open()
-  if yielded then
+  if yielded or not IsBagsEnabled() then
     return false
   end
   EnsureFrame()
@@ -345,7 +497,7 @@ function Bags:Close()
 end
 
 function Bags:Toggle()
-  if yielded then
+  if yielded or not IsBagsEnabled() then
     return false
   end
   EnsureFrame()
@@ -362,7 +514,7 @@ function EnsureFrame()
     return bagFrame
   end
   bagFrame = HL.CreateBackdropFrame("Frame", "HearthlightBagsFrame", _G.UIParent)
-  bagFrame:SetSize(360, 390)
+  bagFrame:SetSize(392, 440)
   bagFrame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 0)
   bagFrame:SetFrameStrata("DIALOG")
   bagFrame:EnableMouse(true)
@@ -373,9 +525,19 @@ function EnsureFrame()
   title:SetText("Hearthlight Bags")
   bagFrame.title = title
 
+  local closeBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsCloseButton", bagFrame)
+  closeBtn:SetSize(22, 22)
+  closeBtn:SetPoint("TOPRIGHT", bagFrame, "TOPRIGHT", -12, -12)
+  closeBtn:SetScript("OnClick", function()
+    Bags:Close()
+  end)
+  local closeText = closeBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  closeText:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
+  closeText:SetText("X")
+
   local viewBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsViewButton", bagFrame)
   viewBtn:SetSize(74, 22)
-  viewBtn:SetPoint("TOPRIGHT", bagFrame, "TOPRIGHT", -16, -12)
+  viewBtn:SetPoint("RIGHT", closeBtn, "LEFT", -6, 0)
   viewBtn:SetScript("OnClick", function()
     local current = HL.charDB.bags.view
     Bags:SetView(current == "list" and "category" or "list")
@@ -397,20 +559,60 @@ function EnsureFrame()
   bagFrame.sortText = sortText
 
   local search = HL.CreateBackdropFrame("EditBox", "HearthlightBagsSearch", bagFrame)
-  search:SetSize(196, 22)
+  search:SetSize(356, 22)
   search:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16, -42)
   if search.SetAutoFocus then
     search:SetAutoFocus(false)
   end
   search:SetScript("OnTextChanged", function(self)
-    Bags:SetSearch(self:GetText())
+    local text = (self.GetText and self:GetText()) or ""
+    if HL.charDB and HL.charDB.bags and HL.charDB.bags.search == text then
+      return
+    end
+    Bags:SetSearch(text)
+  end)
+  search:SetScript("OnEscapePressed", function(self)
+    if self.ClearFocus then
+      self:ClearFocus()
+    end
   end)
   bagFrame.searchText = search
 
+  local prevBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsPrevButton", bagFrame)
+  prevBtn:SetSize(26, 22)
+  prevBtn:SetPoint("BOTTOMLEFT", bagFrame, "BOTTOMLEFT", 16, 12)
+  prevBtn:SetScript("OnClick", function()
+    Bags:PrevPage()
+  end)
+  local prevText = prevBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  prevText:SetPoint("CENTER", prevBtn, "CENTER", 0, 0)
+  prevText:SetText("<")
+
+  local nextBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsNextButton", bagFrame)
+  nextBtn:SetSize(26, 22)
+  nextBtn:SetPoint("BOTTOMRIGHT", bagFrame, "BOTTOMRIGHT", -16, 12)
+  nextBtn:SetScript("OnClick", function()
+    Bags:NextPage()
+  end)
+  local nextText = nextBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  nextText:SetPoint("CENTER", nextBtn, "CENTER", 0, 0)
+  nextText:SetText(">")
+
+  local pageText = bagFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  pageText:SetPoint("CENTER", prevBtn, "CENTER", 167, 0)
+  if pageText.SetJustifyH then
+    pageText:SetJustifyH("CENTER")
+  end
+  pageText:SetText("Page 1/1 (0 items)")
+  bagFrame.pageText = pageText
+
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(bagFrame, "panel")
+    HL.Theme:RegisterFrame(closeBtn, "button")
     HL.Theme:RegisterFrame(viewBtn, "button")
     HL.Theme:RegisterFrame(sortBtn, "button")
+    HL.Theme:RegisterFrame(prevBtn, "button")
+    HL.Theme:RegisterFrame(nextBtn, "button")
     HL.Theme:RegisterFrame(search, "editbox")
   end
   if HL.RegisterMovable then

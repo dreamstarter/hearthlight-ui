@@ -21,7 +21,7 @@ describe("Travel", function()
     Travel = HL.Travel
   end)
 
-  it("calculates waypoint distance and ETA", function()
+  it("calculates waypoint distance and ETA in world yards without double scaling", function()
     _G.C_Map = {
       GetUserWaypoint = function()
         return 1, { x = 0.01, y = 0 }
@@ -30,7 +30,7 @@ describe("Travel", function()
         return { x = 0, y = 0 }
       end,
       GetWorldPosFromMapPos = function(_, position)
-        return 1, { x = position.x, y = position.y }
+        return 1, { x = position.x * 1000, y = position.y * 1000 }
       end,
     }
     _G.GetUnitSpeed = function()
@@ -41,6 +41,54 @@ describe("Travel", function()
     local waypoint = Travel:GetWaypointInfo()
     assert.are.equal(10, waypoint.distance)
     assert.are.equal(1, waypoint.eta)
+  end)
+
+  it("falls back to scaled map coordinates when world position is unavailable", function()
+    _G.C_Map = {
+      GetUserWaypoint = function()
+        return { uiMapID = 1, position = { x = 0.01, y = 0 } }
+      end,
+      GetPlayerMapPosition = function()
+        return { x = 0, y = 0 }
+      end,
+    }
+    _G.GetUnitSpeed = function()
+      return 10
+    end
+
+    Travel:OnInitialize()
+    local waypoint = Travel:GetWaypointInfo()
+    assert.are.equal(10, waypoint.distance)
+    assert.are.equal(1, waypoint.eta)
+  end)
+
+  it("only starts flight timer on TAXIMAP_CLOSED when UnitOnTaxi is true", function()
+    local handlers = {}
+    local onTaxi = false
+    _G.UnitOnTaxi = function()
+      return onTaxi
+    end
+    HL.Events = {
+      Register = function(_, event, _, fn)
+        handlers[event] = fn
+      end,
+      RegisterThrottle = function()
+      end,
+    }
+
+    Travel:OnInitialize()
+    handlers.TAXIMAP_CLOSED()
+    assert.are.equal(0, Travel:GetFlightElapsed())
+
+    onTaxi = true
+    handlers.TAXIMAP_CLOSED()
+    _G.GetTime = function()
+      return 112
+    end
+    assert.are.equal(12, Travel:GetFlightElapsed())
+
+    Travel:ResetFlightTimer()
+    assert.are.equal(0, Travel:GetFlightElapsed())
   end)
 
   it("reads hearthstone cooldown remaining", function()

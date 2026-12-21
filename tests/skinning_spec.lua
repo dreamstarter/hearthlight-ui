@@ -84,4 +84,99 @@ describe("Skinning", function()
     HL:FlushCombatQueue()
     assert.is_not_nil(frame:GetBackdrop())
   end)
+
+  it("skins chat and bag frames by dynamic window name", function()
+    local chat = NewBackdropFrame()
+    local bag = NewBackdropFrame()
+    _G.ChatFrame1EditBox = chat
+    _G.ContainerFrame1 = bag
+
+    Skinning:ApplyAll()
+
+    assert.is_not_nil(chat:GetBackdrop())
+    assert.is_not_nil(bag:GetBackdrop())
+  end)
+
+  it("can disable a window group and restore its frames", function()
+    local chat = NewBackdropFrame()
+    local original = { bgFile = "original" }
+    chat:SetBackdrop(original)
+    _G.ChatFrame1EditBox = chat
+    Skinning:ApplyAll()
+    assert.is_not_equal(original, chat:GetBackdrop())
+
+    assert.is_true(Skinning:SetGroupEnabled("Chat", false))
+    assert.are.equal(original, chat:GetBackdrop())
+  end)
+
+  it("skins non-BackdropTemplate frames via a child chrome frame without mutating the parent", function()
+    _G.BackdropTemplateMixin = {}
+    local frame = wow.frame()
+    local beforeKeys = 0
+    for _ in pairs(frame) do
+      beforeKeys = beforeKeys + 1
+    end
+
+    assert.is_true(HearthlightUI.RegisterWindow("PlainBlizzWindow", frame))
+    local chrome = Skinning:GetChildChrome(frame)
+    assert.is_not_nil(chrome)
+    assert.is_true(chrome:IsShown())
+    assert.is_not_nil(chrome:GetBackdrop())
+
+    local afterKeys = 0
+    for _ in pairs(frame) do
+      afterKeys = afterKeys + 1
+    end
+    assert.are.equal(beforeKeys, afterKeys)
+
+    assert.is_true(Skinning:SetWindowEnabled("PlainBlizzWindow", false))
+    assert.is_false(chrome:IsShown())
+  end)
+
+  it("applies HL.Theme tokens and refreshes skinned windows on theme updates", function()
+    local fantasyBackdrop = { bgFile = "fantasy_bg", edgeFile = "fantasy_edge", edgeSize = 12 }
+    local activeTokens = {
+      style = "fantasy",
+      bg = { 0.2, 0.15, 0.1, 0.9 },
+      border = { 0.8, 0.6, 0.3, 1.0 },
+      backdropSpec = fantasyBackdrop,
+    }
+    HL.Theme = {
+      GetTokens = function()
+        return activeTokens
+      end,
+      RegisterFrame = function()
+      end,
+    }
+
+    local frame = NewBackdropFrame()
+    assert.is_true(HearthlightUI.RegisterWindow("ThemedWindow", frame))
+    assert.are.equal(fantasyBackdrop, frame:GetBackdrop())
+    local r, g, b = frame:GetBackdropColor()
+    assert.are.equal(0.2, r)
+    assert.are.equal(0.15, g)
+    assert.are.equal(0.1, b)
+
+    activeTokens = {
+      style = "minimal",
+      bg = { 0.05, 0.06, 0.08, 0.92 },
+      border = { 0.3, 0.4, 0.5, 1.0 },
+    }
+    Skinning:RefreshTheme(activeTokens)
+    assert.is_not_equal(fantasyBackdrop, frame:GetBackdrop())
+    local br, bg, bb = frame:GetBackdropBorderColor()
+    assert.are.equal(0.3, br)
+    assert.are.equal(0.4, bg)
+    assert.are.equal(0.5, bb)
+  end)
+
+  it("skips forbidden frames cleanly", function()
+    local frame = NewBackdropFrame()
+    function frame:IsForbidden()
+      return true
+    end
+
+    assert.is_true(HearthlightUI.RegisterWindow("ForbiddenWindow", frame))
+    assert.is_nil(frame:GetBackdrop())
+  end)
 end)

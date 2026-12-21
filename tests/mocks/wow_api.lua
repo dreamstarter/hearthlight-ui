@@ -6,6 +6,8 @@ local function NewFrame()
   local frame = {
     _alpha = 1,
     _scripts = {},
+    _text = "",
+    _frameLevel = 1,
   }
 
   function frame:SetAlpha(alpha)
@@ -25,19 +27,57 @@ local function NewFrame()
   function frame:SetFrameStrata()
   end
 
-  function frame:SetFrameLevel()
+  function frame:SetFrameLevel(level)
+    self._frameLevel = level
+  end
+
+  function frame:GetFrameLevel()
+    return self._frameLevel or 1
   end
 
   function frame:EnableMouse()
   end
 
-  function frame:SetTexture()
+  function frame:SetTexture(tex)
+    self._texture = tex
+  end
+
+  function frame:GetTexture()
+    return self._texture
+  end
+
+  function frame:SetVertexColor(r, g, b, a)
+    self._vertexColor = { r, g, b, a }
+  end
+
+  function frame:GetVertexColor()
+    return unpack(self._vertexColor or {})
   end
 
   function frame:SetTexCoord()
   end
 
-  function frame:SetText()
+  function frame:SetText(text)
+    self._text = text
+  end
+
+  function frame:GetText()
+    return self._text
+  end
+
+  function frame:ClearAllPoints()
+  end
+
+  function frame:ClearFocus()
+  end
+
+  function frame:RegisterForClicks()
+  end
+
+  function frame:SetJustifyH()
+  end
+
+  function frame:SetAutoFocus()
   end
 
   function frame:SetTextColor()
@@ -144,8 +184,29 @@ function M.reset(overrides)
   _G.UnitPowerType = function()
     return state.powerType or 0
   end
-  _G.CreateFrame = function()
-    return NewFrame()
+  _G.CreateFrame = function(_, _, _, template)
+    local frame = NewFrame()
+    if type(template) == "string" and string.find(template, "BackdropTemplate", 1, true) then
+      function frame:SetBackdrop(backdrop)
+        self._backdrop = backdrop
+      end
+      function frame:GetBackdrop()
+        return self._backdrop
+      end
+      function frame:SetBackdropColor(r, g, b, a)
+        self._backdropColor = { r, g, b, a }
+      end
+      function frame:GetBackdropColor()
+        return unpack(self._backdropColor or {})
+      end
+      function frame:SetBackdropBorderColor(r, g, b, a)
+        self._borderColor = { r, g, b, a }
+      end
+      function frame:GetBackdropBorderColor()
+        return unpack(self._borderColor or {})
+      end
+    end
+    return frame
   end
   _G.GetTime = function()
     return 100

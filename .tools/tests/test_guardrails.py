@@ -34,15 +34,23 @@ class GuardrailTests(unittest.TestCase):
         listing = "\n".join(
             [
                 "main <limits.lua:0,0> (1 instruction, 4 bytes at 0)",
-                "0 params, 2 upvalues, 2 stacks, 201 locals",
+                "0+ params, 21 slots, 2 upvalues, 201 locals, 0 constants, 0 functions",
                 "function <limits.lua:1,2> (1 instruction, 4 bytes at 0)",
-                "0 params, 61 upvalues, 2 stacks, 1 locals",
+                "1 param, 4 slots, 61 upvalues, 1 local, 0 constants, 0 functions",
             ]
         )
         errors = GUARDRAILS.check_limit_listing(Path("limits.lua"), listing)
         self.assertEqual(len(errors), 2)
         self.assertIn("201 locals", errors[0])
         self.assertIn("61 upvalues", errors[1])
+
+    def test_check_limits_parses_real_luac_output(self) -> None:
+        luac, problem = GUARDRAILS.find_luac()
+        if problem:
+            self.skipTest(problem)
+        with tempfile.TemporaryDirectory() as temp:
+            valid = self.write_lua(Path(temp), "valid.lua", "local x = 1\nreturn x\n")
+            self.assertEqual(GUARDRAILS.check_limits([valid], luac), [])
 
     def test_toc_requires_existing_and_listed_runtime_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

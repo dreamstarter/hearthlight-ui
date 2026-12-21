@@ -7,6 +7,7 @@ local travelFrame = nil
 local flightStartedAt = nil
 local flightElapsed = 0
 local flightActive = false
+local flightPendingUntil = nil
 
 local function SafeNumber(value)
   return HL.SafeNumber(value)
@@ -53,6 +54,10 @@ local function GetWorldPosition(mapID, position)
   return nil
 end
 
+local function IsUnitOnTaxi()
+  return HL.SafeBool(rawget(_G, "UnitOnTaxi"), "player")
+end
+
 function Travel:GetWaypointInfo()
   local cMap = rawget(_G, "C_Map")
   if type(cMap) ~= "table"
@@ -61,8 +66,19 @@ function Travel:GetWaypointInfo()
     return nil
   end
 
-  local okWaypoint, mapID, waypoint = pcall(cMap.GetUserWaypoint)
-  if not okWaypoint or not mapID or not waypoint then
+  local okWaypoint, first, second = pcall(cMap.GetUserWaypoint)
+  if not okWaypoint or not first then
+    return nil
+  end
+  local mapID, waypoint
+  if type(first) == "table" and first.uiMapID and first.position then
+    mapID = first.uiMapID
+    waypoint = first.position
+  else
+    mapID = first
+    waypoint = second
+  end
+  if not mapID or not waypoint then
     return nil
   end
   local okPlayer, playerPosition = pcall(cMap.GetPlayerMapPosition, mapID, "player")
@@ -78,12 +94,12 @@ function Travel:GetWaypointInfo()
 
   local wpWorldX, wpWorldY = GetWorldPosition(mapID, waypoint)
   local playerWorldX, playerWorldY = GetWorldPosition(mapID, playerPosition)
+  local distance
   if wpWorldX and playerWorldX then
-    waypointX, waypointY = wpWorldX, wpWorldY
-    playerX, playerY = playerWorldX, playerWorldY
+    distance = math.sqrt((wpWorldX - playerWorldX) ^ 2 + (wpWorldY - playerWorldY) ^ 2)
+  else
+    distance = math.sqrt((waypointX - playerX) ^ 2 + (waypointY - playerY) ^ 2) * 1000
   end
-
-  local distance = math.sqrt((waypointX - playerX) ^ 2 + (waypointY - playerY) ^ 2) * 1000
   local getUnitSpeed = rawget(_G, "GetUnitSpeed")
   local speed = 0
   if type(getUnitSpeed) == "function" then
@@ -178,6 +194,7 @@ function Travel:StartFlightTimer()
   flightStartedAt = GetNow()
   flightElapsed = 0
   flightActive = true
+  flightPendingUntil = nil
 end
 
 function Travel:StopFlightTimer()
@@ -185,6 +202,15 @@ function Travel:StopFlightTimer()
     flightElapsed = math.max(0, GetNow() - (flightStartedAt or GetNow()))
   end
   flightActive = false
+  flightPendingUntil = nil
+end
+
+function Travel:ResetFlightTimer()
+  flightStartedAt = nil
+  flightElapsed = 0
+  flightActive = false
+  flightPendingUntil = nil
+  self:Update()
 end
 
 local function FormatSeconds(seconds)
@@ -219,6 +245,14 @@ local function BuildText()
 end
 
 function Travel:Update()
+  if flightPendingUntil then
+    if GetNow() > flightPendingUntil then
+      flightPendingUntil = nil
+    elseif IsUnitOnTaxi() == true then
+      flightPendingUntil = nil
+      Travel:StartFlightTimer()
+    end
+  end
   if not travelFrame or not travelFrame.text then
     return
   end
@@ -289,10 +323,20 @@ function Travel:OnInitialize()
       Travel:Refresh()
     end)
     HL.Events:Register("TAXIMAP_OPENED", "HL_Travel", function()
-      flightStartedAt = GetNow()
+      flightPendingUntil = nil
     end)
     HL.Events:Register("TAXIMAP_CLOSED", "HL_Travel", function()
-      Travel:StartFlightTimer()
+      local onTaxi = IsUnitOnTaxi()
+      if onTaxi == true then
+        Travel:StartFlightTimer()
+      elseif onTaxi == false then
+        flightPendingUntil = GetNow() + 2.0
+      end
+    end)
+    HL.Events:Register("PLAYER_CONTROL_LOST", "HL_Travel", function()
+      if IsUnitOnTaxi() == true or (flightPendingUntil and GetNow() <= flightPendingUntil) then
+        Travel:StartFlightTimer()
+      end
     end)
     HL.Events:Register("PLAYER_CONTROL_GAINED", "HL_Travel", function()
       Travel:StopFlightTimer()

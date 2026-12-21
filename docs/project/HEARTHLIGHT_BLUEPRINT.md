@@ -141,12 +141,13 @@ HearthlightUI/
 │   ├── Events.lua               # Central throttled event bus (combat-safe)
 │   ├── Fader.lua                # Dynamic HUD visibility engine (combat, target, cast, hover)
 │   ├── Mover.lua                # Lightweight drag, anchor, snap, and reset utility for Edit Mode
-│   └── Profiles.lua             # Account/Spec profile switching & serialized import/export strings (Phase 6)
+│   └── Profiles.lua             # Account/Spec profile switching & serialized import/export strings (v1.2)
 ├── Atmosphere/
 │   ├── Biomes.lua               # uiMapID/Instance/Subzone -> Biome & Minimal/Fantasy palettes
 │   ├── Weather.lua              # 1.60.1 Weather/Night API, IsIndoors/IsSubmerged, /hl probe
 │   └── ThemeEngine.lua          # Composition pipeline, RGBA lerping, RegisterFrame listener registry
 ├── Modules/
+│   ├── Vignette.lua             # Screen-edge weather, night, low-HP & threat overlays
 │   ├── UnitFrames.lua           # Player, Target, ToT, Pet, Party (+ conditional Focus), auras, trailing loss
 │   ├── CastBar.lua              # Player/Target cast bars + optional Swing, GCD & Mana/Energy Tick bars
 │   ├── CombatAlerts.lua         # Low-HP/Mana & Aggro alerts, threat glow, red UI error suppression
@@ -162,16 +163,18 @@ HearthlightUI/
 │   ├── Nameplates.lua           # Biome-accented enemy/friendly nameplates, cast bar, threat, debuffs
 │   ├── RaidFrames.lua           # 40-cell secure raid frames, click-casting, solo preview
 │   ├── SpecProfiles.lua         # Spec/talent-aware action bar, cooldown & click-cast profile switcher
-│   ├── Effects.lua              # Peripheral weather/state particle & screen-edge immersion FX (Phase 6)
-│   ├── Skinning.lua             # Blizzard window reskinning + public HearthlightUI.RegisterSkin API (Phase 6)
-│   ├── DataBar.lua              # Slim edge telemetry bar (gold/hr, durability, XP, FPS/MS, coords) (Phase 6)
-│   ├── Travel.lua               # On-screen Waypoint diamond, Flight ETA timer & hearthstone tracker (Phase 6)
-│   └── Bags.lua                 # Unified category/list Bag & Bank view yielding to Bagnon/Baganator (Phase 6)
+│   ├── Effects.lua              # Peripheral weather/state particle & screen-edge immersion FX (v1.2)
+│   ├── Skinning.lua             # Blizzard window reskinning + public HearthlightUI.RegisterSkin API (v1.2)
+│   ├── DataBar.lua              # Slim edge telemetry bar (gold/hr, durability, XP, FPS/MS, coords) (v1.2)
+│   ├── Travel.lua               # On-screen Waypoint diamond, Flight ETA timer & hearthstone tracker (v1.2)
+│   └── Bags.lua                 # Unified category/list Bag & Bank view yielding to Bagnon/Baganator (v1.2)
 ├── Media/
-│   └── Textures/                # Power-of-two TGA/BLP trims & 8-segment backdrop edges (with Blizzard fallbacks)
+│   └── Textures/                # 16 custom power-of-two TGA trims, backdrops & FX textures (with Blizzard fallbacks)
 └── UI/
     ├── Setup.lua                # /hl setup wizard (Complete/Light/Minimal, Minimal/Fantasy, Compat preset)
-    └── Config.lua               # Categorized Settings panel, standardized module blocks, Edit Mode, Simulator
+    ├── OptionsRegistry.lua      # Reusable option-row registration & global-search index (v1.2)
+    ├── StyleCards.lua           # Shared visual style & skin-pack preset cards (v1.2)
+    └── Config.lua               # Categorized Settings panel, global search, Edit Mode, Simulator
 ```
 
 ---
@@ -229,7 +232,7 @@ HearthlightUI/
 * \[x\] Build `Modules/Compat.lua` for **Polestar**, **Questie**, and *Dialogue UI* / *Immersion* auto-fade hooks.
 * \[x\] **Milestone & Verification:** Run end-to-end testing across stances/stealth/forms in combat, confirm `HearthlightDB`/`HearthlightCharDB` persistence across reloads, verify zero overlap with Polestar and Questie, and verify Hearthlight-only fading on dialogue panels.
 
-### Phase 5 (v1.1 Expansion): Full Poulpix Suite & Art Polish (Complete — Pending In-Game Verification)
+### Phase 5 (v1.1 Expansion): Full Poulpix Suite & Art Polish (Complete)
 
 * \[x\] Add `Modules/Nameplates.lua` (biome-accented enemy/friendly nameplates) and Styled Raid Frames (`Modules/RaidFrames.lua`) with click-casting.
 * \[x\] Add Smart Spec-Aware Action Bar Profiles (`Modules/SpecProfiles.lua`) and extended class buff/consumable utility alerts (`Modules/ContextualTray.lua`).
@@ -239,22 +242,20 @@ HearthlightUI/
 
 ### Phase 6 (v1.2 Flagship Polish): Peripheral Atmosphere FX, Window Skinning, Data Bar, Travel, Shapes & Settings Overhaul
 
-Informed by clean-room architectural comparison against *Poulpix UI Immersive* (edge-first dynamic HUD, window skinning, click/shape variety, compact travel/bags), *EllesmereUI* (pixel-perfect polish, Global Search, Visual Style Cards, unified `RegisterSkin` API, import/export profiles, automated 1.60.1 guardrails), and *ATMOSPHERE* (edge-confined weather & state particle FX):
+Informed by clean-room architectural comparison against *Poulpix UI Immersive* (edge-first dynamic HUD, window skinning, click/shape variety, compact travel/bags), *EllesmereUI* (pixel-perfect polish, Global Search, Visual Style Cards, unified `RegisterSkin` API, import/export profiles, automated 1.60.1 guardrails), and *ATMOSPHERE* (edge-confined weather & state particle FX). See [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md) Phases `0–5` for the granular execution & acceptance-gate breakdown.
 
 * \[x\] **6A — Peripheral Atmosphere FX Engine (`Modules/Effects.lua`):**
   * Screen-border-confined animated FX layers with zero center-screen obstruction: Rain & Drizzle streaks/condensation, Snow flakes + corner frost buildup, Sandstorm blowing grit, drifting Mist/Fog banks, Sunbreak warm shafts, storm Lightning flashes, and **Life & Profession State FX** (eating crumbs, drinking droplets, blacksmithing/crafting sparks, disenchant dust, boat sea spray) synchronized with `Weather.lua` & `IsIndoors()`/`IsSubmerged()` and controllable via per-effect intensity sliders + live preview.
-* \[ \] **6B — Blizzard Window Skinning & Public Skin API (`Modules/Skinning.lua`):**
-  * Clean per-window Blizzard chrome restyling (Character Sheet + PaperDoll stat summary, Spellbook, Talents, Quest Log, Merchant, Mail, Guild/Friends, LFG, Game Menu, Popups) obeying the active Fantasy (`Parchment`/`Stone`/`Ornate`) or `Minimal` biome tokens.
-  * Expose lightweight `HearthlightUI.RegisterSkin(addonName, callback)` (`Shell`, `Button`, `CloseButton`, `EditBox`, `Tab`, `ScrollBar` primitives) so third-party Forever addons can match Hearthlight cleanly.
-* \[ \] **6C — Data Bar, Travel/Waypoint Bar & Unified Bags (`Modules/DataBar.lua`, `Modules/Travel.lua`, `Modules/Bags.lua`):**
-  * **Data Bar:** Configurable edge telemetry strip (Gold + Gold/hr session ledger, Durability %, FPS/MS latency, Free bag slots, XP/Rep progress, Zone/Time) registered with `Mover` and `Fader`.
-  * **Travel & Waypoint HUD:** On-screen discreet Waypoint diamond (`Ctrl+Click` on World Map or quest objective) with live distance & ETA, Flight Master travel timer learning route durations, and Hearthstone/recall countdown badge.
-  * **Unified Bags & Bank (Yield-Safe):** Combined bag/bank frame with category/list toggle, instant search, sort, item level & upgrade arrow indicators—automatically yielding whenever Bagnon, AdiBags, Baganator, or similar bag addons are loaded.
-* \[ \] **6D — Shape Language & Combat Depth (`UnitFrames.lua`, `ActionBars.lua`, `CastBar.lua`, `RaidFrames.lua`):**
-  * Mask/shape presets beyond rectangular bars (Chiseled, Rounded, Orb/Medallion Portrait accent, Brush/Bevel Action Button frames) using custom power-of-two `.tga` masks.
-  * Combat depth polish: Target/Focus numeric **Distance Indicator**, ready **Interrupt Highlight** on enemy/target cast bars, channel spell **Tick markers**, and missing-buff badges directly on Party/Raid cells.
-* \[ \] **6E — Flagship Settings Dashboard, Profile Import/Export & Automated 1.60.1 Guardrails (`Core/Profiles.lua`, `UI/Config.lua`, `Mover.lua`):**
-  * Overhaul `UI/Config.lua` with **Global Settings Search** bar, **Visual Style Cards** (live preview cards for Minimal / Parchment / Stone / Ornate / Presets), collapsible per-module cards matching flagship UI density, and **Edit Mode Grid + Snap Guides**.
-  * Build `Core/Profiles.lua` for shareable serialized profile **Import / Export** strings.
-  * Add automated repo static-guardrail checks (matching strict Lua 5.1 local/upvalue cap `<=200` / `<=60`, Forever 1.60.1 deprecated API blocklist, and `HL.SafeNumber` / `HL.SafeBool` secret-value lint).
-* \[ \] **Milestone & Verification:** Verify `Effects.lua` particle pooling stays idle (`0%` OnUpdate CPU) when disabled/indoors clear, verify skinned Blizzard windows produce zero taint across combat/ESC menu transitions, confirm `Bags.lua` yields cleanly to third-party bag addons, confirm profile Export → Import round-trip fidelity, and pass full `/console taintLog 1` stress tests.
+  * *Pending live-test rework:* `sparks` and `arcane` are not handled in `EvaluateEnvironment()` (so 8s previews stop after the initial ~1s burst), `hearth` never spawns `"hearth"` particles and is suppressed when `fogAccum > 0.005`, and `eating`/`drinking` spawn behind bottom action bars (`y = 8..8%`) with narrow aura-name-only detection and no Config preview buttons.
+* \[ \] **6B — Blizzard Window Skinning & Public Skin API (`Modules/Skinning.lua` — Pending Live Taint Verification):**
+  * Built: `Modules/Skinning.lua` with `HearthlightUI.RegisterSkin(addonName, callback)` primitives, 50+ built-in window definitions across 7 `WINDOW_GROUPS` (`Chat`, `Bags`, `Character`, `Spellbook`, `Quest`, `Profession`, `System`), `SetGroupEnabled`, dynamic `ChatFrame1..10` / `ContainerFrame1..13` skinning, live `HL.Theme` token integration (`Parchment`/`Stone`/`Ornate` vs `Minimal`) with combat-deferred swaps, weak-keyed taint-safe child chrome frames for non-`BackdropTemplate` `1.60.1` Blizzard windows, `IsForbidden()` guards, and `Blizzard Skins` Config page.
+  * Remaining: live `/console taintLog 1` verification across combat and ESC-menu transitions.
+* \[ \] **6C — Data Bar, Travel/Waypoint Bar & Unified Bags (`Modules/DataBar.lua`, `Modules/Travel.lua`, `Modules/Bags.lua` — Pending Live Verification):**
+  * Built: all three modules, dedicated Busted specs (`databar_spec.lua`, `travel_spec.lua`, `bags_spec.lua`), `/hl bags` slash command, `Data, Travel & Bags` Config tab, 4-edge slot borders, empty-slot clearing, `OnTextChanged` recursion guard, paginated `8x7` grid (56 slots/page) with stack counts & tooltips, third-party bag addon yielding, `Travel` world-yard distance fix & `UiMapPoint` support, and `UnitOnTaxi`-gated flight timer with reset button.
+  * Remaining: optional `OpenAllBags`/`ToggleAllBags` hooks and live in-game verification.
+* \[ \] **6D — Shape Language & Combat Depth (`UnitFrames.lua`, `ActionBars.lua`, `CastBar.lua`, `RaidFrames.lua` — In Progress):**
+  * Built: `UnitFrames` distance/threat/shape hooks, `CastBar` interrupt highlight & channel tick markers, and `ActionBars` shape presets.
+  * Remaining: `ActionBars` out-of-range/out-of-mana tint, `RaidFrames` missing-buff badges directly on Party/Raid cells, and custom power-of-two shape `.tga` masks.
+* \[x\] **6E — Flagship Settings Dashboard, Profile Import/Export & Automated 1.60.1 Guardrails (`Core/Profiles.lua`, `UI/OptionsRegistry.lua`, `UI/StyleCards.lua`, `UI/Config.lua`, `Core/Mover.lua`):**
+  * Implemented: `Core/Profiles.lua` serialized profile import/export & migration (`OnProfileApplied` wired across all 26 stateful runtime modules), `UI/OptionsRegistry.lua` Global Settings Search (8 result rows with page labels & deep-link support), `UI/StyleCards.lua` shared preset cards, `UI/Config.lua` content header/divider & profile controls, `Core/Mover.lua` grid/pixel snapping, guides, keyboard nudging & overlap cycling, plus `.tools/guardrails.py` (fixed for Lua 5.1 `luac -l -p` output) and CI/release workflows.
+* \[ \] **Milestone & Verification:** Complete `Effects.lua` rework, add missing `Biomes`/`ThemeEngine`/`Events`/`Effects` specs, verify skinned Blizzard windows produce zero taint across combat/ESC menu transitions, confirm `Bags.lua` yields cleanly to third-party bag addons, and pass full `/console taintLog 1` stress tests.

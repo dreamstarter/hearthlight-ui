@@ -115,4 +115,90 @@ describe("Bags", function()
     assert.are.equal("bags", faded)
     assert.are.equal("panel", themed)
   end)
+
+  it("uses 4-edge slot borders and clears empty slots", function()
+    _G.C_Container = {
+      GetContainerNumSlots = function(bag)
+        return bag == 0 and 1 or 0
+      end,
+      GetContainerItemInfo = function()
+        return { itemID = 100, iconFileID = 999, quality = 3, itemLevel = 20, stackCount = 5 }
+      end,
+    }
+    _G.C_Item = {
+      GetItemInfo = function()
+        return "Stackable", nil, 3, 20, nil, "Consumable", "Food"
+      end,
+    }
+
+    Bags:OnInitialize()
+    Bags:Refresh()
+    local slots = Bags:GetSlotButtons()
+    assert.are.equal(56, #slots)
+    assert.are.equal(4, #slots[1].border.edges)
+    assert.are.equal("5", slots[1].countText:GetText())
+    assert.are.equal("20", slots[1].levelText:GetText())
+    assert.is_true(slots[1].icon:IsShown())
+
+    assert.is_nil(slots[2].item)
+    assert.are.equal("", slots[2].countText:GetText())
+    assert.are.equal("", slots[2].levelText:GetText())
+    assert.is_false(slots[2].icon:IsShown())
+  end)
+
+  it("guards search OnTextChanged against recursion", function()
+    Bags:OnInitialize()
+    local searchFrame = _G.HearthlightBagsSearch
+    local calls = 0
+    local origSetSearch = Bags.SetSearch
+    function Bags:SetSearch(q)
+      calls = calls + 1
+      assert.is_true(calls <= 1, "OnTextChanged recursed")
+      return origSetSearch(self, q)
+    end
+    HL.charDB.bags.search = "alpha"
+    Bags:Refresh()
+    assert.are.equal(0, calls)
+    if searchFrame then
+      local onChanged = searchFrame:GetScript("OnTextChanged")
+      assert.is_function(onChanged)
+      onChanged(searchFrame)
+      assert.are.equal(0, calls)
+    end
+  end)
+
+  it("paginates more than 56 items", function()
+    _G.C_Container = {
+      GetContainerNumSlots = function(bag)
+        return bag == 0 and 60 or 0
+      end,
+      GetContainerItemInfo = function(_, slot)
+        return { itemID = 1000 + slot, iconFileID = slot, quality = 1, itemLevel = 1, stackCount = 1 }
+      end,
+    }
+    _G.C_Item = {
+      GetItemInfo = function(itemID)
+        return string.format("Item %04d", itemID), nil, 1, 1, nil, "Misc", "Junk"
+      end,
+    }
+
+    Bags:OnInitialize()
+    Bags:Refresh()
+    assert.are.equal(2, Bags:GetTotalPages())
+    assert.are.equal(1, Bags:GetPage())
+    Bags:NextPage()
+    assert.are.equal(2, Bags:GetPage())
+    local slots = Bags:GetSlotButtons()
+    assert.is_not_nil(slots[4].item)
+    assert.is_nil(slots[5].item)
+    Bags:PrevPage()
+    assert.are.equal(1, Bags:GetPage())
+  end)
+
+  it("respects disabled bag setting", function()
+    HL.db = { bags = { enabled = false } }
+    Bags:OnInitialize()
+    assert.is_false(Bags:Open())
+    assert.is_false(Bags:Toggle())
+  end)
 end)

@@ -214,6 +214,9 @@ local DEFAULTS_DB = {
     enabled = true,
     recallSpellID = nil,
   },
+  bags = {
+    enabled = true,
+  },
   debugPill = {
     shown = false,
     point = "TOP",
@@ -433,6 +436,7 @@ local function PrintHelp()
   HL.Print("  /hl sheathe [on|off] - Toggle idle auto-sheathe")
   HL.Print("  /hl dim - Toggle manual Dim/Fog atmosphere filter")
   HL.Print("  /hl torch [set|clear] [itemID] - Configure Night Watch Torch override")
+  HL.Print("  /hl bags - Toggle unified Hearthlight Bags (if not yielded)")
   HL.Print("  /hl test <rain|snow|sandstorm|blight|night|day|dawn|dusk|indoors|submerged|clear> - Simulate atmosphere")
   HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Preview representative HUD data")
   HL.Print("  /hl test biome <biomeId> - Simulate a biome (e.g. lush_forest, alpine_snow, blighted_undead)")
@@ -797,6 +801,21 @@ local function HandleSlashCommand(input)
       HL.Effects:SetPreview(arg1)
     else
       HL.Print("Effects module not loaded.")
+    end
+    return
+  end
+
+  if cmd == "bags" then
+    if HL.Bags and HL.Bags.Toggle then
+      if HL.Bags:IsYielded() then
+        HL.Print("Hearthlight Bags is yielded to a loaded third-party bag addon.")
+      elseif HL.db and HL.db.bags and HL.db.bags.enabled == false then
+        HL.Print("Hearthlight Bags is disabled in Settings.")
+      else
+        HL.Bags:Toggle()
+      end
+    else
+      HL.Print("Bags module not loaded.")
     end
     return
   end

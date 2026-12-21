@@ -187,8 +187,8 @@ def parse_luac_limits(output: str) -> list[tuple[str, int, int]]:
     function_name = None
     header = re.compile(r"^\s*(?:function|main)\s+<(.+?)>")
     stats = re.compile(
-        r"^\s*\d+\s+params,\s*(\d+)\s+upvalues,\s*"
-        r"\d+\s+stacks,\s*(\d+)\s+locals"
+        r"^\s*\d+\+?\s+params?,\s*\d+\s+(?:slots?|stacks?),\s*"
+        r"(\d+)\s+upvalues?,\s*(\d+)\s+locals?"
     )
     for line in output.splitlines():
         match = header.match(line)

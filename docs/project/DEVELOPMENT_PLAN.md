@@ -7,31 +7,32 @@ This plan synthesizes the feature and architecture patterns of:
 
 This is a functional synthesis, not a source-port plan. Hearthlight UI remains pure Lua 5.1, has zero external libraries, targets WoW: Forever `1.60.1`, and keeps addon runtime code under `HearthlightUI/`.
 
+> **Roadmap Mapping:** Execution Phases `0–5` below correspond to the engineering stabilization & expansion track covering Product Roadmap `Phases 1–5` and `Phase 6 (6A–6E)` in [HEARTHLIGHT_BLUEPRINT.MD](./HEARTHLIGHT_BLUEPRINT.MD).
+
 ## 1. Current-State Findings
 
 ### Already implemented
 
-- `Core/Init.lua` provides the `HL` namespace, saved variables, module registration, `OnInitialize`/`OnEnable` lifecycle, slash commands, and combat deferral.
+- **Runtime footprint:** `33` Lua modules listed in `HearthlightUI/HearthlightUI.toc` (exact match: `0` missing, `0` unlisted, `0` duplicates), `16` bespoke `.tga` textures in `HearthlightUI/Media/Textures/`, `HL.version = "0.6.0-phase6a"`, `## X-Curse-Project-ID: 000000`. All `33/33` files compile cleanly with Lua 5.1 `luac -p` (actual max `82/200` locals in `Modules/ContextualTray.lua`, `25/60` upvalues in `Modules/Effects.lua`), with `0` deprecated-global or raw `PLAYER_REGEN_ENABLED` errors.
+- `Core/Init.lua` provides the `HL` namespace, saved variables, module registration, `OnInitialize`/`OnEnable` lifecycle, slash commands, combat deferral, and public `HL:RegisterMovable` / `HL:RegisterOptionPage` entry points.
 - `Core/Events.lua` centralizes event registration and throttled polling.
-- `Core/Fader.lua` already provides alpha-only combat/target/cast/hover fading and dialogue fading.
-- `Core/Mover.lua` provides basic drag-to-position, 4px snapping, layout presets, reset, and edit-mode combat shutdown.
-- `Core/Profiles.lua` provides versioned named-profile storage, migration, character/spec assignment, sanitized import/export, and profile activation.
+- `Core/Fader.lua` provides alpha-only combat/target/cast/hover fading, dialogue fading, always-visible exceptions, and shared simulation mode.
+- `Core/Mover.lua` provides drag-to-position, keyboard nudging, 4px grid plus pixel mode, alignment guides, overlap cycling, layout presets, reset, and edit-mode combat shutdown.
+- `Core/Profiles.lua` provides versioned named-profile storage, migration, character/spec assignment, sanitized import/export, and profile activation. All `26` stateful runtime modules (`Atmosphere/ThemeEngine`, `Atmosphere/Weather`, `Core/Fader`, `Core/Init`, all `21` modules under `Modules/`, and `UI/Config`) implement `OnProfileApplied`.
 - `Atmosphere/Biomes.lua`, `Weather.lua`, and `ThemeEngine.lua` provide the core biome/weather/time composition pipeline.
-- `Modules/` contains unit frames, cast bars, combat alerts, action bars, cooldowns, minimap, world, contextual tray, nameplates, raid frames, QoL, compatibility, and peripheral effects.
-- `UI/Setup.lua` and `UI/Config.lua` provide a first-run wizard and categorized settings.
-- `Modules/SpecProfiles.lua` saves per-character specialization settings, but it is not a general named-profile system.
+- `Modules/` contains all `21` runtime feature modules: `Vignette`, `Effects`, `UnitFrames`, `CastBar`, `CombatAlerts`, `World`, `Camera`, `Minimap`, `ContextualTray`, `AutoSheathe`, `ActionBars`, `Cooldowns`, `QoL`, `Compat` (with opt-in enablement & zone reservation controls), `Skinning` (uncommitted working-tree expansion: 50+ built-in frames, 7 `WINDOW_GROUPS`, `SetGroupEnabled`, dynamic `ChatFrame1..10` / `ContainerFrame1..13`), `DataBar`, `Travel`, `Bags`, `Nameplates`, `RaidFrames`, and `SpecProfiles`.
+- `UI/Setup.lua`, `UI/OptionsRegistry.lua`, `UI/StyleCards.lua`, and `UI/Config.lua` provide the first-run wizard, global settings search (uncommitted expansion to 8 result rows with right-aligned page labels, content header/divider, and `Blizzard Skins` tab), reusable style cards, and categorized settings.
+- **Tooling & tests:** `.luacheckrc`, `.pkgmeta`, `16` Busted spec files under `tests/` (including uncommitted dynamic chat/bag & group-restore specs in `tests/skinning_spec.lua`) plus `tests/mocks/wow_api.lua`, `.tools/guardrails.py`, `.tools/tests/test_guardrails.py` (`6/6` passing), `.github/workflows/ci.yml`, and `.github/workflows/release.yml`.
 
 ### Important gaps
 
-- The current checkout has `.luacheckrc`, `tests/mocks/wow_api.lua`, focused Busted specs, `.pkgmeta`, and CI/release workflows.
-- `UI/Config.lua` has categorized pages but no global settings search or prebuilt option index.
-- `Core/Mover.lua` lacks keyboard nudging, alignment guides, overlap cycling, pixel-precise controls, and reusable element registration beyond the current frame list.
-- Profile switching currently updates the saved settings table and notifies modules. Module-specific `OnProfileApplied` refresh hooks still need completion for every feature module.
-- `.tools/guardrails.py` compiles runtime Lua files with Lua 5.1, enforces 200-local/60-upvalue limits, verifies TOC entries, blocks known deprecated globals, and rejects raw `PLAYER_REGEN_ENABLED` registration.
-- `Modules/Skinning.lua`, `Modules/DataBar.lua`, `Modules/Travel.lua`, and `Modules/Bags.lua` are planned in the blueprint but are not present.
-- The current weather simulator changes atmosphere state but does not provide Poulpix-style sample combat/unit/action-bar data for editor testing.
-- The current Config and Mover APIs still need module-owned option builders and movable-element metadata to be migrated to the new public registration entry points.
-- `HL:RegisterMovable` and `HL:RegisterOptionPage` now provide public registration entry points; the existing Mover and Config implementations are their first consumers.
+- **CI blocker in `.tools/guardrails.py` (`parse_luac_limits` line 183):** **Fixed** — updated regex to match real Lua 5.1 `luac -l -p` output (`0+ params, N slots, N upvalues, N locals, ...`) and added a real-`luac` test in `.tools/tests/test_guardrails.py`.
+- **`Modules/Skinning.lua` theme, backdrop & taint gaps:** Theme token integration (`HL.Theme` colors & Fantasy/Minimal `backdropSpec`), taint-safe child chrome frames tracked via a weak-keyed table for non-`BackdropTemplate` `1.60.1` Blizzard windows, `IsForbidden()` guards, and deferred combat refresh are **implemented**. Dynamic skinning of `WorldMapFrame`, `ContainerFrameCombinedBags`, `ContainerFrame1..13`, `CharacterFrameTab1..5`, and `ChatFrame1..10` still requires live `/console taintLog 1` verification across combat and ESC-menu transitions.
+- **`Modules/Bags.lua` bugs & missing UX:** 4-edge slot borders (no icon occlusion), empty-slot clearing, `OnTextChanged` recursion guard, `392x440` `8x7` paginated grid (56 slots/page), stack counts, tooltips, `/hl bags` slash command, and Config UI controls are **implemented**. Remaining optional UX: `OpenAllBags`/`ToggleAllBags` hooks.
+- **`Modules/Travel.lua` & `Modules/DataBar.lua`:** Fixed `Travel:GetWaypointInfo` duplicate `* 1000` world-yard multiplier, added `UiMapPoint` single-table support, gated `TAXIMAP_CLOSED` flight timer on `UnitOnTaxi("player")`, added `ResetFlightTimer()`, and added the `Data, Travel & Bags` tab in `UI/Config.lua`.
+- **`Modules/Effects.lua` (pending Phase 6A live-test rework):** `sparks` and `arcane` are not handled in `EvaluateEnvironment()`, so the 8s preview ends after the initial ~1s burst; `hearth` never spawns `"hearth"` particles and is suppressed when `fogAccum > 0.005`; `eating`/`drinking` spawn behind bottom action bars (`y = 8..8%`) with narrow aura-name-only detection and no Config preview buttons.
+- **Minor architectural & polish gaps:** `HL:RegisterOptionPage` is defined in `Core/Init.lua` but not yet consumed by `UI/Config.lua`; `Core/Mover.lua` legacy `Mover:Register` callers are not yet unified onto `HL:RegisterMovable`; `Modules/ActionBars.lua` lacks out-of-range/out-of-mana tint; `Modules/RaidFrames.lua` lacks missing-buff badges on raid cells; custom shape `.tga` masks are not yet generated.
+- **Test & release metadata gaps:** Unit test suite (`16` specs) lacks dedicated specs for `Biomes`, `ThemeEngine`, `Events`, and `Effects`. `HL.version` in `Core/Init.lua` is still `"0.6.0-phase6a"` and `HearthlightUI.toc` still has placeholder `## X-Curse-Project-ID: 000000`.
 
 ## 2. Architecture Direction
 
@@ -68,6 +69,8 @@ Do not create a second module lifecycle or a second event bus. Existing modules 
 
 Goal: make every later change mechanically verifiable before adding more feature breadth.
 
+Current status: implemented (`ci.yml`, `release.yml`, `.luacheckrc`, `.pkgmeta`, `16` Busted specs, `.tools/guardrails.py` passing on all `33` runtime files). Remaining: add specs for `Biomes`, `ThemeEngine`, `Events`, and `Effects`.
+
 Deliverables:
 
 - Add `.luacheckrc` for Lua 5.1, verified 1.60.1 globals, `HearthlightDB`, and `HearthlightCharDB`.
@@ -91,6 +94,8 @@ Acceptance gate:
 ### Phase 1: Profiles, Migration, and Public Registration APIs
 
 Goal: provide the profile and registration foundation used by the editor, Config, and future modules.
+
+Current status: complete (`Core/Profiles.lua`, `OnProfileApplied` implemented across all `26` stateful runtime modules, Config profile controls, and `HL:RegisterMovable`/`HL:RegisterOptionPage` entry points). Follow-up: migrate `UI/Config.lua` to consume `HL:RegisterOptionPage` and unify legacy `Mover:Register` callers onto `HL:RegisterMovable`.
 
 Deliverables:
 
@@ -127,7 +132,7 @@ Acceptance gate:
 
 Goal: make editing and configuration predictable at scale without making the core UI monolithic.
 
-Current status: the Mover editor slice, reusable options registry/search, and shared style-card API are implemented. Phase 2 remains in progress until the full acceptance gate is validated in-game.
+Current status: implemented (`Core/Mover.lua` keyboard nudging, grid/pixel snapping, alignment guides, and overlap cycling; `UI/OptionsRegistry.lua`; `UI/StyleCards.lua`; `UI/Config.lua` global search, expanded 8-row result list, and content header/divider; `UI/Setup.lua` reusing shared style-card & profile APIs). Pending full in-game acceptance validation.
 
 Deliverables:
 
@@ -159,7 +164,7 @@ Acceptance gate:
 
 Goal: complete the current HUD modules and make their behavior consistent with the atmosphere pipeline.
 
-Current status: Phase 3 is complete. Shared Fader simulation, data-only unit-frame/cast-bar/action-bar/cooldown/nameplate/raid preview paths, and always-visible exceptions have passed live `/hl sim` and combat/reload validation.
+Current status: Phase 3 is complete. Shared Fader simulation, data-only unit-frame/cast-bar/action-bar/cooldown/nameplate/raid preview paths, and always-visible exceptions have passed live `/hl sim` and combat/reload validation. Targeted follow-up polish remaining: `Modules/Effects.lua` rework (`sparks`, `arcane`, `hearth`, live `eating`/`drinking` triggers & placement), `Modules/ActionBars.lua` out-of-range/out-of-mana tint, and `Modules/RaidFrames.lua` missing-buff badges.
 
 Deliverables:
 
@@ -196,6 +201,8 @@ Acceptance gate:
 
 Goal: add the broad feature areas currently planned but absent from the runtime.
 
+Current status: in progress — `Modules/Skinning.lua`, `Modules/DataBar.lua`, `Modules/Travel.lua`, `Modules/Bags.lua`, the `Data, Travel & Bags` & `Blizzard Skins` Config tabs, `/hl bags`, and expanded unit specs are implemented and stabilized. Remaining for the acceptance gate: live `/console taintLog 1` verification across combat/ESC-menu transitions and optional `OpenAllBags`/`ToggleAllBags` hooks.
+
 Deliverables:
 
 - Add `Modules/Skinning.lua`:
@@ -225,9 +232,7 @@ Acceptance gate:
 
 Goal: make the feature-complete addon stable for real users and deployable from CI.
 
-Current status: Phase 5 has started with the compatibility slice. The Compat module now has opt-in
-ecosystem enablement, zone reservation controls, automatic safe-layout application, and a clean
-disable path. CI/release workflows are already present and remain part of the Phase 5 acceptance gate.
+Current status: in progress — `Modules/Compat.lua` opt-in enablement, zone reservation controls, automatic safe-layout application, `.tools/guardrails.py` (passing), and CI/release workflows are implemented. Remaining gate items: add missing unit/integration specs (`Biomes`, `ThemeEngine`, `Events`, `Effects`), run the live combat/taint matrix and refresh `docs/project/API_PROBE_RESULTS.md`, bump `HL.version` from `"0.6.0-phase6a"`, and replace placeholder `## X-Curse-Project-ID: 000000`.
 
 Deliverables:
 
