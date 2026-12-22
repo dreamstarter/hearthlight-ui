@@ -616,11 +616,31 @@ local function BuildFaderPage(page, idx)
     if HL.Fader then HL.Fader:SetEnabled(v) else HL.db.fader.enabled = v end
   end)
 
-  y = CreateSlider(page, idx, 14, y - 4, 240, "Out-of-Combat Opacity Floor", 0.0, 1.0, 0.05, function(v)
+  CreateCheckbox(page, idx, 252, y + 24, "Hover Faded UI Unfades All", "Hovering any faded HUD element unfades the entire Hearthlight UI for the duration below.", function()
+    return HL.db.fader.hoverUnfadeAll ~= false
+  end, function(v)
+    if HL.Fader and HL.Fader.SetHoverUnfadeAll then
+      HL.Fader:SetHoverUnfadeAll(v)
+    else
+      HL.db.fader.hoverUnfadeAll = v
+    end
+  end)
+
+  y = CreateSlider(page, idx, 14, y - 4, 210, "Out-of-Combat Opacity Floor", 0.0, 1.0, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return HL.db.fader.defaultAlpha end, function(v)
     HL.db.fader.defaultAlpha = v
     if HL.Fader then HL.Fader:Evaluate() end
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Hover Unfade Duration", 0.5, 15.0, 0.5, function(v)
+    return string.format("%.1fs", v)
+  end, function() return (HL.db.fader and HL.db.fader.hoverUnfadeDuration) or 3.0 end, function(v)
+    if HL.Fader and HL.Fader.SetHoverUnfadeDuration then
+      HL.Fader:SetHoverUnfadeDuration(v)
+    else
+      HL.db.fader.hoverUnfadeDuration = v
+    end
   end)
 
   y = CreateSectionHeader(page, y - 6, "Per-Element Fade When Exploring")
@@ -636,6 +656,7 @@ local function BuildFaderPage(page, idx)
     { id = "raidFrames", label = "Raid Frames", def = true },
     { id = "microBar", label = "Micro Menu", def = true },
     { id = "bagBar", label = "Bag Bar", def = true },
+    { id = "xpRepBar", label = "XP & Reputation Bar", def = true },
   }
   for i = 1, #elems do
     local el = elems[i]
@@ -755,6 +776,13 @@ local function BuildActionBarsCooldownsPage(page, idx)
     if HL.ActionBars then HL.ActionBars:RefreshStyles() end
   end)
 
+  CreateCheckbox(page, idx, 252, y + 24, "Skin XP/Rep, Micro & Bag Bars", "Applies Hearthlight chrome to XP/Reputation, Micro Menu, Bag & Keyring bars.", function()
+    return HL.db.actionBars.skinHudBars ~= false
+  end, function(v)
+    HL.db.actionBars.skinHudBars = v
+    if HL.ActionBars then HL.ActionBars:RefreshStyles() end
+  end)
+
   local kbBtn = CreateButton(page, 190, 24, "Start Hover-to-Keybind (/hl kb)", function()
     if HL.ActionBars then
       configFrame:Hide()
@@ -763,6 +791,25 @@ local function BuildActionBarsCooldownsPage(page, idx)
   end)
   kbBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
   y = y - 34
+
+  y = CreateSectionHeader(page, y - 4, "Experience & Reputation Bars")
+  y = CreateSlider(page, idx, 14, y, 210, "XP / Rep Bar Width", 200, 1000, 10, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.actionBars.xpRepWidth or 560 end, function(v)
+    HL.db.actionBars.xpRepWidth = v
+    if HL.ActionBars and HL.ActionBars.ApplyXpRepDimensions then
+      HL.ActionBars:ApplyXpRepDimensions()
+    end
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "XP / Rep Bar Height", 6, 32, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.actionBars.xpRepHeight or 14 end, function(v)
+    HL.db.actionBars.xpRepHeight = v
+    if HL.ActionBars and HL.ActionBars.ApplyXpRepDimensions then
+      HL.ActionBars:ApplyXpRepDimensions()
+    end
+  end)
 
   y = CreateSectionHeader(page, y - 4, "Cooldown Tracker")
   y = CreateCheckbox(page, idx, 14, y, "Enable Cooldown Tracker", nil, function()
@@ -797,11 +844,22 @@ end
 
 local function BuildMinimapWorldPage(page, idx)
   local y = CreateSectionHeader(page, -10, "Minimap & World Atmosphere")
+  local shapeRowY = y
   y = CreateToggleGroup(page, idx, 14, y, "Minimap Shape:", {
     { label = "Round", value = "round", width = 88 },
     { label = "Square", value = "square", width = 88 },
   }, function() return HL.db.minimap.shape end, function(v)
     if HL.Minimap then HL.Minimap:SetShape(v) end
+  end)
+
+  CreateSlider(page, idx, 252, shapeRowY, 210, "Minimap Scale", 0.60, 1.80, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return (HL.db.minimap and HL.db.minimap.scale) or 1.0 end, function(v)
+    if HL.Minimap and HL.Minimap.SetScale then
+      HL.Minimap:SetScale(v)
+    else
+      HL.db.minimap.scale = v
+    end
   end)
 
   y = CreateCheckbox(page, idx, 14, y, "Biome Zone Title Banners", nil, function()
@@ -1264,7 +1322,7 @@ local function BuildEffectsPage(page, idx)
   local previews = {
     "rain", "snow", "sandstorm", "fog", "sunbreak",
     "lightning", "fireflies", "embers", "bubbles", "sparks",
-    "arcane", "hearth", "clear",
+    "arcane", "hearth", "eating", "drinking", "clear",
   }
   local bx = 14
   for i = 1, #previews do

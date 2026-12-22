@@ -5,6 +5,9 @@ local state = {}
 local function NewFrame()
   local frame = {
     _alpha = 1,
+    _width = 0,
+    _height = 0,
+    _scale = 1,
     _scripts = {},
     _text = "",
     _frameLevel = 1,
@@ -18,7 +21,28 @@ local function NewFrame()
     return self._alpha
   end
 
-  function frame:SetSize()
+  function frame:SetSize(w, h)
+    self._width = w
+    self._height = h
+  end
+
+  function frame:GetWidth()
+    return self._width or 0
+  end
+
+  function frame:GetHeight()
+    return self._height or 0
+  end
+
+  function frame:SetScale(s)
+    self._scale = s
+  end
+
+  function frame:GetScale()
+    return self._scale or 1
+  end
+
+  function frame:SetClampedToScreen()
   end
 
   function frame:SetPoint()
@@ -98,10 +122,12 @@ local function NewFrame()
   function frame:SetStatusBarColor()
   end
 
-  function frame:SetWidth()
+  function frame:SetWidth(w)
+    self._width = w
   end
 
-  function frame:SetHeight()
+  function frame:SetHeight(h)
+    self._height = h
   end
 
   function frame:SetBlendMode()

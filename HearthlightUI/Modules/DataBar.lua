@@ -2,9 +2,16 @@ local _, HL = ...
 
 local DataBar = HL:RegisterModule("DataBar", {})
 
+local MIN_WIDTH = 140
+local MAX_WIDTH = 1100
+local H_PADDING = 28
+local WIDTH_STEP = 12
+local BAR_HEIGHT = 24
+
 local barFrame = nil
 local sessionStartGold = 0
 local sessionStartTime = 0
+local lastWidth = nil
 
 local function SafeNumber(value)
   return HL.SafeNumber(value)
@@ -199,6 +206,46 @@ local function BuildText(telemetry)
   return table.concat(parts, "  |  ")
 end
 
+local function MeasureTextWidth(fontString, contentText)
+  if fontString then
+    if type(fontString.GetUnboundedStringWidth) == "function" then
+      local ok, w = pcall(fontString.GetUnboundedStringWidth, fontString)
+      w = ok and SafeNumber(w) or nil
+      if w and w > 0 then
+        return w
+      end
+    end
+    if type(fontString.GetStringWidth) == "function" then
+      local ok, w = pcall(fontString.GetStringWidth, fontString)
+      w = ok and SafeNumber(w) or nil
+      if w and w > 0 then
+        return w
+      end
+    end
+  end
+  return (#tostring(contentText or "")) * 6.5
+end
+
+local function ResizeBar(contentText)
+  if not barFrame then
+    return
+  end
+  local measured = MeasureTextWidth(barFrame.text, contentText)
+  local raw = measured + H_PADDING
+  local snapped = math.ceil(raw / WIDTH_STEP) * WIDTH_STEP
+  local targetWidth = HL.Clamp(snapped, MIN_WIDTH, MAX_WIDTH)
+  if targetWidth ~= lastWidth then
+    lastWidth = targetWidth
+    if barFrame.SetWidth then
+      barFrame:SetWidth(targetWidth)
+    end
+  end
+end
+
+function DataBar:GetWidth()
+  return lastWidth or MIN_WIDTH
+end
+
 function DataBar:Update()
   if not barFrame or not barFrame.text then
     return
@@ -208,8 +255,14 @@ function DataBar:Update()
     barFrame:Hide()
     return
   end
+  local content = BuildText(self:GetTelemetry())
+  if content == "" then
+    barFrame:Hide()
+    return
+  end
   barFrame:Show()
-  barFrame.text:SetText(BuildText(self:GetTelemetry()))
+  barFrame.text:SetText(content)
+  ResizeBar(content)
 end
 
 local function EnsureFrame()
@@ -217,7 +270,7 @@ local function EnsureFrame()
     return barFrame
   end
   barFrame = HL.CreateBackdropFrame("Frame", "HearthlightDataBar", _G.UIParent)
-  barFrame:SetSize(420, 24)
+  barFrame:SetSize(MIN_WIDTH, BAR_HEIGHT)
   barFrame:SetPoint("TOP", _G.UIParent, "TOP", 0, -18)
   barFrame:SetFrameStrata("MEDIUM")
   barFrame:EnableMouse(false)
@@ -226,6 +279,9 @@ local function EnsureFrame()
   text:SetPoint("CENTER", barFrame, "CENTER", 0, 0)
   if text.SetJustifyH then
     text:SetJustifyH("CENTER")
+  end
+  if text.SetWordWrap then
+    text:SetWordWrap(false)
   end
   barFrame.text = text
 

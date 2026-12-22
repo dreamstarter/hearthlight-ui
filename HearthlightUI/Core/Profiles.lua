@@ -25,6 +25,8 @@ local DYNAMIC_SCHEMAS = {
     fade = true,
     minAlpha = 0,
   },
+  ["fader.alwaysVisible"] = true,
+  ["skinning.windows"] = true,
 }
 
 local function DeepCopy(src)
@@ -78,10 +80,14 @@ local function CleanValue(value, default, path, depth)
         return nil
       end
       local childDefault
-      if dynamic and (path == "positions" or path == "fader.elements") then
-        childDefault = dynamic
-      elseif dynamic then
-        childDefault = dynamic[k]
+      if dynamic ~= nil then
+        if type(dynamic) ~= "table" then
+          childDefault = dynamic
+        elseif path == "positions" or path == "fader.elements" then
+          childDefault = dynamic
+        else
+          childDefault = dynamic[k]
+        end
       else
         childDefault = default[k]
       end
@@ -574,12 +580,21 @@ function Profiles:ResolveAutoProfile()
   if not store.profiles[profileName] then
     profileName = "Default"
   end
-  self:Use(profileName)
+  if profileName ~= store.active then
+    self:Use(profileName)
+  else
+    self:Save(profileName, true)
+  end
   return profileName
 end
 
 function Profiles:OnInitialize()
   GetStore()
+  if HL.Events and HL.Events.Register then
+    HL.Events:Register("PLAYER_LOGOUT", "HL_ProfilesSave", function()
+      Profiles:Save(nil, true)
+    end)
+  end
 end
 
 function Profiles:OnEnable()

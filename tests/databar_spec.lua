@@ -102,4 +102,92 @@ describe("DataBar", function()
     assert.are.equal("dataBar", faded)
     assert.are.equal("panel", themed)
   end)
+
+  it("auto-sizes width up and down based on enabled elements", function()
+    _G.GetMoney = function() return 123456 end
+    _G.GetFramerate = function() return 60 end
+    _G.GetNetStats = function() return 10, 25 end
+    _G.GetZoneText = function() return "Valley of Strength" end
+    _G.date = function() return "12:30" end
+    _G.GetInventoryItemDurability = function(slot)
+      return slot == 1 and 85 or nil, slot == 1 and 100 or nil
+    end
+    _G.C_Container = {
+      GetContainerNumFreeSlots = function() return 10 end,
+      GetContainerNumSlots = function() return 20 end,
+    }
+    _G.UnitXP = function() return 50 end
+    _G.UnitXPMax = function() return 100 end
+
+    DataBar:OnInitialize()
+    DataBar:Update()
+    local wideWidth = DataBar:GetWidth()
+    assert.is_true(wideWidth > 420, "expected full telemetry bar wider than 420px, got " .. tostring(wideWidth))
+
+    HL.db.dataBar.gold = false
+    HL.db.dataBar.durability = false
+    HL.db.dataBar.bagSlots = false
+    HL.db.dataBar.progress = false
+    HL.db.dataBar.zone = false
+    DataBar:Update()
+    local narrowWidth = DataBar:GetWidth()
+    assert.is_true(narrowWidth < wideWidth, "expected bar to shrink when elements are disabled")
+    assert.is_true(narrowWidth >= 140)
+  end)
+
+  it("snaps and clamps measured FontString widths", function()
+    local measuredWidth = 500
+    local baseCreateFrame = _G.CreateFrame
+    _G.CreateFrame = function(...)
+      local f = baseCreateFrame(...)
+      local origCreateFS = f.CreateFontString
+      function f:CreateFontString(...)
+        local fs = origCreateFS(self, ...)
+        function fs:GetUnboundedStringWidth()
+          return measuredWidth
+        end
+        return fs
+      end
+      return f
+    end
+
+    DataBar:OnInitialize()
+    DataBar:Update()
+    -- 500 + 28 = 528, already divisible by 12
+    assert.are.equal(528, DataBar:GetWidth())
+
+    measuredWidth = 2000
+    DataBar:Update()
+    assert.are.equal(1100, DataBar:GetWidth())
+
+    measuredWidth = 20
+    DataBar:Update()
+    assert.are.equal(140, DataBar:GetWidth())
+  end)
+
+  it("hides cleanly when all telemetry elements are disabled", function()
+    local createdFrame
+    local baseCreateFrame = _G.CreateFrame
+    _G.CreateFrame = function(_, name, ...)
+      local f = baseCreateFrame(_, name, ...)
+      if name == "HearthlightDataBar" then
+        createdFrame = f
+      end
+      return f
+    end
+
+    HL.db.dataBar = {
+      enabled = true,
+      gold = false,
+      durability = false,
+      fps = false,
+      bagSlots = false,
+      progress = false,
+      zone = false,
+    }
+    DataBar:OnInitialize()
+    DataBar:Update()
+    assert.is_not_nil(createdFrame)
+    assert.is_false(createdFrame:IsShown())
+  end)
 end)

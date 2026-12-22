@@ -3,6 +3,9 @@ local _, HL = ...
 local MinimapMod = HL:RegisterModule("Minimap", {})
 
 local DEFAULT_SIZE = 156
+local MIN_SCALE = 0.6
+local MAX_SCALE = 1.8
+local DEFAULT_SCALE = 1.0
 local MEDALLION_SIZE = 68
 
 local BLIZZARD_BLOCKLIST = {
@@ -58,6 +61,16 @@ local collectedMap = {}
 
 local medallion = nil
 local wheelHooked = false
+
+local function IsForbiddenSafe(frame)
+  if frame and frame.IsForbidden then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if ok and forbidden then
+      return true
+    end
+  end
+  return false
+end
 
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
@@ -179,6 +192,44 @@ local function ApplyChromeTheme(frame, tokens)
   end
 end
 
+function MinimapMod:GetScale()
+  local cfg = HL.db and HL.db.minimap
+  local raw = tonumber(cfg and cfg.scale)
+  if not raw or raw ~= raw then
+    raw = DEFAULT_SCALE
+  end
+  if HL.Clamp then
+    raw = HL.Clamp(raw, MIN_SCALE, MAX_SCALE)
+  elseif raw < MIN_SCALE then
+    raw = MIN_SCALE
+  elseif raw > MAX_SCALE then
+    raw = MAX_SCALE
+  end
+  return math.floor(raw * 100 + 0.5) / 100
+end
+
+function MinimapMod:SetScale(scale)
+  local cfg = HL.db and HL.db.minimap
+  if not cfg then
+    return DEFAULT_SCALE
+  end
+  local raw = tonumber(scale)
+  if not raw or raw ~= raw then
+    raw = DEFAULT_SCALE
+  end
+  if HL.Clamp then
+    raw = HL.Clamp(raw, MIN_SCALE, MAX_SCALE)
+  elseif raw < MIN_SCALE then
+    raw = MIN_SCALE
+  elseif raw > MAX_SCALE then
+    raw = MAX_SCALE
+  end
+  local target = math.floor(raw * 100 + 0.5) / 100
+  cfg.scale = target
+  self:ApplyShape()
+  return target
+end
+
 function MinimapMod:ApplyShape()
   local mm = _G.Minimap
   local cfg = HL.db and HL.db.minimap
@@ -188,13 +239,19 @@ function MinimapMod:ApplyShape()
 
   local shape = (cfg.shape == "square") and "square" or "round"
   local size = cfg.size or DEFAULT_SIZE
+  local scale = self:GetScale()
+  local scaledSize = math.floor(size * scale + 0.5)
 
   HL.SafeCombatCall("Minimap_ApplyShape", function()
     if mm.SetSize then
       mm:SetSize(size, size)
     end
+    local scaleTarget = _G.MinimapCluster or mm
+    if scaleTarget and not IsForbiddenSafe(scaleTarget) and scaleTarget.SetScale then
+      pcall(scaleTarget.SetScale, scaleTarget, scale)
+    end
     if minimapAnchor and minimapAnchor.SetSize then
-      minimapAnchor:SetSize(size, size)
+      minimapAnchor:SetSize(scaledSize, scaledSize)
     end
     if mm.SetMaskTexture then
       if shape == "round" then
@@ -378,9 +435,10 @@ local function CreateMinimapChromeAndDrawer()
   local mm = _G.Minimap
   local cfg = HL.db and HL.db.minimap
   local size = (cfg and cfg.size) or DEFAULT_SIZE
+  local scaledSize = math.floor(size * MinimapMod:GetScale() + 0.5)
 
   minimapAnchor = CreateFrame("Frame", "HearthlightMinimapAnchor", _G.UIParent)
-  minimapAnchor:SetSize(size, size)
+  minimapAnchor:SetSize(scaledSize, scaledSize)
   minimapAnchor:SetFrameStrata("LOW")
   minimapAnchor:EnableMouse(false)
 

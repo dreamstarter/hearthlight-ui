@@ -53,4 +53,134 @@ describe("ActionBars and Cooldowns preview", function()
     assert.is_true(Cooldowns:IsPreviewActive())
     assert.is_false(Cooldowns:SetPreview(false))
   end)
+
+  it("skins XP/Rep, Micro Menu, Bag, and Keyring bars without mutating Blizzard frames and skips forbidden ones", function()
+    local xpBar = wow.frame()
+    function xpBar:SetStatusBarTexture() end
+    local microContainer = wow.frame()
+    local charBtn = wow.frame()
+    local bagsBar = wow.frame()
+    local backpackBtn = wow.frame()
+    local keyringBtn = wow.frame()
+    local forbiddenBar = wow.frame()
+    function forbiddenBar:IsForbidden() return true end
+
+    _G.MainMenuExpBar = xpBar
+    _G.ReputationWatchBar = forbiddenBar
+    _G.MicroMenuContainer = microContainer
+    _G.CharacterMicroButton = charBtn
+    _G.BagsBar = bagsBar
+    _G.MainMenuBarBackpackButton = backpackBtn
+    _G.KeyRingButton = keyringBtn
+
+    local function countKeys(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+    local xpKeys = countKeys(xpBar)
+    local charKeys = countKeys(charBtn)
+
+    HL.db.actionBars.skinHudBars = true
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:RefreshStyles()
+
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(xpBar))
+    assert.is_nil(ActionBars:GetStyledHudChrome(forbiddenBar))
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(microContainer))
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(charBtn))
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(bagsBar))
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(backpackBtn))
+    assert.is_not_nil(ActionBars:GetStyledHudChrome(keyringBtn))
+    assert.are.equal(xpKeys, countKeys(xpBar))
+    assert.are.equal(charKeys, countKeys(charBtn))
+
+    HL.db.actionBars.skinHudBars = false
+    ActionBars:RefreshStyles()
+    assert.is_false(ActionBars:GetStyledHudChrome(xpBar).chrome:IsShown())
+    assert.is_false(ActionBars:GetStyledHudChrome(charBtn).overlay:IsShown())
+  end)
+
+  it("resizes XP/Rep bars safely, clamps dimensions, skips forbidden frames, and defers in combat", function()
+    local mainContainer = wow.frame()
+    local childBar = wow.frame()
+    local childStatus = wow.frame()
+    local childOverlay = wow.frame()
+    childBar.StatusBar = childStatus
+    childBar.OverlayFrame = childOverlay
+    function childBar:SetStatusBarTexture() end
+    function mainContainer:GetChildren() return childBar end
+
+    local secondaryContainer = wow.frame()
+    local xpBar = wow.frame()
+    function xpBar:SetStatusBarTexture() end
+    local repBar = wow.frame()
+    local forbiddenBar = wow.frame()
+    function forbiddenBar:IsForbidden() return true end
+
+    _G.MainStatusTrackingBarContainer = mainContainer
+    _G.SecondaryStatusTrackingBarContainer = secondaryContainer
+    _G.MainMenuExpBar = xpBar
+    _G.ReputationWatchBar = repBar
+    _G.StatusTrackingBarManager = { bars = { forbiddenBar } }
+
+    local deferred = {}
+    HL.SafeCombatCall = function(key, fn)
+      if _G.InCombatLockdown and _G.InCombatLockdown() then
+        deferred[key] = fn
+        return
+      end
+      fn()
+    end
+
+    HL.db.actionBars.xpRepWidth = 640
+    HL.db.actionBars.xpRepHeight = 18
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:ApplyXpRepDimensions()
+
+    assert.are.equal(640, mainContainer:GetWidth())
+    assert.are.equal(18, mainContainer:GetHeight())
+    assert.are.equal(640, childBar:GetWidth())
+    assert.are.equal(18, childBar:GetHeight())
+    assert.are.equal(640, childStatus:GetWidth())
+    assert.are.equal(18, childStatus:GetHeight())
+    assert.are.equal(640, childOverlay:GetWidth())
+    assert.are.equal(18, childOverlay:GetHeight())
+    assert.are.equal(640, secondaryContainer:GetWidth())
+    assert.are.equal(18, secondaryContainer:GetHeight())
+    assert.are.equal(640, xpBar:GetWidth())
+    assert.are.equal(18, xpBar:GetHeight())
+    assert.are.equal(640, repBar:GetWidth())
+    assert.are.equal(18, repBar:GetHeight())
+    assert.are.equal(0, forbiddenBar:GetWidth())
+
+    -- Clamping out-of-range dimensions
+    HL.db.actionBars.xpRepWidth = 9999
+    HL.db.actionBars.xpRepHeight = 1
+    local w, h = ActionBars:GetXpRepDimensions()
+    assert.are.equal(1000, w)
+    assert.are.equal(6, h)
+    ActionBars:ApplyXpRepDimensions()
+    assert.are.equal(1000, mainContainer:GetWidth())
+    assert.are.equal(6, mainContainer:GetHeight())
+
+    -- Combat lockdown deferral
+    _G.InCombatLockdown = function() return true end
+    HL.db.actionBars.xpRepWidth = 420
+    HL.db.actionBars.xpRepHeight = 20
+    ActionBars:ApplyXpRepDimensions()
+    assert.are.equal(1000, mainContainer:GetWidth())
+    assert.are.equal(6, mainContainer:GetHeight())
+    assert.is_not_nil(deferred.ActionBars_XpRepSize)
+
+    _G.InCombatLockdown = function() return false end
+    deferred.ActionBars_XpRepSize()
+    assert.are.equal(420, mainContainer:GetWidth())
+    assert.are.equal(20, mainContainer:GetHeight())
+  end)
 end)

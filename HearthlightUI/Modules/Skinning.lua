@@ -290,6 +290,26 @@ local function ApplyPanel(frame, tokensOverride)
   end
   ApplyBackdropStyle(chrome, styleSpec, true)
   local lastChromeBackdrop = styleSpec.backdrop
+
+  local fadedRegions = {}
+  local candidates = {
+    frame.NineSlice,
+    frame.Bg,
+    frame.TitleBg,
+    frame.Inset and frame.Inset.NineSlice,
+    frame.Inset and frame.Inset.Bg,
+  }
+  for i = 1, #candidates do
+    local region = candidates[i]
+    if region and region.SetAlpha and region.GetAlpha then
+      fadedRegions[#fadedRegions + 1] = {
+        region = region,
+        alpha = region:GetAlpha() or 1,
+      }
+      pcall(region.SetAlpha, region, 0)
+    end
+  end
+
   if chrome.Show then
     chrome:Show()
   end
@@ -297,6 +317,10 @@ local function ApplyPanel(frame, tokensOverride)
   local function cleanup()
     if chrome.Hide then
       chrome:Hide()
+    end
+    for i = 1, #fadedRegions do
+      local entry = fadedRegions[i]
+      pcall(entry.region.SetAlpha, entry.region, entry.alpha)
     end
   end
   local function restyle(nextTokens)

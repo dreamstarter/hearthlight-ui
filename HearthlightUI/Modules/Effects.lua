@@ -8,6 +8,31 @@ local PREVIEW_DURATION = 8.0
 local SPARK_KEYWORDS = { "forge", "smelt", "smith", "mining", "engineering", "prospect" }
 local ARCANE_KEYWORDS = { "disenchant", "enchant", "alchemy", "transmute", "inscription", "milling" }
 
+local FOOD_ICON_IDS = { [134062] = true, [133943] = true, [134029] = true, [133974] = true, [133972] = true }
+local DRINK_ICON_IDS = { [132794] = true, [132800] = true, [132793] = true, [132795] = true, [132798] = true, [132787] = true }
+local FOOD_SPELL_IDS = { [433] = true, [434] = true, [435] = true, [1127] = true, [1129] = true, [1131] = true, [22731] = true, [25888] = true, [26473] = true, [29073] = true }
+local DRINK_SPELL_IDS = { [430] = true, [431] = true, [432] = true, [1133] = true, [1135] = true, [1137] = true, [22734] = true, [25696] = true, [29007] = true, [24355] = true }
+local BOTH_CONSUMABLE_SPELL_IDS = { [43180] = true, [43183] = true, [45548] = true, [167152] = true }
+
+local fxState = {
+  arcaneAccum = 0,
+  forgeAccum = 0,
+  eatFallbackUntil = 0,
+  drinkFallbackUntil = 0,
+  alternateConsume = false,
+}
+
+local function GetNow()
+  local fn = rawget(_G, "GetTime")
+  if type(fn) == "function" then
+    local ok, v = pcall(fn)
+    if ok then
+      return HL.SafeNumber(v) or 0
+    end
+  end
+  return 0
+end
+
 local PREVIEW_MODES = {
   rain = true,
   drizzle = true,
@@ -57,6 +82,9 @@ local envState = {
   wantSun = false,
   wantHearth = false,
   wantLightning = false,
+  wantArcane = false,
+  wantForge = false,
+  hearthPriority = false,
 }
 
 local frostAccum = 0
@@ -139,17 +167,33 @@ local function EvaluateEnvironment()
     submerged = true
   elseif pMode == "hearth" then
     resting = true
+    manualDimFog = false
+    weatherType = "clear"
   end
+
+  local now = GetNow()
+  local activeEating = isEating or (fxState.eatFallbackUntil > now)
+  local activeDrinking = isDrinking or (fxState.drinkFallbackUntil > now)
 
   local wantParticleKind = nil
   local spawnRate = 0
 
-  if cfg.stateFX and (pMode == "eating" or isEating) then
+  if pMode == "sparks" then
+    wantParticleKind = "sparks"
+    spawnRate = 11.0
+  elseif pMode == "arcane" then
+    wantParticleKind = "arcane"
+    spawnRate = 8.5
+  elseif cfg.stateFX and (pMode == "eating" or (activeEating and not activeDrinking)) then
     wantParticleKind = "eating"
-    spawnRate = 3.2
-  elseif cfg.stateFX and (pMode == "drinking" or isDrinking) then
+    spawnRate = 4.2
+  elseif cfg.stateFX and (pMode == "drinking" or (activeDrinking and not activeEating)) then
     wantParticleKind = "drinking"
-    spawnRate = 3.6
+    spawnRate = 4.6
+  elseif cfg.stateFX and activeEating and activeDrinking then
+    fxState.alternateConsume = not fxState.alternateConsume
+    wantParticleKind = fxState.alternateConsume and "eating" or "drinking"
+    spawnRate = 4.8
   elseif cfg.stateFX and submerged then
     wantParticleKind = "bubbles"
     spawnRate = 5.5
@@ -167,6 +211,9 @@ local function EvaluateEnvironment()
       wantParticleKind = "blight"
       spawnRate = 4.0 + weatherInt * 5.0
     end
+  elseif cfg.stateFX and (pMode == "hearth" or resting or hasCampfire) and not submerged then
+    wantParticleKind = "hearth"
+    spawnRate = 3.2
   elseif cfg.rarePhenomena and weatherType == "clear" and not indoors and not submerged then
     if biomeId == "lush_forest" and (timePhase == "night" or timePhase == "dusk") then
       wantParticleKind = "fireflies"
@@ -185,10 +232,12 @@ local function EvaluateEnvironment()
 
   local wantFrost = cfg.cornerFrost and (weatherType == "snow") and not indoors and not submerged
   local wantCondense = cfg.cornerFrost and (weatherType == "rain") and not indoors and not submerged
-  local wantFog = cfg.mistAndFog and (manualDimFog or weatherType == "blight" or weatherType == "sandstorm" or biomeId == "swamp")
+  local wantFog = cfg.mistAndFog and (pMode ~= "hearth") and (manualDimFog or weatherType == "blight" or weatherType == "sandstorm" or biomeId == "swamp")
   local wantSun = cfg.sunbreak and (timePhase == "dawn" or timePhase == "dusk") and (weatherType == "clear") and not indoors and not submerged
-  local wantHearth = cfg.mistAndFog and cfg.stateFX and (resting or hasCampfire) and not submerged
+  local wantHearth = cfg.mistAndFog and cfg.stateFX and (pMode == "hearth" or resting or hasCampfire) and not submerged
   local wantLightning = cfg.lightning and (weatherType == "rain") and (weatherInt >= 0.70) and not indoors and not submerged
+  local wantArcane = (pMode == "arcane")
+  local wantForge = (pMode == "sparks")
 
   envState.intensity = HL.Clamp(cfg.intensity or 0.85, 0, 1.5)
   envState.combatDim = cfg.combatDim
@@ -203,6 +252,9 @@ local function EvaluateEnvironment()
   envState.wantSun = wantSun
   envState.wantHearth = wantHearth
   envState.wantLightning = wantLightning
+  envState.wantArcane = wantArcane
+  envState.wantForge = wantForge
+  envState.hearthPriority = (pMode == "hearth" or hasCampfire)
   return envState
 end
 
@@ -213,29 +265,38 @@ local function PickEdgeXY(kind, sw, sh)
 
   if kind == "rain" or kind == "drizzle" then
     local x = leftSide and (math.random() * bandW) or (sw - math.random() * bandW)
-    return x, sh - math.random() * 20
+    return x, sh - math.random() * 20, leftSide
   elseif kind == "snow" or kind == "diamond" or kind == "petals" then
     if math.random() < 0.7 then
       local x = leftSide and (math.random() * bandW * 1.2) or (sw - math.random() * bandW * 1.2)
-      return x, sh - math.random() * 16
+      return x, sh - math.random() * 16, leftSide
     end
-    return math.random() * sw, sh - math.random() * (bandH * 0.45)
+    return math.random() * sw, sh - math.random() * (bandH * 0.45), leftSide
   elseif kind == "sandstorm" then
     local yEdge = (math.random() < 0.5) and (math.random() * bandH) or (sh - math.random() * bandH)
-    return -10, yEdge
-  elseif kind == "bubbles" or kind == "embers" or kind == "hearth" then
+    return -10, yEdge, true
+  elseif kind == "bubbles" or kind == "embers" then
     local x = leftSide and (math.random() * bandW) or (sw - math.random() * bandW)
-    return x, math.random() * 28
-  elseif kind == "eating" or kind == "drinking" then
-    local x = sw * 0.25 + math.random() * (sw * 0.50)
-    return x, math.random() * (sh * 0.08) + 8
-  elseif kind == "sparks" or kind == "arcane" then
-    local x = leftSide and (24 + math.random() * (bandW * 0.9)) or (sw - 24 - math.random() * (bandW * 0.9))
-    return x, 20 + math.random() * 60
+    return x, math.random() * 28, leftSide
+  elseif kind == "hearth" then
+    local x = leftSide and (16 + math.random() * (bandW * 0.85)) or (sw - 16 - math.random() * (bandW * 0.85))
+    return x, 120 + math.random() * 160, leftSide
+  elseif kind == "eating" then
+    local x = leftSide and (20 + math.random() * (bandW * 0.85)) or (sw - 20 - math.random() * (bandW * 0.85))
+    return x, 220 + math.random() * 160, leftSide
+  elseif kind == "drinking" then
+    local x = leftSide and (20 + math.random() * (bandW * 0.85)) or (sw - 20 - math.random() * (bandW * 0.85))
+    return x, 140 + math.random() * 160, leftSide
+  elseif kind == "sparks" then
+    local x = leftSide and (14 + math.random() * (bandW * 0.70)) or (sw - 14 - math.random() * (bandW * 0.70))
+    return x, 160 + math.random() * 180, leftSide
+  elseif kind == "arcane" then
+    local x = leftSide and (18 + math.random() * bandW) or (sw - 18 - math.random() * bandW)
+    return x, 140 + math.random() * math.max(120, sh - 280), leftSide
   else
     local x = leftSide and (math.random() * bandW) or (sw - math.random() * bandW)
     local y = 40 + math.random() * (sh - 80)
-    return x, y
+    return x, y, leftSide
   end
 end
 
@@ -259,12 +320,20 @@ local function SpawnParticle(kind)
   if not sw or sw <= 0 then sw = 1920 end
   if not sh or sh <= 0 then sh = 1080 end
 
-  local x, y = PickEdgeXY(kind, sw, sh)
+  local x, y, leftSide = PickEdgeXY(kind, sw, sh)
   slot.active = true
   slot.x = x
   slot.y = y
   slot.age = 0
   slot.phase = math.random() * 6.28
+  slot.gravity = 0
+  slot.wobbleFreq = 2.4
+  slot.rotateToVelocity = false
+  slot.pulseScale = 0
+  slot.colorShift = false
+  if slot.tex.SetRotation then
+    pcall(slot.tex.SetRotation, slot.tex, 0)
+  end
 
   local streakTex = (HL.Media and HL.Media.fxStreak) or "Interface\\Buttons\\WHITE8x8"
   local orbTex = (HL.Media and HL.Media.fxParticle) or "Interface\\Buttons\\WHITE8x8"
@@ -324,7 +393,7 @@ local function SpawnParticle(kind)
     slot.baseAlpha = 0.62
     slot.wobble = 26
     slot.r, slot.g, slot.b = 0.82, 0.96, 0.42
-  elseif kind == "embers" or kind == "hearth" then
+  elseif kind == "embers" then
     slot.tex:SetTexture(orbTex)
     slot.tex:SetBlendMode("ADD")
     slot.vx = -14 + math.random() * 28
@@ -335,6 +404,23 @@ local function SpawnParticle(kind)
     slot.baseAlpha = 0.60
     slot.wobble = 20
     slot.r, slot.g, slot.b = 1.00, 0.56, 0.18
+  elseif kind == "hearth" then
+    slot.tex:SetTexture(orbTex)
+    slot.tex:SetBlendMode("ADD")
+    slot.vx = -10 + math.random() * 20
+    slot.vy = 28 + math.random() * 26
+    slot.life = 3.2 + math.random() * 1.6
+    local sz = 9 + math.random() * 7
+    slot.sizeW, slot.sizeH = sz, sz
+    slot.baseAlpha = 0.68
+    slot.wobble = 26
+    slot.wobbleFreq = 1.4
+    slot.pulseScale = 0.22
+    if math.random() < 0.5 then
+      slot.r, slot.g, slot.b = 1.00, 0.72, 0.28
+    else
+      slot.r, slot.g, slot.b = 1.00, 0.54, 0.16
+    end
   elseif kind == "bubbles" then
     slot.tex:SetTexture(orbTex)
     slot.tex:SetBlendMode("ADD")
@@ -359,44 +445,63 @@ local function SpawnParticle(kind)
   elseif kind == "eating" then
     slot.tex:SetTexture(orbTex)
     slot.tex:SetBlendMode("BLEND")
-    slot.vx = -40 + math.random() * 80
-    slot.vy = -70 - math.random() * 50
-    slot.life = 0.9 + math.random() * 0.4
-    slot.sizeW, slot.sizeH = 6, 6
-    slot.baseAlpha = 0.52
-    slot.wobble = 8
-    slot.r, slot.g, slot.b = 0.84, 0.66, 0.40
+    slot.vx = leftSide and (25 + math.random() * 55) or (-25 - math.random() * 55)
+    slot.vy = 30 + math.random() * 45
+    slot.gravity = -240
+    slot.life = 1.3 + math.random() * 0.6
+    slot.sizeW = 7 + math.random() * 4
+    slot.sizeH = 6 + math.random() * 3
+    slot.baseAlpha = 0.72
+    slot.wobble = 10
+    if math.random() < 0.5 then
+      slot.r, slot.g, slot.b = 0.92, 0.72, 0.42
+    else
+      slot.r, slot.g, slot.b = 0.76, 0.54, 0.28
+    end
   elseif kind == "drinking" then
     slot.tex:SetTexture(orbTex)
     slot.tex:SetBlendMode("ADD")
-    slot.vx = -24 + math.random() * 48
-    slot.vy = 32 + math.random() * 36
-    slot.life = 1.1 + math.random() * 0.5
-    slot.sizeW, slot.sizeH = 8, 8
-    slot.baseAlpha = 0.46
-    slot.wobble = 12
-    slot.r, slot.g, slot.b = 0.46, 0.84, 1.00
+    slot.vx = -16 + math.random() * 32
+    slot.vy = 60 + math.random() * 55
+    slot.life = 1.6 + math.random() * 0.7
+    local sz = 9 + math.random() * 6
+    slot.sizeW, slot.sizeH = sz, sz
+    slot.baseAlpha = 0.68
+    slot.wobble = 22
+    slot.wobbleFreq = 3.2
+    slot.pulseScale = 0.18
+    slot.r, slot.g, slot.b = 0.36, 0.88, 1.00
   elseif kind == "sparks" then
     slot.tex:SetTexture(streakTex)
     slot.tex:SetBlendMode("ADD")
-    slot.vx = -120 + math.random() * 240
-    slot.vy = 140 + math.random() * 160
-    slot.life = 0.65 + math.random() * 0.45
-    slot.sizeW, slot.sizeH = 6, 20
-    slot.baseAlpha = 0.78
-    slot.wobble = 10
-    slot.r, slot.g, slot.b = 1.00, 0.68, 0.24
+    slot.vx = leftSide and (90 + math.random() * 120) or (-90 - math.random() * 120)
+    slot.vy = 220 + math.random() * 200
+    slot.gravity = -520
+    slot.life = 0.75 + math.random() * 0.45
+    slot.sizeW = 5 + math.random() * 3
+    slot.sizeH = 22 + math.random() * 12
+    slot.baseAlpha = 0.90
+    slot.wobble = 0
+    slot.rotateToVelocity = true
+    slot.colorShift = true
+    slot.r, slot.g, slot.b = 1.00, 0.96, 0.72
   elseif kind == "arcane" then
     slot.tex:SetTexture(orbTex)
     slot.tex:SetBlendMode("ADD")
-    slot.vx = -48 + math.random() * 96
-    slot.vy = 60 + math.random() * 70
-    slot.life = 1.3 + math.random() * 0.7
-    local sz = 10 + math.random() * 8
+    slot.vx = -15 + math.random() * 30
+    slot.vy = 55 + math.random() * 55
+    slot.life = 1.8 + math.random() * 0.9
+    local sz = 12 + math.random() * 10
     slot.sizeW, slot.sizeH = sz, sz
-    slot.baseAlpha = 0.68
-    slot.wobble = 26
-    slot.r, slot.g, slot.b = 0.64, 0.54, 1.00
+    slot.baseAlpha = 0.78
+    slot.wobble = 62
+    slot.wobbleFreq = 4.6
+    slot.pulseScale = 0.35
+    if math.random() < 0.5 then
+      slot.r, slot.g, slot.b = 0.78, 0.32, 1.00
+    else
+      slot.r, slot.g, slot.b = 0.26, 0.88, 1.00
+    end
   end
 
   slot.tex:SetSize(slot.sizeW, slot.sizeH)
@@ -434,11 +539,12 @@ local function SyncDriver()
   local env = EvaluateEnvironment()
   local needUpdate = false
   if env then
-    if env.wantParticleKind or env.wantFrost or env.wantCondense or env.wantFog or env.wantSun or env.wantHearth or env.wantLightning then
+    local now = GetNow()
+    if env.wantParticleKind or env.wantFrost or env.wantCondense or env.wantFog or env.wantSun or env.wantHearth or env.wantLightning or env.wantArcane or env.wantForge then
       needUpdate = true
-    elseif previewRemaining > 0 then
+    elseif previewRemaining > 0 or fxState.eatFallbackUntil > now or fxState.drinkFallbackUntil > now then
       needUpdate = true
-    elseif frostAccum > 0.005 or rainAccum > 0.005 or fogAccum > 0.005 or sunAccum > 0.005 or hearthAccum > 0.005 or lightningAlpha > 0.005 then
+    elseif frostAccum > 0.005 or rainAccum > 0.005 or fogAccum > 0.005 or sunAccum > 0.005 or hearthAccum > 0.005 or lightningAlpha > 0.005 or fxState.arcaneAccum > 0.005 or fxState.forgeAccum > 0.005 then
       needUpdate = true
     elseif CountActiveParticles() > 0 then
       needUpdate = true
@@ -490,6 +596,8 @@ function Effects._OnUpdate(_, elapsed)
   fogAccum = StepAcc(fogAccum, env.wantFog, 0.35, 0.50, dt)
   sunAccum = StepAcc(sunAccum, env.wantSun, 0.35, 0.50, dt)
   hearthAccum = StepAcc(hearthAccum, env.wantHearth, 0.35, 0.50, dt)
+  fxState.arcaneAccum = StepAcc(fxState.arcaneAccum, env.wantArcane, 0.85, 0.65, dt)
+  fxState.forgeAccum = StepAcc(fxState.forgeAccum, env.wantForge, 1.2, 0.9, dt)
 
   -- Corner frost / condensation
   local cornerAlpha = 0
@@ -513,10 +621,29 @@ function Effects._OnUpdate(_, elapsed)
     end
   end
 
-  -- Mist / Fog / Hearth (bottom banks 1 & 2) and Sunbreak (top banks 3 & 4)
+  -- Hearth / Forge / Mist (bottom banks 1 & 2) and Arcane / Sunbreak (top banks 3 & 4)
   local bottomAlpha = 0
+  local bottomY = -24
+  local bottomBlend = "BLEND"
+  local bottomClamp = 0.50
   local br, bg, bb = 0.75, 0.80, 0.85
-  if fogAccum > 0.005 then
+  local isHearthBottom = false
+  local isForgeBottom = false
+  if hearthAccum > 0.005 and (env.hearthPriority or fogAccum <= 0.005) then
+    isHearthBottom = true
+    bottomBlend = "ADD"
+    bottomY = 40
+    bottomClamp = 0.55
+    bottomAlpha = hearthAccum * 0.42 * masterAlpha
+    br, bg, bb = 1.00, 0.56, 0.16
+  elseif fxState.forgeAccum > 0.005 then
+    isForgeBottom = true
+    bottomBlend = "ADD"
+    bottomY = 60
+    bottomClamp = 0.48
+    bottomAlpha = fxState.forgeAccum * 0.32 * masterAlpha
+    br, bg, bb = 1.00, 0.48, 0.12
+  elseif fogAccum > 0.005 then
     bottomAlpha = fogAccum * 0.30 * masterAlpha
     if env.weatherType == "blight" then
       br, bg, bb = 0.32, 0.68, 0.40
@@ -525,24 +652,31 @@ function Effects._OnUpdate(_, elapsed)
     else
       br, bg, bb = 0.72, 0.78, 0.86
     end
-  elseif hearthAccum > 0.005 then
-    bottomAlpha = hearthAccum * 0.24 * masterAlpha
-    br, bg, bb = 1.00, 0.58, 0.20
   end
 
   for i = 1, 2 do
     local m = mistBanks[i]
     if bottomAlpha > 0.005 then
-      local pulse = 0.86 + 0.14 * math.sin(animTime * 0.7 + i * 2.1)
+      local pulse
+      if isHearthBottom then
+        pulse = 0.78 + 0.14 * math.sin(animTime * 3.1 + i * 1.9) + 0.08 * math.sin(animTime * 7.3 + i)
+      elseif isForgeBottom then
+        pulse = 0.70 + 0.30 * math.sin(animTime * 5.2 + i)
+      else
+        pulse = 0.86 + 0.14 * math.sin(animTime * 0.7 + i * 2.1)
+      end
       local driftX = math.sin(animTime * 0.28 + i * 1.4) * 28
       m:ClearAllPoints()
       if i == 1 then
-        m:SetPoint("BOTTOMLEFT", fxFrame, "BOTTOMLEFT", -40 + driftX, -24)
+        m:SetPoint("BOTTOMLEFT", fxFrame, "BOTTOMLEFT", -40 + driftX, bottomY)
       else
-        m:SetPoint("BOTTOMRIGHT", fxFrame, "BOTTOMRIGHT", 40 - driftX, -24)
+        m:SetPoint("BOTTOMRIGHT", fxFrame, "BOTTOMRIGHT", 40 - driftX, bottomY)
+      end
+      if m.SetBlendMode then
+        m:SetBlendMode(bottomBlend)
       end
       m:SetVertexColor(br, bg, bb, 1)
-      m:SetAlpha(HL.Clamp(bottomAlpha * pulse, 0, 0.50))
+      m:SetAlpha(HL.Clamp(bottomAlpha * pulse, 0, bottomClamp))
       m:Show()
     else
       m:SetAlpha(0)
@@ -550,13 +684,26 @@ function Effects._OnUpdate(_, elapsed)
     end
   end
 
-  local topAlpha = (sunAccum > 0.005) and (sunAccum * 0.22 * masterAlpha) or 0
+  local topAlpha = 0
+  local isArcaneTop = false
+  if fxState.arcaneAccum > 0.005 then
+    isArcaneTop = true
+    topAlpha = fxState.arcaneAccum * 0.34 * masterAlpha
+  elseif sunAccum > 0.005 then
+    topAlpha = sunAccum * 0.22 * masterAlpha
+  end
   for i = 3, 4 do
     local m = mistBanks[i]
     if topAlpha > 0.005 then
-      local pulse = 0.84 + 0.16 * math.sin(animTime * 0.55 + i * 1.7)
-      m:SetVertexColor(1.00, 0.78, 0.42, 1)
-      m:SetAlpha(HL.Clamp(topAlpha * pulse, 0, 0.35))
+      if isArcaneTop then
+        local pulse = 0.76 + 0.24 * math.sin(animTime * 2.8 + i * 1.5)
+        m:SetVertexColor(0.62, 0.28, 1.00, 1)
+        m:SetAlpha(HL.Clamp(topAlpha * pulse, 0, 0.45))
+      else
+        local pulse = 0.84 + 0.16 * math.sin(animTime * 0.55 + i * 1.7)
+        m:SetVertexColor(1.00, 0.78, 0.42, 1)
+        m:SetAlpha(HL.Clamp(topAlpha * pulse, 0, 0.35))
+      end
       m:Show()
     else
       m:SetAlpha(0)
@@ -611,7 +758,10 @@ function Effects._OnUpdate(_, elapsed)
         p.tex:Hide()
       else
         liveCount = liveCount + 1
-        local wob = (p.wobble > 0) and (math.sin(animTime * 2.4 + p.phase) * p.wobble) or 0
+        if p.gravity ~= 0 then
+          p.vy = p.vy + p.gravity * dt
+        end
+        local wob = (p.wobble > 0) and (math.sin(animTime * (p.wobbleFreq or 2.4) + p.phase) * p.wobble) or 0
         p.x = p.x + (p.vx + wob) * dt
         p.y = p.y + p.vy * dt
         if p.x < -60 or p.x > (sw + 60) or p.y < -60 or p.y > (sh + 60) then
@@ -622,16 +772,27 @@ function Effects._OnUpdate(_, elapsed)
           local fadeIn = math.min(1, t / 0.18)
           local fadeOut = math.min(1, (1 - t) / 0.25)
           local a = p.baseAlpha * fadeIn * fadeOut * masterAlpha
+          if p.rotateToVelocity and p.tex.SetRotation then
+            local angle = math.atan2(p.vy, p.vx) - 1.5707963
+            pcall(p.tex.SetRotation, p.tex, angle)
+          end
+          if p.colorShift then
+            p.tex:SetVertexColor(1.0, 0.96 - t * 0.60, math.max(0.06, 0.72 - t * 0.66), 1)
+          end
+          if p.pulseScale > 0 then
+            local sc = 1.0 + p.pulseScale * math.sin(animTime * 5.0 + p.phase)
+            p.tex:SetSize(p.sizeW * sc, p.sizeH * sc)
+          end
           p.tex:ClearAllPoints()
           p.tex:SetPoint("CENTER", fxFrame, "BOTTOMLEFT", p.x, p.y)
-          p.tex:SetAlpha(HL.Clamp(a, 0, 0.85))
+          p.tex:SetAlpha(HL.Clamp(a, 0, 0.92))
         end
       end
     end
   end
 
-  if liveCount == 0 and not env.wantParticleKind and not env.wantFrost and not env.wantCondense and not env.wantFog and not env.wantSun and not env.wantHearth and not env.wantLightning and previewRemaining <= 0 then
-    if frostAccum <= 0.005 and rainAccum <= 0.005 and fogAccum <= 0.005 and sunAccum <= 0.005 and hearthAccum <= 0.005 and lightningAlpha <= 0.005 then
+  if liveCount == 0 and not env.wantParticleKind and not env.wantFrost and not env.wantCondense and not env.wantFog and not env.wantSun and not env.wantHearth and not env.wantLightning and not env.wantArcane and not env.wantForge and previewRemaining <= 0 then
+    if frostAccum <= 0.005 and rainAccum <= 0.005 and fogAccum <= 0.005 and sunAccum <= 0.005 and hearthAccum <= 0.005 and lightningAlpha <= 0.005 and fxState.arcaneAccum <= 0.005 and fxState.forgeAccum <= 0.005 then
       SyncDriver()
     end
   end
@@ -649,12 +810,39 @@ local function RefreshPlayerBuffState()
       end
       if type(aura.name) == "string" and not HL.IsSecret(aura.name) then
         local low = string.lower(aura.name)
-        if string.find(low, "food", 1, true) or string.find(low, "eat", 1, true) then
+        if not string.find(low, "well fed", 1, true) then
+          if string.find(low, "food & drink", 1, true) or string.find(low, "food and drink", 1, true) or string.find(low, "refreshment", 1, true) then
+            eating = true
+            drinking = true
+          elseif string.find(low, "food", 1, true) or string.find(low, "eat", 1, true) then
+            eating = true
+          elseif string.find(low, "drink", 1, true) then
+            drinking = true
+          elseif string.find(low, "cozy fire", 1, true) or string.find(low, "campfire", 1, true) then
+            campfire = true
+          end
+        end
+      end
+      local iconId = HL.SafeNumber(aura.icon)
+      if iconId then
+        if FOOD_ICON_IDS[iconId] then
           eating = true
-        elseif string.find(low, "drink", 1, true) or string.find(low, "refreshment", 1, true) then
+        end
+        if DRINK_ICON_IDS[iconId] then
           drinking = true
-        elseif string.find(low, "cozy fire", 1, true) or string.find(low, "campfire", 1, true) then
-          campfire = true
+        end
+      end
+      local sid = HL.SafeNumber(aura.spellId)
+      if sid then
+        if BOTH_CONSUMABLE_SPELL_IDS[sid] then
+          eating = true
+          drinking = true
+        end
+        if FOOD_SPELL_IDS[sid] then
+          eating = true
+        end
+        if DRINK_SPELL_IDS[sid] then
+          drinking = true
         end
       end
     end
@@ -691,24 +879,62 @@ local function OnPlayerSpellEvent(_, unit, _, spellID)
     return
   end
   local cfg = HL.db and HL.db.effects
-  if not cfg or not cfg.enabled or not cfg.professionFX then
+  if not cfg or not cfg.enabled then
     return
   end
+
+  local sid = HL.SafeNumber(spellID)
   local name = LookupSpellNameSafe(spellID)
-  if not name then
+  local low = name and string.lower(name) or nil
+
+  if cfg.stateFX then
+    local matchedConsume = false
+    local untilTime = GetNow() + 6.0
+    if sid and BOTH_CONSUMABLE_SPELL_IDS[sid] then
+      fxState.eatFallbackUntil = untilTime
+      fxState.drinkFallbackUntil = untilTime
+      matchedConsume = true
+    elseif sid and FOOD_SPELL_IDS[sid] then
+      fxState.eatFallbackUntil = untilTime
+      matchedConsume = true
+    elseif sid and DRINK_SPELL_IDS[sid] then
+      fxState.drinkFallbackUntil = untilTime
+      matchedConsume = true
+    elseif low and not string.find(low, "conjure", 1, true) and not string.find(low, "well fed", 1, true) then
+      if string.find(low, "food & drink", 1, true) or string.find(low, "food and drink", 1, true) or string.find(low, "refreshment", 1, true) then
+        fxState.eatFallbackUntil = untilTime
+        fxState.drinkFallbackUntil = untilTime
+        matchedConsume = true
+      elseif string.find(low, "food", 1, true) or string.find(low, "eat", 1, true) then
+        fxState.eatFallbackUntil = untilTime
+        matchedConsume = true
+      elseif string.find(low, "drink", 1, true) then
+        fxState.drinkFallbackUntil = untilTime
+        matchedConsume = true
+      end
+    end
+    if matchedConsume then
+      RefreshPlayerBuffState()
+      SyncDriver()
+      return
+    end
+  end
+
+  if not cfg.professionFX or not low then
     return
   end
-  local low = string.lower(name)
   for i = 1, #SPARK_KEYWORDS do
     if string.find(low, SPARK_KEYWORDS[i], 1, true) then
-      TriggerBurst("sparks", 9)
+      fxState.forgeAccum = math.max(fxState.forgeAccum, 0.85)
+      TriggerBurst("sparks", 12)
       SyncDriver()
       return
     end
   end
   for i = 1, #ARCANE_KEYWORDS do
     if string.find(low, ARCANE_KEYWORDS[i], 1, true) then
-      TriggerBurst("arcane", 9)
+      fxState.arcaneAccum = math.max(fxState.arcaneAccum, 0.85)
+      TriggerBurst("arcane", 12)
       SyncDriver()
       return
     end
@@ -717,6 +943,31 @@ end
 
 function Effects:IsActive()
   return onUpdateAttached
+end
+
+function Effects:GetState()
+  return {
+    active = onUpdateAttached,
+    previewMode = previewMode,
+    isEating = isEating,
+    isDrinking = isDrinking,
+    hasCampfire = hasCampfire,
+    eatFallbackUntil = fxState.eatFallbackUntil,
+    drinkFallbackUntil = fxState.drinkFallbackUntil,
+    env = EvaluateEnvironment(),
+    activeParticles = CountActiveParticles(),
+  }
+end
+
+function Effects:GetParticlePositions()
+  local out = {}
+  for i = 1, MAX_PARTICLES do
+    local p = particles[i]
+    if p and p.active then
+      out[#out + 1] = { x = p.x, y = p.y }
+    end
+  end
+  return out
 end
 
 function Effects:Refresh()
@@ -747,8 +998,14 @@ function Effects:SetPreview(mode)
 
   previewMode = cmd
   previewRemaining = PREVIEW_DURATION
-  if cmd == "sparks" or cmd == "arcane" then
+  if cmd == "sparks" then
+    fxState.forgeAccum = 0.85
     TriggerBurst(cmd, 14)
+  elseif cmd == "arcane" then
+    fxState.arcaneAccum = 0.85
+    TriggerBurst(cmd, 14)
+  elseif cmd == "hearth" then
+    hearthAccum = 0.85
   elseif cmd == "lightning" then
     lightningAlpha = 0.26
     lightningTimer = 0
@@ -761,9 +1018,19 @@ function Effects:OnInitialize()
   if HL.Events then
     HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_EffectsCombat", function()
       inCombat = true
+      fxState.eatFallbackUntil = 0
+      fxState.drinkFallbackUntil = 0
+      RefreshPlayerBuffState()
+      SyncDriver()
     end)
     HL.Events:Register("PLAYER_REGEN_ENABLED", "HL_EffectsCombat", function()
       inCombat = false
+    end)
+    HL.Events:Register("PLAYER_STARTED_MOVING", "HL_EffectsMove", function()
+      fxState.eatFallbackUntil = 0
+      fxState.drinkFallbackUntil = 0
+      RefreshPlayerBuffState()
+      SyncDriver()
     end)
     HL.Events:Register("PLAYER_UPDATE_RESTING", "HL_EffectsState", function()
       isResting = HL.SafeBool(_G.IsResting) or false
@@ -775,6 +1042,7 @@ function Effects:OnInitialize()
       end
     end)
     HL.Events:Register("UNIT_SPELLCAST_START", "HL_EffectsProf", OnPlayerSpellEvent)
+    HL.Events:Register("UNIT_SPELLCAST_CHANNEL_START", "HL_EffectsProf", OnPlayerSpellEvent)
     HL.Events:Register("UNIT_SPELLCAST_SUCCEEDED", "HL_EffectsProf", OnPlayerSpellEvent)
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_EffectsEnter", function()
       inCombat = HL.SafeBool(_G.InCombatLockdown) or false
@@ -858,6 +1126,11 @@ function Effects:OnEnable()
       sizeH = 8,
       baseAlpha = 0.4,
       wobble = 0,
+      wobbleFreq = 2.4,
+      gravity = 0,
+      rotateToVelocity = false,
+      pulseScale = 0,
+      colorShift = false,
       phase = 0,
       r = 1,
       g = 1,

@@ -50,6 +50,8 @@ local DEFAULTS_DB = {
     fadeInDuration = 0.25,
     fadeOutDuration = 0.8,
     holdDuration = 1.5,
+    hoverUnfadeAll = true,
+    hoverUnfadeDuration = 3.0,
     hpThreshold = 0.99,
     powerThreshold = 0.99,
     alwaysVisible = {},
@@ -106,6 +108,7 @@ local DEFAULTS_DB = {
     enabled = true,
     shape = "round",
     size = 156,
+    scale = 1.0,
     showCoords = true,
     drawerEnabled = true,
     medallionEnabled = true,
@@ -138,6 +141,9 @@ local DEFAULTS_DB = {
     hideMacroNames = false,
     hideHotkeys = false,
     fadeMicroAndBags = true,
+    skinHudBars = true,
+    xpRepWidth = 560,
+    xpRepHeight = 14,
   },
   cooldowns = {
     enabled = true,
@@ -425,7 +431,7 @@ local function PrintHelp()
   HL.Print("  /hl raidtest - Toggle solo 10-unit Raid Frame preview")
   HL.Print("  /hl spec [save|status] - Save or inspect active specialization profile")
   HL.Print("  /hl clickcast <slot> [spellName] - Bind raid click-cast (e.g. shiftleft)")
-  HL.Print("  /hl fx <rain|snow|sandstorm|fog|sunbreak|lightning|fireflies|embers|bubbles|sparks|arcane|hearth|clear> - Preview peripheral FX")
+  HL.Print("  /hl fx <rain|snow|sandstorm|fog|sunbreak|lightning|fireflies|embers|bubbles|sparks|arcane|hearth|eating|drinking|clear> - Preview peripheral FX")
   HL.Print("  /hl move - Toggle Edit Mode frame mover")
   HL.Print("  /hl fade [on|off|toggle] - Toggle dynamic HUD fader")
   HL.Print("  /hl mono - Toggle Monochrome / Dark Bar mode on unit frames")

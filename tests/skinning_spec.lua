@@ -179,4 +179,19 @@ describe("Skinning", function()
     assert.is_true(HearthlightUI.RegisterWindow("ForbiddenWindow", frame))
     assert.is_nil(frame:GetBackdrop())
   end)
+
+  it("fades Blizzard NineSlice and Bg regions while skinned and restores alpha on disable", function()
+    _G.BackdropTemplateMixin = {}
+    local frame = wow.frame()
+    frame.NineSlice = wow.frame(1)
+    frame.Bg = wow.frame(0.9)
+
+    assert.is_true(HearthlightUI.RegisterWindow("BlizzNineSliceWindow", frame))
+    assert.are.equal(0, frame.NineSlice:GetAlpha())
+    assert.are.equal(0, frame.Bg:GetAlpha())
+
+    assert.is_true(Skinning:SetWindowEnabled("BlizzNineSliceWindow", false))
+    assert.are.equal(1, frame.NineSlice:GetAlpha())
+    assert.are.equal(0.9, frame.Bg:GetAlpha())
+  end)
 end)

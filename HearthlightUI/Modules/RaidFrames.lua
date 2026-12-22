@@ -472,6 +472,11 @@ function RaidFrames:OnInitialize()
   end
   if HL.Fader and HL.Fader.Register then
     HL.Fader:Register("raidFrames", raidContainer)
+    if HL.Fader.RegisterHoverChild then
+      for i = 1, #buttons do
+        HL.Fader:RegisterHoverChild("raidFrames", buttons[i])
+      end
+    end
   end
 
   if HL.Events then

@@ -15,10 +15,143 @@ local BUTTON_GROUPS = {
   { prefix = "StanceButton", count = 10, barId = "stanceBar", bindPrefix = "SHAPESHIFTBUTTON" },
 }
 
+local XP_REP_MIN_WIDTH = 200
+local XP_REP_MAX_WIDTH = 1000
+local XP_REP_DEFAULT_WIDTH = 560
+local XP_REP_MIN_HEIGHT = 6
+local XP_REP_MAX_HEIGHT = 32
+local XP_REP_DEFAULT_HEIGHT = 14
+
 local styledButtons = setmetatable({}, { __mode = "k" })
 local hookedHoverButtons = setmetatable({}, { __mode = "k" })
 local buttonToBindCmd = setmetatable({}, { __mode = "k" })
+local styledHudChrome = setmetatable({}, { __mode = "k" })
+local hookedStatusContainers = setmetatable({}, { __mode = "k" })
 local registeredBars = {}
+local statusManagerHooked = false
+local applyingXpRepSize = false
+
+local MICRO_BUTTON_NAMES = {
+  "CharacterMicroButton",
+  "SpellbookMicroButton",
+  "PlayerSpellsMicroButton",
+  "TalentMicroButton",
+  "AchievementMicroButton",
+  "QuestLogMicroButton",
+  "SocialsMicroButton",
+  "GuildMicroButton",
+  "LFDMicroButton",
+  "LFGMicroButton",
+  "CollectionsMicroButton",
+  "EJMicroButton",
+  "StoreMicroButton",
+  "MainMenuMicroButton",
+  "HelpMicroButton",
+  "WorldMapMicroButton",
+  "ProfessionMicroButton",
+  "HousingMicroButton",
+}
+
+local BAG_BUTTON_NAMES = {
+  "MainMenuBarBackpackButton",
+  "CharacterBag0Slot",
+  "CharacterBag1Slot",
+  "CharacterBag2Slot",
+  "CharacterBag3Slot",
+  "CharacterReagentBag0Slot",
+  "KeyRingButton",
+  "BagBarExpandToggle",
+}
+
+local function IsForbiddenSafe(frame)
+  if frame and frame.IsForbidden then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if ok and forbidden then
+      return true
+    end
+  end
+  return false
+end
+
+local function ClampNumber(val, minV, maxV, fallback)
+  local n = tonumber(val)
+  if not n or n ~= n then
+    n = fallback
+  end
+  if n < minV then
+    n = minV
+  elseif n > maxV then
+    n = maxV
+  end
+  return math.floor(n + 0.5)
+end
+
+local function GetXpRepTargetSize()
+  local cfg = HL.db and HL.db.actionBars
+  local w = ClampNumber(cfg and cfg.xpRepWidth, XP_REP_MIN_WIDTH, XP_REP_MAX_WIDTH, XP_REP_DEFAULT_WIDTH)
+  local h = ClampNumber(cfg and cfg.xpRepHeight, XP_REP_MIN_HEIGHT, XP_REP_MAX_HEIGHT, XP_REP_DEFAULT_HEIGHT)
+  return w, h
+end
+
+local function SafeDimValue(val)
+  if HL.SafeNumber then
+    return HL.SafeNumber(val)
+  end
+  if type(val) == "number" then
+    return val
+  end
+  return nil
+end
+
+local function ResizeFrameSafe(frame, w, h)
+  if not frame or IsForbiddenSafe(frame) or not frame.SetSize then
+    return
+  end
+  local curW, curH
+  if frame.GetWidth then
+    local okW, valW = pcall(frame.GetWidth, frame)
+    if okW then
+      curW = SafeDimValue(valW)
+    end
+  end
+  if frame.GetHeight then
+    local okH, valH = pcall(frame.GetHeight, frame)
+    if okH then
+      curH = SafeDimValue(valH)
+    end
+  end
+  if curW and curH and math.abs(curW - w) <= 0.5 and math.abs(curH - h) <= 0.5 then
+    return
+  end
+  pcall(frame.SetSize, frame, w, h)
+end
+
+local function ResizeStatusTrackingBar(bar, w, h)
+  if not bar or IsForbiddenSafe(bar) then
+    return
+  end
+  ResizeFrameSafe(bar, w, h)
+  if bar.StatusBar and bar.StatusBar ~= bar then
+    ResizeFrameSafe(bar.StatusBar, w, h)
+  end
+  if bar.OverlayFrame then
+    ResizeFrameSafe(bar.OverlayFrame, w, h)
+  end
+  if bar.ExhaustionLevelFillBar and not IsForbiddenSafe(bar.ExhaustionLevelFillBar) and bar.ExhaustionLevelFillBar.SetHeight then
+    pcall(bar.ExhaustionLevelFillBar.SetHeight, bar.ExhaustionLevelFillBar, h)
+  end
+end
+
+local function RunCombatSafe(key, fn)
+  if HL.SafeCombatCall then
+    HL.SafeCombatCall(key, fn)
+    return
+  end
+  if _G.InCombatLockdown and _G.InCombatLockdown() then
+    return
+  end
+  fn()
+end
 
 local keybindMode = false
 local bindingsDirty = false
@@ -280,6 +413,352 @@ local function RegisterActionBarFaders()
     registeredBars.bagBar = _G.BagsBar
     HL.Fader:Register("bagBar", _G.BagsBar, { defaultFade = fadeMicro })
   end
+  local xpRepContainer = _G.StatusTrackingBarManager or _G.MainStatusTrackingBarContainer or _G.MainMenuExpBar
+  if xpRepContainer then
+    registeredBars.xpRepBar = xpRepContainer
+    HL.Fader:Register("xpRepBar", xpRepContainer, { defaultFade = fadeBars })
+  end
+end
+
+local function AttachHudContainerChrome(frame, padX, padY)
+  if not frame or IsForbiddenSafe(frame) then
+    return nil
+  end
+  local existing = styledHudChrome[frame]
+  if existing and existing.chrome then
+    if existing.chrome.Show then
+      existing.chrome:Show()
+    end
+    return existing
+  end
+  local chrome = HL.CreateBackdropFrame("Frame", nil, frame)
+  if chrome.ClearAllPoints then chrome:ClearAllPoints() end
+  chrome:SetPoint("TOPLEFT", frame, "TOPLEFT", -padX, padY)
+  chrome:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", padX, -padY)
+  if chrome.EnableMouse then chrome:EnableMouse(false) end
+  if chrome.SetFrameLevel then
+    local lvl = (frame.GetFrameLevel and frame:GetFrameLevel()) or 2
+    chrome:SetFrameLevel(math.max(0, lvl - 1))
+  end
+
+  local fadeList = { frame.Bg, frame.NineSlice, frame.MicroBagBar }
+  for i = 1, #fadeList do
+    local r = fadeList[i]
+    if r and r.SetAlpha then
+      pcall(r.SetAlpha, r, 0)
+    end
+  end
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(chrome, "panel")
+  end
+  local entry = existing or {}
+  entry.chrome = chrome
+  styledHudChrome[frame] = entry
+  return entry
+end
+
+local function AttachHudButtonBorder(btn, btnName, barId, cropIcon)
+  if not btn or IsForbiddenSafe(btn) then
+    return nil
+  end
+  if barId and not hookedHoverButtons[btn] and btn.HookScript then
+    hookedHoverButtons[btn] = true
+    btn:HookScript("OnEnter", function()
+      if HL.Fader and HL.Fader.AdjustHover then
+        HL.Fader:AdjustHover(barId, 1)
+      end
+    end)
+    btn:HookScript("OnLeave", function()
+      if HL.Fader and HL.Fader.AdjustHover then
+        HL.Fader:AdjustHover(barId, -1)
+      end
+    end)
+  end
+
+  local existing = styledHudChrome[btn]
+  if existing and existing.overlay then
+    if existing.overlay.Show then
+      existing.overlay:Show()
+    end
+    return existing
+  end
+
+  local ov, edges = CreateEdgeBorderOverlay(btn)
+  if cropIcon then
+    local icon = btn.icon or (btnName and _G[btnName .. "IconTexture"]) or (btnName and _G[btnName .. "Icon"])
+    if icon and icon.SetTexCoord then
+      pcall(icon.SetTexCoord, icon, 0.08, 0.92, 0.08, 0.92)
+    end
+    local normalTex = (btn.GetNormalTexture and btn:GetNormalTexture()) or btn.NormalTexture or (btnName and _G[btnName .. "NormalTexture"])
+    if normalTex and normalTex.SetAlpha then
+      pcall(normalTex.SetAlpha, normalTex, 0)
+    end
+    if btn.SlotBackground and btn.SlotBackground.SetAlpha then
+      pcall(btn.SlotBackground.SetAlpha, btn.SlotBackground, 0)
+    end
+  end
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    ov._hlCustomChrome = true
+    HL.Theme:RegisterFrame(ov, "button", function(_, tokens)
+      if not tokens then
+        return
+      end
+      local c = (tokens.style == "fantasy") and tokens.border or tokens.accent
+      if not c then
+        return
+      end
+      local thickness = (tokens.style == "fantasy") and 2 or 1
+      edges[1]:SetHeight(thickness)
+      edges[2]:SetHeight(thickness)
+      edges[3]:SetWidth(thickness)
+      edges[4]:SetWidth(thickness)
+      for i = 1, 4 do
+        edges[i]:SetVertexColor(c[1], c[2], c[3], 0.92)
+      end
+    end)
+  end
+
+  local entry = existing or {}
+  entry.overlay = ov
+  entry.edges = edges
+  styledHudChrome[btn] = entry
+  return entry
+end
+
+local function StyleStatusTrackingBar(bar)
+  if not bar or IsForbiddenSafe(bar) then
+    return
+  end
+  if HL.Fader and HL.Fader.RegisterHoverChild then
+    HL.Fader:RegisterHoverChild("xpRepBar", bar)
+  end
+  local entry = AttachHudContainerChrome(bar, 2, 2)
+  if not entry then
+    return
+  end
+
+  local fadeList = {
+    bar.BarFrameTexture,
+    bar.NineSlice,
+    bar.Border,
+    bar.LeftCap,
+    bar.RightCap,
+    bar.Mid,
+    bar.WatchBarTexture0,
+    bar.WatchBarTexture1,
+    bar.WatchBarTexture2,
+    bar.WatchBarTexture3,
+  }
+  for i = 1, #fadeList do
+    local r = fadeList[i]
+    if r and r.SetAlpha then
+      pcall(r.SetAlpha, r, 0)
+    end
+  end
+  if bar == _G.MainMenuExpBar then
+    for i = 0, 3 do
+      local tex = _G["MainMenuXPBarTexture" .. tostring(i)]
+      if tex and tex.SetAlpha then
+        pcall(tex.SetAlpha, tex, 0)
+      end
+    end
+  end
+
+  local statusBar = bar.StatusBar or (bar.SetStatusBarTexture and bar) or nil
+  if statusBar and statusBar.SetStatusBarTexture and HL.Theme and HL.Theme.GetBarTexture then
+    pcall(statusBar.SetStatusBarTexture, statusBar, HL.Theme:GetBarTexture())
+  end
+
+  if not entry.overlay then
+    local ov, edges = CreateEdgeBorderOverlay(bar)
+    entry.overlay = ov
+    entry.edges = edges
+    if HL.Theme and HL.Theme.RegisterFrame then
+      ov._hlCustomChrome = true
+      HL.Theme:RegisterFrame(ov, "bar", function(_, tokens)
+        if not tokens then
+          return
+        end
+        local c = (tokens.style == "fantasy") and tokens.border or tokens.accent
+        if c then
+          local thickness = (tokens.style == "fantasy") and 2 or 1
+          edges[1]:SetHeight(thickness)
+          edges[2]:SetHeight(thickness)
+          edges[3]:SetWidth(thickness)
+          edges[4]:SetWidth(thickness)
+          for i = 1, 4 do
+            edges[i]:SetVertexColor(c[1], c[2], c[3], 0.92)
+          end
+        end
+        if statusBar and statusBar.SetStatusBarTexture and HL.Theme.GetBarTexture then
+          pcall(statusBar.SetStatusBarTexture, statusBar, HL.Theme:GetBarTexture())
+        end
+      end)
+    end
+  elseif entry.overlay.Show then
+    entry.overlay:Show()
+  end
+end
+
+local function StyleContainerChildren(container)
+  if not container or IsForbiddenSafe(container) then
+    return
+  end
+  if container.GetChildren then
+    local children = { container:GetChildren() }
+    for i = 1, #children do
+      local child = children[i]
+      if child and not IsForbiddenSafe(child) and (child.StatusBar or child.SetStatusBarTexture) then
+        StyleStatusTrackingBar(child)
+      end
+    end
+  end
+end
+
+function ActionBars:GetXpRepDimensions()
+  return GetXpRepTargetSize()
+end
+
+function ActionBars:ApplyXpRepDimensions()
+  local cfg = HL.db and HL.db.actionBars
+  if not cfg or not cfg.enabled or applyingXpRepSize then
+    return
+  end
+  local w, h = GetXpRepTargetSize()
+  RunCombatSafe("ActionBars_XpRepSize", function()
+    if applyingXpRepSize then
+      return
+    end
+    applyingXpRepSize = true
+    pcall(function()
+      local trackingContainers = {
+        _G.MainStatusTrackingBarContainer,
+        _G.SecondaryStatusTrackingBarContainer,
+      }
+      for i = 1, #trackingContainers do
+        local c = trackingContainers[i]
+        if c and not IsForbiddenSafe(c) then
+          ResizeFrameSafe(c, w, h)
+          if c.GetChildren then
+            local children = { c:GetChildren() }
+            for j = 1, #children do
+              local child = children[j]
+              if child and not IsForbiddenSafe(child) and (child.StatusBar or child.SetStatusBarTexture) then
+                ResizeStatusTrackingBar(child, w, h)
+              end
+            end
+          end
+        end
+      end
+      if _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.bars) == "table" then
+        for _, bar in pairs(_G.StatusTrackingBarManager.bars) do
+          if type(bar) == "table" then
+            ResizeStatusTrackingBar(bar, w, h)
+          end
+        end
+      end
+      if _G.MainMenuExpBar then
+        ResizeStatusTrackingBar(_G.MainMenuExpBar, w, h)
+      end
+      if _G.ExhaustionLevelFillBar and not IsForbiddenSafe(_G.ExhaustionLevelFillBar) and _G.ExhaustionLevelFillBar.SetHeight then
+        pcall(_G.ExhaustionLevelFillBar.SetHeight, _G.ExhaustionLevelFillBar, h)
+      end
+      if _G.ReputationWatchBar then
+        ResizeStatusTrackingBar(_G.ReputationWatchBar, w, h)
+      end
+    end)
+    applyingXpRepSize = false
+  end)
+end
+
+local function StyleHudBars()
+  local cfg = HL.db and HL.db.actionBars
+  if cfg and cfg.enabled then
+    ActionBars:ApplyXpRepDimensions()
+  end
+  if not cfg or not cfg.enabled or cfg.skinHudBars == false then
+    for _, entry in pairs(styledHudChrome) do
+      if entry.chrome and entry.chrome.Hide then
+        entry.chrome:Hide()
+      end
+      if entry.overlay and entry.overlay.Hide then
+        entry.overlay:Hide()
+      end
+    end
+    return
+  end
+
+  -- 1. Experience & Reputation bars
+  local trackingContainers = {
+    _G.MainStatusTrackingBarContainer,
+    _G.SecondaryStatusTrackingBarContainer,
+  }
+  for i = 1, #trackingContainers do
+    local c = trackingContainers[i]
+    if c then
+      if HL.Fader and HL.Fader.RegisterHoverChild then
+        HL.Fader:RegisterHoverChild("xpRepBar", c)
+      end
+      AttachHudContainerChrome(c, 2, 2)
+      StyleContainerChildren(c)
+    end
+  end
+  if _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.bars) == "table" then
+    for _, bar in pairs(_G.StatusTrackingBarManager.bars) do
+      if type(bar) == "table" then
+        StyleStatusTrackingBar(bar)
+      end
+    end
+  end
+  if _G.MainMenuExpBar then
+    StyleStatusTrackingBar(_G.MainMenuExpBar)
+  end
+  if _G.ReputationWatchBar then
+    StyleStatusTrackingBar(_G.ReputationWatchBar)
+  end
+
+  -- 2. Micro Menu bar
+  local microContainer = _G.MicroMenuContainer or _G.MicroMenu or _G.MicroButtonAndBagsBar
+  if microContainer then
+    AttachHudContainerChrome(microContainer, 4, 4)
+  end
+  for i = 1, #MICRO_BUTTON_NAMES do
+    local name = MICRO_BUTTON_NAMES[i]
+    local btn = _G[name]
+    if btn then
+      AttachHudButtonBorder(btn, name, "microBar", false)
+    end
+  end
+  if _G.MicroMenu and _G.MicroMenu.GetChildren then
+    local children = { _G.MicroMenu:GetChildren() }
+    for i = 1, #children do
+      local child = children[i]
+      if child and not styledHudChrome[child] then
+        AttachHudButtonBorder(child, nil, "microBar", false)
+      end
+    end
+  end
+
+  -- 3. Bag & Keyring bar
+  if _G.BagsBar and _G.BagsBar ~= microContainer then
+    AttachHudContainerChrome(_G.BagsBar, 4, 4)
+  end
+  for i = 1, #BAG_BUTTON_NAMES do
+    local name = BAG_BUTTON_NAMES[i]
+    local btn = _G[name]
+    if btn then
+      AttachHudButtonBorder(btn, name, "bagBar", true)
+    end
+  end
+end
+
+function ActionBars:GetStyledHudChrome(frame)
+  if not frame then
+    return nil
+  end
+  return styledHudChrome[frame]
 end
 
 function ActionBars:RefreshStyles()
@@ -299,6 +778,8 @@ function ActionBars:RefreshStyles()
       end
     end
   end
+
+  StyleHudBars()
 
   if HL.Fader and HL.Fader.SetElementFade then
     local fadeBars = cfg.enabled and cfg.fadeOutOfCombat
@@ -635,6 +1116,32 @@ function ActionBars:ToggleKeybindMode()
   self:SetKeybindMode(not keybindMode, false)
 end
 
+local function HookStatusTrackingContainers()
+  if not _G.hooksecurefunc then
+    return
+  end
+  local containers = {
+    _G.MainStatusTrackingBarContainer,
+    _G.SecondaryStatusTrackingBarContainer,
+  }
+  for i = 1, #containers do
+    local c = containers[i]
+    if c and not IsForbiddenSafe(c) and not hookedStatusContainers[c] then
+      hookedStatusContainers[c] = true
+      if type(c.SetBarSize) == "function" then
+        pcall(_G.hooksecurefunc, c, "SetBarSize", function()
+          StyleHudBars()
+        end)
+      end
+      if type(c.UpdateShownState) == "function" then
+        pcall(_G.hooksecurefunc, c, "UpdateShownState", function()
+          StyleHudBars()
+        end)
+      end
+    end
+  end
+end
+
 function ActionBars:OnInitialize()
   if HL.Events then
     HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_ActionBarsKB", function()
@@ -645,11 +1152,25 @@ function ActionBars:OnInitialize()
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_ActionBarsInit", function()
       ActionBars:RefreshStyles()
     end)
+    HL.Events:Register("PLAYER_XP_UPDATE", "HL_ActionBarsHud", function()
+      StyleHudBars()
+    end)
+    HL.Events:Register("UPDATE_FACTION", "HL_ActionBarsHud", function()
+      StyleHudBars()
+    end)
   end
+  if not statusManagerHooked and _G.hooksecurefunc and _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.UpdateBarsShown) == "function" then
+    statusManagerHooked = true
+    pcall(_G.hooksecurefunc, _G.StatusTrackingBarManager, "UpdateBarsShown", function()
+      StyleHudBars()
+    end)
+  end
+  HookStatusTrackingContainers()
 end
 
 function ActionBars:OnEnable()
   RegisterActionBarFaders()
+  HookStatusTrackingContainers()
   self:RefreshStyles()
 end
 

@@ -1324,6 +1324,11 @@ function UnitFrames:OnEnable()
     end
     if partyContainer then
       HL.Fader:Register("party", partyContainer)
+      if HL.Fader.RegisterHoverChild then
+        for i = 1, #partyFrames do
+          HL.Fader:RegisterHoverChild("party", partyFrames[i])
+        end
+      end
     end
   end
 

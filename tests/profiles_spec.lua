@@ -211,4 +211,54 @@ describe("Profiles", function()
     assert.is_true(Profiles:Delete("Renamed"))
     assert.are.equal("Default", Profiles:ResolveAutoProfile())
   end)
+
+  it("preserves live style, positions, and boolean maps across reload on the same active profile", function()
+    HL.defaultsDB.skinning = { enabled = false, windows = {} }
+    HL.defaultsDB.fader.alwaysVisible = {}
+    HL.db.skinning = { enabled = true, windows = { Chat = false, Bags = true } }
+    HL.db.fader.alwaysVisible = { minimap = true }
+    HL.db.style = "minimal"
+    HL.db.positions.player = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 120, y = -80 }
+
+    -- Simulate /reload WITHOUT calling Profiles:Save() explicitly (the old bug wiped HL.db back to Default's fantasy snapshot!)
+    Profiles:OnInitialize()
+    assert.are.equal("Default", Profiles:ResolveAutoProfile())
+    assert.are.equal("minimal", HL.db.style)
+    assert.are.equal(120, HL.db.positions.player.x)
+    assert.is_false(HL.db.skinning.windows.Chat)
+    assert.is_true(HL.db.fader.alwaysVisible.minimap)
+
+    -- Verify export/import preserves boolean maps too
+    local exported = Profiles:Export("Default")
+    assert.is_string(exported)
+    assert.is_true(Profiles:Import("ReloadedCopy", exported))
+    assert.is_true(Profiles:Use("ReloadedCopy"))
+    assert.is_false(HL.db.skinning.windows.Chat)
+    assert.is_true(HL.db.fader.alwaysVisible.minimap)
+  end)
+
+  it("preserves XP/Rep bar dimensions and minimap scale across Save and Use", function()
+    HL.defaultsDB.actionBars = { enabled = true, xpRepWidth = 560, xpRepHeight = 14 }
+    HL.defaultsDB.minimap = { enabled = true, size = 156, scale = 1.0 }
+    HL.defaultsDB.fader.hoverUnfadeAll = true
+    HL.defaultsDB.fader.hoverUnfadeDuration = 3.0
+    HL.db.actionBars = { enabled = true, xpRepWidth = 720, xpRepHeight = 22 }
+    HL.db.minimap = { enabled = true, size = 156, scale = 1.35 }
+    HL.db.fader.hoverUnfadeAll = false
+    HL.db.fader.hoverUnfadeDuration = 6.5
+
+    assert.is_true(Profiles:Save("Sized", true))
+    HL.db.actionBars.xpRepWidth = 300
+    HL.db.actionBars.xpRepHeight = 8
+    HL.db.minimap.scale = 0.75
+    HL.db.fader.hoverUnfadeAll = true
+    HL.db.fader.hoverUnfadeDuration = 1.0
+
+    assert.is_true(Profiles:Use("Sized"))
+    assert.are.equal(720, HL.db.actionBars.xpRepWidth)
+    assert.are.equal(22, HL.db.actionBars.xpRepHeight)
+    assert.are.equal(1.35, HL.db.minimap.scale)
+    assert.is_false(HL.db.fader.hoverUnfadeAll)
+    assert.are.equal(6.5, HL.db.fader.hoverUnfadeDuration)
+  end)
 end)

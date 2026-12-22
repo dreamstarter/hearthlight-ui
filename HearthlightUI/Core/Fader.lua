@@ -9,6 +9,7 @@ local elementOrder = {}
 local driver = CreateFrame("Frame")
 local animating = false
 local holdRemaining = 0
+local hoverUnfadeRemaining = 0
 local dialogueFadeActive = false
 local lastPlayerHP = nil
 local lastIsCasting = false
@@ -119,6 +120,66 @@ local function IsPlayerBusy()
   return false
 end
 
+local function IsForbiddenSafe(frame)
+  if frame and frame.IsForbidden then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if ok and forbidden then
+      return true
+    end
+  end
+  return false
+end
+
+local function GetHoverUnfadeDuration()
+  local raw = HL.db and HL.db.fader and tonumber(HL.db.fader.hoverUnfadeDuration)
+  if not raw or raw ~= raw then
+    raw = 3.0
+  end
+  if HL.Clamp then
+    return HL.Clamp(raw, 0, 30)
+  end
+  if raw < 0 then return 0 end
+  if raw > 30 then return 30 end
+  return raw
+end
+
+local function IsHoverUnfadeAllEnabled()
+  return HL.db and HL.db.fader and HL.db.fader.enabled and HL.db.fader.hoverUnfadeAll ~= false
+end
+
+local function HasHoveredFadeElement()
+  for i = 1, #elementOrder do
+    local e = elements[elementOrder[i]]
+    if e and (e.hoverCount or 0) > 0 and ShouldFadeElement(e) then
+      return true
+    end
+  end
+  return false
+end
+
+local function ChangeHover(id, delta)
+  local e = elements[id]
+  if not e then
+    return
+  end
+  local d = delta or 0
+  e.hoverCount = math.max(0, (e.hoverCount or 0) + d)
+  if IsHoverUnfadeAllEnabled() and ShouldFadeElement(e) then
+    if d > 0 then
+      local isFaded = (e.currentAlpha or 1) < ((e.maxAlpha or 1) - EPSILON)
+      if isFaded or hoverUnfadeRemaining > 0 then
+        local dur = GetHoverUnfadeDuration()
+        if dur > hoverUnfadeRemaining then
+          hoverUnfadeRemaining = dur
+        end
+      end
+    elseif d < 0 and hoverUnfadeRemaining > 0 then
+      hoverUnfadeRemaining = GetHoverUnfadeDuration()
+    end
+  end
+  Fader:Evaluate()
+end
+
 local function ComputeTargetAlpha(entry, busy)
   if dialogueFadeActive and not entry.ignoreDialogue then
     return 0
@@ -129,7 +190,7 @@ local function ComputeTargetAlpha(entry, busy)
   if not ShouldFadeElement(entry) then
     return entry.maxAlpha
   end
-  if busy or entry.hoverCount > 0 then
+  if busy or (hoverUnfadeRemaining > 0 and IsHoverUnfadeAllEnabled()) or entry.hoverCount > 0 then
     return entry.maxAlpha
   end
   return GetMinAlpha(entry)
@@ -145,10 +206,20 @@ local function StepFade(_, elapsed)
     end
   end
 
+  local hoverHeld = HasHoveredFadeElement()
+  if hoverUnfadeRemaining > 0 and not hoverHeld then
+    hoverUnfadeRemaining = hoverUnfadeRemaining - elapsed
+    if hoverUnfadeRemaining <= 0 then
+      hoverUnfadeRemaining = 0
+      Fader:Evaluate()
+      return
+    end
+  end
+
   local faderDb = HL.db and HL.db.fader
   local fadeInDur = math.max(0.05, (faderDb and faderDb.fadeInDuration) or 0.25)
   local fadeOutDur = math.max(0.05, (faderDb and faderDb.fadeOutDuration) or 0.80)
-  local anyPending = (holdRemaining > 0)
+  local anyPending = (holdRemaining > 0) or (hoverUnfadeRemaining > 0 and not hoverHeld)
 
   for i = 1, #elementOrder do
     local entry = elements[elementOrder[i]]
@@ -190,7 +261,8 @@ end
 
 function Fader:Evaluate(immediate)
   local busy = IsPlayerBusy()
-  local needAnim = (holdRemaining > 0)
+  local hoverHeld = HasHoveredFadeElement()
+  local needAnim = (holdRemaining > 0) or (hoverUnfadeRemaining > 0 and not hoverHeld)
 
   for i = 1, #elementOrder do
     local entry = elements[elementOrder[i]]
@@ -226,6 +298,7 @@ function Fader:SetSimulation(state)
   if state == nil or state == "clear" or state == "off" or state == "reset" then
     simulation.active = false
     simulation.state = "idle"
+    hoverUnfadeRemaining = 0
     self:Evaluate(true)
     return true
   end
@@ -253,6 +326,7 @@ function Fader:SetSimulation(state)
     return false
   end
 
+  hoverUnfadeRemaining = 0
   self:Evaluate(true)
   return true
 end
@@ -285,25 +359,33 @@ function Fader:Register(id, frame, opts)
   }
   elements[id] = entry
 
-  if not hookedFrames[frame] and frame.HookScript then
+  if not IsForbiddenSafe(frame) and not hookedFrames[frame] and frame.HookScript then
     hookedFrames[frame] = true
     frame:HookScript("OnEnter", function()
-      local e = elements[id]
-      if e then
-        e.hoverCount = e.hoverCount + 1
-        Fader:Evaluate()
-      end
+      ChangeHover(id, 1)
     end)
     frame:HookScript("OnLeave", function()
-      local e = elements[id]
-      if e then
-        e.hoverCount = math.max(0, e.hoverCount - 1)
-        Fader:Evaluate()
-      end
+      ChangeHover(id, -1)
     end)
   end
 
   self:Evaluate(true)
+end
+
+function Fader:RegisterHoverChild(id, childFrame)
+  if not id or not childFrame or IsForbiddenSafe(childFrame) then
+    return
+  end
+  if hookedFrames[childFrame] or not childFrame.HookScript then
+    return
+  end
+  hookedFrames[childFrame] = true
+  childFrame:HookScript("OnEnter", function()
+    ChangeHover(id, 1)
+  end)
+  childFrame:HookScript("OnLeave", function()
+    ChangeHover(id, -1)
+  end)
 end
 
 function Fader:Unregister(id)
@@ -320,10 +402,44 @@ function Fader:Unregister(id)
 end
 
 function Fader:SetEnabled(enabled)
+  local on = not not enabled
   if HL.db and HL.db.fader then
-    HL.db.fader.enabled = not not enabled
+    HL.db.fader.enabled = on
+  end
+  if not on then
+    hoverUnfadeRemaining = 0
   end
   self:Evaluate()
+end
+
+function Fader:SetHoverUnfadeAll(enabled)
+  local on = not not enabled
+  if HL.db and HL.db.fader then
+    HL.db.fader.hoverUnfadeAll = on
+  end
+  if not on then
+    hoverUnfadeRemaining = 0
+  end
+  self:Evaluate()
+end
+
+function Fader:SetHoverUnfadeDuration(seconds)
+  local raw = tonumber(seconds)
+  if not raw or raw ~= raw then
+    raw = 3.0
+  end
+  local dur = HL.Clamp and HL.Clamp(raw, 0, 30) or math.max(0, math.min(30, raw))
+  if HL.db and HL.db.fader then
+    HL.db.fader.hoverUnfadeDuration = dur
+  end
+  if hoverUnfadeRemaining > dur then
+    hoverUnfadeRemaining = dur
+  end
+  self:Evaluate()
+end
+
+function Fader:GetHoverUnfadeRemaining()
+  return hoverUnfadeRemaining
 end
 
 function Fader:SetDialogueFade(active)
@@ -332,12 +448,7 @@ function Fader:SetDialogueFade(active)
 end
 
 function Fader:AdjustHover(id, delta)
-  local e = elements[id]
-  if not e then
-    return
-  end
-  e.hoverCount = math.max(0, (e.hoverCount or 0) + (delta or 0))
-  self:Evaluate()
+  ChangeHover(id, delta)
 end
 
 function Fader:SetElementFade(id, shouldFade)
