@@ -222,7 +222,21 @@ local function BuildText(telemetry)
     parts[#parts + 1] = "|cFFA8A8B2" .. telemetry.progressKind .. "|r " .. pc .. tostring(telemetry.progressValue) .. "%|r"
   end
   if cfg and cfg.zone then
-    parts[#parts + 1] = "|cFFF0ECE2" .. telemetry.zone .. "|r |cFF9A9AA4" .. telemetry.clock .. "|r"
+    local coordSuffix = ""
+    if cfg.coords and _G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.GetPlayerMapPosition then
+      local okM, mapID = pcall(_G.C_Map.GetBestMapForUnit, "player")
+      if okM and mapID and not (HL.IsSecret and HL.IsSecret(mapID)) then
+        local okP, pos = pcall(_G.C_Map.GetPlayerMapPosition, mapID, "player")
+        if okP and type(pos) == "table" and pos.GetXY then
+          local px, py = pos:GetXY()
+          px, py = SafeNumber(px), SafeNumber(py)
+          if px and py and (px > 0 or py > 0) then
+            coordSuffix = string.format(" |cFF8A8A94(%.1f, %.1f)|r", px * 100, py * 100)
+          end
+        end
+      end
+    end
+    parts[#parts + 1] = "|cFFF0ECE2" .. telemetry.zone .. "|r" .. coordSuffix .. " |cFF9A9AA4" .. telemetry.clock .. "|r"
   end
   if cfg and cfg.atmosphere and HL.Theme and HL.Theme.GetTokens then
     local tokens = HL.Theme:GetTokens()
@@ -290,8 +304,13 @@ local function ApplyDataBarTheme(frame, tokens)
     if frame.SetBackdrop then
       pcall(frame.SetBackdrop, frame, nil)
     end
-    if frame.stripBg and frame.stripBg.Show then
-      frame.stripBg:Show()
+    if frame.stripBg then
+      local showBand = not (HL.db and HL.db.dataBar and HL.db.dataBar.darkBand == false)
+      if showBand then
+        if frame.stripBg.Show then frame.stripBg:Show() end
+      else
+        if frame.stripBg.Hide then frame.stripBg:Hide() end
+      end
     end
     if frame.stripLine then
       if tokens and tokens.accent and frame.stripLine.SetVertexColor then

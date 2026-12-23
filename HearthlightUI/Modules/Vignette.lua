@@ -5,7 +5,6 @@ local Vignette = HL:RegisterModule("Vignette", {})
 local SOUND_IDS = {
   lowHp = 8959,
   aggro = 8960,
-  zoneBanner = 8455,
   torch = 1192,
 }
 
@@ -66,13 +65,15 @@ local function OnPulseUpdate(_, elapsed)
 
   pulseElapsed = pulseElapsed + elapsed * 3.6
   local wave = 0.5 + 0.5 * math.sin(pulseElapsed)
+  local strength = HL.Clamp((cfg and tonumber(cfg.pulseStrength)) or 0.65, 0.2, 1.0)
+  local mult = strength / 0.65
 
   if showLowHp then
     combatTex:SetVertexColor(0.85, 0.08, 0.08, 1)
-    combatTex:SetAlpha(0.18 + wave * 0.24)
+    combatTex:SetAlpha(HL.Clamp((0.18 + wave * 0.24) * mult, 0, 0.65))
   else
     combatTex:SetVertexColor(0.92, 0.30, 0.06, 1)
-    combatTex:SetAlpha(0.14 + wave * 0.18)
+    combatTex:SetAlpha(HL.Clamp((0.14 + wave * 0.18) * mult, 0, 0.55))
   end
 end
 

@@ -519,4 +519,75 @@ describe("ActionBars and Cooldowns preview", function()
       _G["MultiBarBottomLeftButton" .. tostring(i)] = nil
     end
   end)
+
+  it("supports Cooldowns growthDir, spacing, swipeAlpha, classColorBorder, and track filters", function()
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.SafeNumber = function(v) return type(v) == "number" and v or nil end
+    HL.IsSecret = function() return false end
+    HL.db.cooldowns = {
+      enabled = true,
+      layout = "row",
+      growthDir = "up",
+      iconSize = 32,
+      spacing = 8,
+      maxIcons = 8,
+      swipeAlpha = 0.45,
+      classColorBorder = true,
+      dimRecharging = true,
+      trackSpells = true,
+      trackItems = false,
+    }
+    _G.UnitClass = function() return "Mage", "MAGE" end
+    _G.RAID_CLASS_COLORS = { MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
+    _G.GetActionInfo = function(slot)
+      if slot == 1 then return "spell", 101 end
+      if slot == 2 then return "item", 202 end
+      return nil
+    end
+    _G.GetTime = function() return 100 end
+    _G.C_Spell = {
+      GetSpellCooldown = function(id)
+        if id == 101 then return { startTime = 95, duration = 20 } end
+        return nil
+      end,
+      GetSpellInfo = function() return { iconID = 134400 } end,
+    }
+    _G.C_Container = {
+      GetItemCooldown = function(id)
+        if id == 202 then return 95, 30 end
+        return nil
+      end,
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetSwipeColor = function(self, r, g, b, a) self._swipeColor = { r, g, b, a } end
+      f.SetBackdropBorderColor = function(self, r, g, b, a) self._borderColor = { r, g, b, a } end
+      return f
+    end
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/Cooldowns.lua"))
+    chunk("HearthlightUI", HL)
+    local Cooldowns = HL.Cooldowns
+    Cooldowns:OnInitialize()
+    Cooldowns:OnEnable()
+
+    local slot1 = Cooldowns:GetSlot(1)
+    local slot2 = Cooldowns:GetSlot(2)
+    assert.is_not_nil(slot1)
+    assert.is_true(slot1:IsShown())
+    assert.is_false(slot2:IsShown()) -- trackItems = false filtered item 202 out
+    assert.are.equal(0.45, slot1.cd._swipeColor[4])
+
+    _G.UnitClass = nil
+    _G.RAID_CLASS_COLORS = nil
+    _G.GetActionInfo = nil
+    _G.GetTime = nil
+    _G.C_Spell = nil
+    _G.C_Container = nil
+  end)
 end)

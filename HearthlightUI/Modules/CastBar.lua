@@ -15,17 +15,65 @@ local bars = {}
 local utilityContainer = nil
 local gcdBar = nil
 local swingBar = nil
+local offhandSwingBar = nil
 local tickBar = nil
 local previewActive = false
 
+local INTERRUPT_SPELLS = {
+  1766,  -- Kick
+  6552,  -- Pummel
+  72,    -- Shield Bash
+  2139,  -- Counterspell
+  8042,  -- Earth Shock
+  57994, -- Wind Shear
+  15487, -- Silence
+  16979, -- Feral Charge
+  47528, -- Mind Freeze
+  96231, -- Rebuke
+}
+
 local playerCastSentTime = {}
 local playerGUID = nil
+
+local function GetInterruptReadyState()
+  local knownFn = rawget(_G, "IsSpellKnown") or rawget(_G, "IsPlayerSpell")
+  if type(knownFn) ~= "function" then
+    return nil
+  end
+  local now = (_G.GetTime and _G.GetTime()) or 0
+  for i = 1, #INTERRUPT_SPELLS do
+    local spellID = INTERRUPT_SPELLS[i]
+    local ok, known = pcall(knownFn, spellID)
+    if ok and known and not HL.IsSecret(known) then
+      local startT, dur = 0, 0
+      if _G.C_Spell and type(_G.C_Spell.GetSpellCooldown) == "function" then
+        local cOk, info = pcall(_G.C_Spell.GetSpellCooldown, spellID)
+        if cOk and type(info) == "table" then
+          startT = HL.SafeNumber(info.startTime) or 0
+          dur = HL.SafeNumber(info.duration) or 0
+        end
+      elseif _G.GetSpellCooldown then
+        local cOk, s, d = pcall(_G.GetSpellCooldown, spellID)
+        if cOk then
+          startT = HL.SafeNumber(s) or 0
+          dur = HL.SafeNumber(d) or 0
+        end
+      end
+      if startT > 0 and dur > 1.6 and (startT + dur - now) > 0.1 then
+        return "cooldown"
+      end
+      return "ready"
+    end
+  end
+  return nil
+end
 
 local function HideBlizzardCastBars()
   local targets = {
     _G.PlayerCastingBarFrame,
     _G.CastingBarFrame,
     _G.TargetFrameSpellBar,
+    _G.FocusFrameSpellBar,
   }
   for i = 1, #targets do
     local f = targets[i]
@@ -126,6 +174,17 @@ local function CreateUnitCastBar(unit, globalName, width, height)
   timeFS:SetJustifyH("RIGHT")
   frame.timeText = timeFS
 
+  local ticks = {}
+  for i = 1, 4 do
+    local tk = sb:CreateTexture(nil, "OVERLAY")
+    tk:SetWidth(1)
+    tk:SetTexture("Interface\\Buttons\\WHITE8x8")
+    tk:SetVertexColor(1, 1, 1, 0.55)
+    tk:Hide()
+    ticks[i] = tk
+  end
+  frame.channelTicks = ticks
+
   frame.state = {
     casting = false,
     channeling = false,
@@ -164,6 +223,13 @@ local function CreateUtilitySubBar(parent, label, width, height, r, g, b)
   fs:SetTextColor(0.92, 0.92, 0.92, 0.9)
   bar.labelText = fs
 
+  local tfs = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  tfs:SetPoint("RIGHT", bar, "RIGHT", -4, 0)
+  tfs:SetJustifyH("RIGHT")
+  tfs:SetTextColor(0.95, 0.95, 0.95, 0.9)
+  tfs:Hide()
+  bar.timeText = tfs
+
   bar.state = {
     active = false,
     startTime = 0,
@@ -178,20 +244,25 @@ local function LayoutUtilityContainer()
   if not utilityContainer then
     return
   end
+  local cfg = HL.db and HL.db.castBar
+  local barH = HL.Clamp((cfg and tonumber(cfg.utilityBarHeight)) or 6, 4, 14)
+  local step = barH + 2
   local activeBars = {}
   if gcdBar and gcdBar:IsShown() then activeBars[#activeBars + 1] = gcdBar end
   if swingBar and swingBar:IsShown() then activeBars[#activeBars + 1] = swingBar end
+  if offhandSwingBar and offhandSwingBar:IsShown() then activeBars[#activeBars + 1] = offhandSwingBar end
   if tickBar and tickBar:IsShown() then activeBars[#activeBars + 1] = tickBar end
 
   for i = 1, #activeBars do
     local b = activeBars[i]
+    b:SetHeight(barH)
     b:ClearAllPoints()
-    b:SetPoint("TOPLEFT", utilityContainer, "TOPLEFT", 2, -2 - ((i - 1) * 8))
-    b:SetPoint("TOPRIGHT", utilityContainer, "TOPRIGHT", -2, -2 - ((i - 1) * 8))
+    b:SetPoint("TOPLEFT", utilityContainer, "TOPLEFT", 2, -2 - ((i - 1) * step))
+    b:SetPoint("TOPRIGHT", utilityContainer, "TOPRIGHT", -2, -2 - ((i - 1) * step))
   end
 
   if #activeBars > 0 then
-    utilityContainer:SetHeight(4 + (#activeBars * 8))
+    utilityContainer:SetHeight(4 + (#activeBars * step))
     utilityContainer:Show()
   else
     utilityContainer:Hide()
@@ -273,27 +344,46 @@ local function OnCastUpdate(_, elapsed)
   end
 
   local utilChanged = false
-  local utilList = { gcdBar, swingBar, tickBar }
+  local showSwingTime = HL.db and HL.db.castBar and HL.db.castBar.swingShowTime
+  local utilList = { gcdBar, swingBar, offhandSwingBar, tickBar }
   for i = 1, #utilList do
     local b = utilList[i]
     if b and b.state.active then
       local st = b.state
       local elapsedBar = now - st.startTime
+      local isSwingBar = (b == swingBar or b == offhandSwingBar)
       if previewActive and st.preview then
         anyActive = true
         local cycle = elapsedBar % st.duration
         local val = st.reverse and (st.duration - cycle) or cycle
         b:SetMinMaxValues(0, st.duration)
         b:SetValue(val)
+        if isSwingBar and b.timeText then
+          if showSwingTime then
+            b.timeText:SetText(string.format("%.1f", math.max(0, st.duration - cycle)))
+            b.timeText:Show()
+          else
+            b.timeText:Hide()
+          end
+        end
       elseif elapsedBar >= st.duration then
         st.active = false
         b:Hide()
+        if b.timeText then b.timeText:Hide() end
         utilChanged = true
       else
         anyActive = true
         local val = st.reverse and (st.duration - elapsedBar) or elapsedBar
         b:SetMinMaxValues(0, st.duration)
         b:SetValue(val)
+        if isSwingBar and b.timeText then
+          if showSwingTime then
+            b.timeText:SetText(string.format("%.1f", math.max(0, st.duration - elapsedBar)))
+            b.timeText:Show()
+          else
+            b.timeText:Hide()
+          end
+        end
       end
     end
   end
@@ -324,6 +414,9 @@ local function StartCastFromUnit(unit, isChannel)
     return
   end
   if unit == "target" and not (HL.db and HL.db.castBar and HL.db.castBar.showTarget) then
+    return
+  end
+  if unit == "focus" and not (HL.db and HL.db.castBar and HL.db.castBar.showFocus ~= false) then
     return
   end
 
@@ -375,12 +468,44 @@ local function StartCastFromUnit(unit, isChannel)
   pcall(frame.spellText.SetText, frame.spellText, name)
   frame:SetAlpha(1)
 
-  if notInterruptible then
+  local castCfg = HL.db and HL.db.castBar
+  if notInterruptible and (not castCfg or castCfg.colorUninterruptible ~= false) then
     frame.statusBar:SetStatusBarColor(0.52, 0.54, 0.58, 1)
+  elseif (unit == "target" or unit == "focus") and castCfg and castCfg.interruptColoring then
+    local intState = GetInterruptReadyState()
+    if intState == "ready" then
+      frame.statusBar:SetStatusBarColor(0.24, 0.82, 0.42, 1)
+      if castCfg.interruptReadySound and _G.PlaySound then
+        pcall(_G.PlaySound, 12867, "SFX")
+      end
+    elseif intState == "cooldown" then
+      frame.statusBar:SetStatusBarColor(0.82, 0.30, 0.30, 1)
+    else
+      local tokens = HL.Theme and HL.Theme:GetTokens()
+      local ac = (tokens and tokens.accent) or { 0.86, 0.66, 0.28 }
+      frame.statusBar:SetStatusBarColor(ac[1], ac[2], ac[3], 1)
+    end
   else
     local tokens = HL.Theme and HL.Theme:GetTokens()
     local ac = (tokens and tokens.accent) or { 0.86, 0.66, 0.28 }
     frame.statusBar:SetStatusBarColor(ac[1], ac[2], ac[3], 1)
+  end
+
+  if frame.channelTicks then
+    local showTicks = isChannel and (not HL.db or not HL.db.castBar or HL.db.castBar.showChannelTicks ~= false)
+    local sbW = frame.statusBar:GetWidth() or 200
+    local sbH = frame.statusBar:GetHeight() or 14
+    for i = 1, #frame.channelTicks do
+      local tk = frame.channelTicks[i]
+      if showTicks then
+        tk:SetHeight(sbH)
+        tk:ClearAllPoints()
+        tk:SetPoint("CENTER", frame.statusBar, "LEFT", sbW * (i / 5), 0)
+        tk:Show()
+      else
+        tk:Hide()
+      end
+    end
   end
 
   if frame.latencyTex then
@@ -425,8 +550,14 @@ local function StopCast(unit, isFailure, reasonText)
   s.fadingOut = true
   s.fadeElapsed = 0
   frame.spark:Hide()
+  if frame.channelTicks then
+    for i = 1, #frame.channelTicks do
+      frame.channelTicks[i]:Hide()
+    end
+  end
 
-  if isFailure then
+  local showInterrupted = not (HL.db and HL.db.castBar and HL.db.castBar.showInterrupted == false)
+  if isFailure and showInterrupted then
     frame.interruptedState = true
     frame.statusBar:SetStatusBarColor(0.86, 0.22, 0.20, 1)
     if reasonText then
@@ -474,13 +605,22 @@ local function TriggerSwing()
   if not swingBar or not (cfg and cfg.showSwing) or not UnitAttackSpeed then
     return
   end
-  local mainSpeed = UnitAttackSpeed("player")
+  local mainSpeed, offSpeed = UnitAttackSpeed("player")
   if mainSpeed and mainSpeed > 0.2 then
     swingBar.state.active = true
     swingBar.state.startTime = GetTime()
     swingBar.state.duration = mainSpeed
     swingBar.state.reverse = true
     swingBar:Show()
+    LayoutUtilityContainer()
+    EnsureDriver()
+  end
+  if offhandSwingBar and cfg.showOffhandSwing and offSpeed and offSpeed > 0.2 then
+    offhandSwingBar.state.active = true
+    offhandSwingBar.state.startTime = GetTime()
+    offhandSwingBar.state.duration = offSpeed
+    offhandSwingBar.state.reverse = true
+    offhandSwingBar:Show()
     LayoutUtilityContainer()
     EnsureDriver()
   end
@@ -542,9 +682,27 @@ function CastBar:SetPreview(enabled)
       targetFrame:Show()
     end
 
+    local focusFrame = bars.focus
+    if focusFrame then
+      local s = focusFrame.state
+      s.casting = true
+      s.channeling = false
+      s.fadingOut = false
+      s.preview = true
+      s.startTime = now
+      s.endTime = now + 2.8
+      focusFrame.spellText:SetText("Shadow Volley")
+      focusFrame.timeText:SetText("2.8")
+      focusFrame.icon:SetTexture(134400)
+      focusFrame.statusBar:SetStatusBarColor(0.24, 0.82, 0.42, 1)
+      focusFrame:SetAlpha(1)
+      focusFrame:Show()
+    end
+
     local utilList = {
       { bar = gcdBar, duration = 1.5, reverse = false },
       { bar = swingBar, duration = 2.5, reverse = true },
+      { bar = offhandSwingBar, duration = 1.8, reverse = true },
       { bar = tickBar, duration = 2.0, reverse = false },
     }
     for i = 1, #utilList do
@@ -569,7 +727,7 @@ function CastBar:SetPreview(enabled)
       frame.state.preview = false
       frame:Hide()
     end
-    local utilList = { gcdBar, swingBar, tickBar }
+    local utilList = { gcdBar, swingBar, offhandSwingBar, tickBar }
     for i = 1, #utilList do
       local bar = utilList[i]
       if bar then
@@ -587,6 +745,111 @@ function CastBar:IsPreviewActive()
   return previewActive
 end
 
+local function ApplyCastBarLayout()
+  local cfg = HL.db and HL.db.castBar or {}
+  local w = HL.Clamp(tonumber(cfg.playerWidth) or 240, 160, 420)
+  local h = HL.Clamp(tonumber(cfg.playerHeight) or 22, 14, 36)
+  local scale = HL.Clamp(tonumber(cfg.playerScale) or 1.0, 0.70, 1.50)
+  local showIcon = cfg.showIcon ~= false
+  local showTime = cfg.showTime ~= false
+  local namePos = cfg.spellNamePosition or "inside"
+
+  local function StyleOne(frame, bw, bh, bscale, showSpell, namePosOverride)
+    if not frame then return end
+    local effPos = namePosOverride or namePos
+    frame:SetSize(bw, bh)
+    if frame.SetScale then
+      pcall(frame.SetScale, frame, bscale)
+    end
+    local iconSize = math.max(10, bh - 4)
+    if frame.icon then
+      frame.icon:SetSize(iconSize, iconSize)
+      if showIcon then
+        frame.icon:Show()
+      else
+        frame.icon:Hide()
+      end
+    end
+    if frame.statusBar then
+      frame.statusBar:ClearAllPoints()
+      if showIcon and frame.icon then
+        frame.statusBar:SetPoint("TOPLEFT", frame.icon, "TOPRIGHT", 3, 0)
+      else
+        frame.statusBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -3)
+      end
+      frame.statusBar:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 3)
+    end
+    if frame.timeText then
+      if showTime then
+        frame.timeText:Show()
+      else
+        frame.timeText:Hide()
+      end
+    end
+    if frame.spellText and frame.statusBar then
+      if showSpell == false then
+        frame.spellText:Hide()
+      else
+        frame.spellText:Show()
+        frame.spellText:ClearAllPoints()
+        if effPos == "above" then
+          frame.spellText:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 2, 2)
+          frame.spellText:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
+        elseif effPos == "below" then
+          frame.spellText:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 2, -2)
+          frame.spellText:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
+        else
+          frame.spellText:SetPoint("LEFT", frame.statusBar, "LEFT", 5, 0)
+          frame.spellText:SetPoint("RIGHT", frame.statusBar, "RIGHT", showTime and -42 or -6, 0)
+        end
+        frame.spellText:SetJustifyH("LEFT")
+      end
+    end
+    if frame.channelTicks and frame.statusBar then
+      local sbW = frame.statusBar:GetWidth() or (bw - (showIcon and (iconSize + 10) or 8))
+      local sbH = math.max(6, bh - 6)
+      local showTicks = frame.state and frame.state.channeling and cfg.showChannelTicks ~= false
+      for i = 1, #frame.channelTicks do
+        local tk = frame.channelTicks[i]
+        tk:SetHeight(sbH)
+        tk:ClearAllPoints()
+        tk:SetPoint("CENTER", frame.statusBar, "LEFT", sbW * (i / 5), 0)
+        if showTicks then
+          tk:Show()
+        else
+          tk:Hide()
+        end
+      end
+    end
+  end
+
+  StyleOne(bars.player, w, h, scale, true, namePos)
+  StyleOne(
+    bars.target,
+    HL.Clamp(tonumber(cfg.targetWidth) or 220, 140, 400),
+    HL.Clamp(tonumber(cfg.targetHeight) or 20, 12, 34),
+    HL.Clamp(tonumber(cfg.targetScale) or 1.0, 0.70, 1.50),
+    cfg.targetShowSpellName ~= false,
+    cfg.targetSpellNamePosition or "inside"
+  )
+  StyleOne(
+    bars.focus,
+    HL.Clamp(tonumber(cfg.focusWidth) or 180, 120, 360),
+    HL.Clamp(tonumber(cfg.focusHeight) or 16, 10, 30),
+    HL.Clamp(tonumber(cfg.focusScale) or 1.0, 0.70, 1.50),
+    cfg.focusShowSpellName ~= false,
+    cfg.focusSpellNamePosition or "inside"
+  )
+
+  if utilityContainer then
+    utilityContainer:SetWidth(w)
+    if gcdBar then gcdBar:SetWidth(w - 4) end
+    if swingBar then swingBar:SetWidth(w - 4) end
+    if offhandSwingBar then offhandSwingBar:SetWidth(w - 4) end
+    if tickBar then tickBar:SetWidth(w - 4) end
+  end
+end
+
 function CastBar:OnEnable()
   local cfg = HL.db and HL.db.castBar
   if not cfg or not cfg.enabled then
@@ -599,6 +862,7 @@ function CastBar:OnEnable()
 
   local playerBar = CreateUnitCastBar("player", "HearthlightCastBar_Player", 240, 22)
   local targetBar = CreateUnitCastBar("target", "HearthlightCastBar_Target", 220, 20)
+  local focusBar = CreateUnitCastBar("focus", "HearthlightCastBar_Focus", 180, 16)
 
   utilityContainer = HL.CreateBackdropFrame("Frame", "HearthlightUtilityBars", _G.UIParent)
   utilityContainer:SetSize(240, 12)
@@ -611,11 +875,14 @@ function CastBar:OnEnable()
 
   gcdBar = CreateUtilitySubBar(utilityContainer, "GCD", 236, 6, 0.86, 0.72, 0.28)
   swingBar = CreateUtilitySubBar(utilityContainer, "Swing", 236, 6, 0.88, 0.38, 0.26)
+  offhandSwingBar = CreateUtilitySubBar(utilityContainer, "OH", 236, 6, 0.92, 0.56, 0.24)
   tickBar = CreateUtilitySubBar(utilityContainer, "Tick", 236, 6, 0.28, 0.64, 0.94)
 
+  ApplyCastBarLayout()
   if HL.RegisterMovable then
     HL:RegisterMovable("playerCastBar", playerBar, "Player Cast Bar")
     HL:RegisterMovable("targetCastBar", targetBar, "Target Cast Bar")
+    HL:RegisterMovable("focusCastBar", focusBar, "Focus Cast Bar")
     HL:RegisterMovable("utilityBars", utilityContainer, "GCD / Swing / Tick")
   end
 
@@ -704,6 +971,22 @@ function CastBar:OnEnable()
     end
   end)
 
+  HL.Events:Register("PLAYER_FOCUS_CHANGED", "HL_CastBar", function()
+    if bars.focus then
+      bars.focus.state.casting = false
+      bars.focus.state.channeling = false
+      bars.focus.state.fadingOut = false
+      bars.focus:Hide()
+      if UnitExists("focus") then
+        if UnitCastingInfo and UnitCastingInfo("focus") then
+          StartCastFromUnit("focus", false)
+        elseif UnitChannelInfo and UnitChannelInfo("focus") then
+          StartCastFromUnit("focus", true)
+        end
+      end
+    end
+  end)
+
   if cfg.showSwing then
     HL.Events:Register("COMBAT_LOG_EVENT_UNFILTERED", "HL_CastBar", function()
       if not (HL.db and HL.db.castBar and HL.db.castBar.showSwing) then
@@ -737,21 +1020,29 @@ function CastBar:OnEnable()
   end)
 end
 
+function CastBar:GetBar(unit)
+  return unit and bars[unit] or nil
+end
+
+function CastBar:GetInterruptReadyState()
+  return GetInterruptReadyState()
+end
+
+function CastBar:RefreshLayout()
+  ApplyCastBarLayout()
+  self:RefreshConfig()
+end
+
 function CastBar:RefreshConfig()
   local profileCfg = HL.db and HL.db.castBar
   if not profileCfg then
     return
   end
   if not profileCfg.enabled then
-    if bars.player then
-      bars.player:Hide()
-    end
-    if bars.target then
-      bars.target:Hide()
-    end
-    if utilityContainer then
-      utilityContainer:Hide()
-    end
+    if bars.player then bars.player:Hide() end
+    if bars.target then bars.target:Hide() end
+    if bars.focus then bars.focus:Hide() end
+    if utilityContainer then utilityContainer:Hide() end
     return
   end
   if bars.player then
@@ -770,6 +1061,14 @@ function CastBar:RefreshConfig()
       bars.target:Hide()
     end
   end
+  if bars.focus then
+    local state = bars.focus.state
+    if profileCfg.showFocus ~= false and state and (state.casting or state.channeling or state.fadingOut) then
+      bars.focus:Show()
+    else
+      bars.focus:Hide()
+    end
+  end
   LayoutUtilityContainer()
   EnsureDriver()
 end
@@ -778,6 +1077,6 @@ function CastBar:OnProfileApplied()
   if not bars.player or not bars.target then
     self:OnEnable()
   else
-    self:RefreshConfig()
+    self:RefreshLayout()
   end
 end

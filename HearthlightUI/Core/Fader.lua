@@ -4,6 +4,16 @@ local Fader = HL:RegisterModule("Fader", {})
 
 local EPSILON = 0.005
 
+local ACTION_BAR_IDS = {
+  actionBarMain = true,
+  actionBarBL = true,
+  actionBarBR = true,
+  actionBarR1 = true,
+  actionBarR2 = true,
+  petBar = true,
+  stanceBar = true,
+}
+
 local elements = {}
 local elementOrder = {}
 local driver = CreateFrame("Frame")
@@ -13,6 +23,7 @@ local hoverUnfadeRemaining = 0
 local dialogueFadeActive = false
 local lastPlayerHP = nil
 local lastIsCasting = false
+local isMoving = false
 local simulation = {
   active = false,
   state = "idle",
@@ -47,10 +58,27 @@ local function GetMinAlpha(entry)
   if cfg and type(cfg.minAlpha) == "number" then
     return HL.Clamp(cfg.minAlpha, 0, 1)
   end
-  if HL.db and HL.db.fader and type(HL.db.fader.defaultAlpha) == "number" then
-    return HL.Clamp(HL.db.fader.defaultAlpha, 0, 1)
+  local faderDb = HL.db and HL.db.fader
+  if faderDb and ACTION_BAR_IDS[entry.id] and type(faderDb.actionBarIdleAlpha) == "number" and faderDb.actionBarIdleAlpha >= 0 then
+    return HL.Clamp(faderDb.actionBarIdleAlpha, 0, 1)
+  end
+  if faderDb and type(faderDb.defaultAlpha) == "number" then
+    return HL.Clamp(faderDb.defaultAlpha, 0, 1)
   end
   return 0
+end
+
+local function IsPlayerCurrentlyMoving()
+  if isMoving then
+    return true
+  end
+  if GetUnitSpeed then
+    local speed = HL.SafeNumber(GetUnitSpeed("player"))
+    if speed and speed > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 local function IsPlayerBusy()
@@ -89,6 +117,12 @@ local function IsPlayerBusy()
   end
 
   local faderDb = HL.db and HL.db.fader
+  if faderDb and faderDb.hideInRested and IsResting and IsResting() then
+    return false
+  end
+  if faderDb and faderDb.hideWhileMoving and IsPlayerCurrentlyMoving() then
+    return false
+  end
   local hpThresh = (faderDb and faderDb.hpThreshold) or 0.99
   local powerThresh = (faderDb and faderDb.powerThreshold) or 0.99
 
@@ -184,16 +218,19 @@ local function ComputeTargetAlpha(entry, busy)
   if dialogueFadeActive and not entry.ignoreDialogue then
     return 0
   end
-  if not (HL.db and HL.db.fader and HL.db.fader.enabled) then
-    return entry.maxAlpha
+  local faderDb = HL.db and HL.db.fader
+  local globalAlpha = HL.Clamp((faderDb and tonumber(faderDb.globalAlpha)) or 1.0, 0.25, 1.0)
+  local visAlpha = (entry.maxAlpha or 1) * globalAlpha
+  if not (faderDb and faderDb.enabled) then
+    return visAlpha
   end
   if not ShouldFadeElement(entry) then
-    return entry.maxAlpha
+    return visAlpha
   end
   if busy or (hoverUnfadeRemaining > 0 and IsHoverUnfadeAllEnabled()) or entry.hoverCount > 0 then
-    return entry.maxAlpha
+    return visAlpha
   end
-  return GetMinAlpha(entry)
+  return math.min(GetMinAlpha(entry), visAlpha)
 end
 
 local function StepFade(_, elapsed)
@@ -412,6 +449,18 @@ function Fader:SetEnabled(enabled)
   self:Evaluate()
 end
 
+function Fader:SetGlobalAlpha(alpha)
+  local raw = tonumber(alpha)
+  if not raw or raw ~= raw then
+    raw = 1.0
+  end
+  local clamped = HL.Clamp(raw, 0.25, 1.0)
+  if HL.db and HL.db.fader then
+    HL.db.fader.globalAlpha = clamped
+  end
+  self:Evaluate()
+end
+
 function Fader:SetHoverUnfadeAll(enabled)
   local on = not not enabled
   if HL.db and HL.db.fader then
@@ -492,6 +541,10 @@ function Fader:OnInitialize()
     elseif event == "PLAYER_REGEN_ENABLED" then
       Fader:TriggerHold()
       return
+    elseif event == "PLAYER_STARTED_MOVING" then
+      isMoving = true
+    elseif event == "PLAYER_STOPPED_MOVING" then
+      isMoving = false
     end
     Fader:Evaluate()
   end
@@ -506,6 +559,9 @@ function Fader:OnInitialize()
     "UNIT_SPELLCAST_STOP",
     "UNIT_SPELLCAST_CHANNEL_START",
     "UNIT_SPELLCAST_CHANNEL_STOP",
+    "PLAYER_STARTED_MOVING",
+    "PLAYER_STOPPED_MOVING",
+    "PLAYER_UPDATE_RESTING",
     "PLAYER_ENTERING_WORLD",
   }
   for i = 1, #evs do

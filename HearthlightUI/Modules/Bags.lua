@@ -25,6 +25,7 @@ local CONST = {
 
 local DEFAULT_CFG = {
   enabled = true,
+  showBagBar = true,
   view = "category",
   sort = "quality",
   columns = 12,
@@ -1328,6 +1329,13 @@ local function ApplyThemeAccents(tokens)
       f.junkBtn.text:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 0.75)
     end
   end
+  if f.bagBarBtn and f.bagBarBtn.text and f.bagBarBtn.text.SetTextColor then
+    if Bags:IsBagBarVisible() then
+      f.bagBarBtn.text:SetTextColor(accent[1], accent[2], accent[3], 1)
+    else
+      f.bagBarBtn.text:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 0.65)
+    end
+  end
   if f.filterButtons then
     local activeFilter = (HL.charDB and HL.charDB.bags and HL.charDB.bags.categoryFilter) or "all"
     for i = 1, #f.filterButtons do
@@ -1431,6 +1439,11 @@ local function LayoutToolbar(frameW, gridW, cfg)
     f.optBtn:ClearAllPoints()
     f.optBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
     rightEdge = rightEdge - 30 - 4
+  end
+  if f.bagBarBtn then
+    f.bagBarBtn:ClearAllPoints()
+    f.bagBarBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
+    rightEdge = rightEdge - 34 - 4
   end
   if f.searchText then
     local usedRight = math.abs(rightEdge)
@@ -1744,6 +1757,64 @@ function Bags:SetSort(sort)
   self:Refresh()
 end
 
+function Bags:IsBagBarVisible()
+  return not (HL.db and HL.db.bags and HL.db.bags.showBagBar == false)
+end
+
+local FALLBACK_BAG_BAR_NAMES = {
+  "MainMenuBarBackpackButton",
+  "CharacterBag0Slot",
+  "CharacterBag1Slot",
+  "CharacterBag2Slot",
+  "CharacterBag3Slot",
+  "CharacterReagentBag0Slot",
+  "KeyRingButton",
+  "BagBarExpandToggle",
+}
+
+function Bags:SetBagBarVisible(shown)
+  local visible = not not shown
+  HL.db = HL.db or {}
+  HL.db.bags = HL.db.bags or {}
+  HL.db.bags.showBagBar = visible
+  if HL.ActionBars and HL.ActionBars.SetBagBarVisible then
+    HL.ActionBars:SetBagBarVisible(visible)
+  elseif not IsInCombat() then
+    local bagsBar = rawget(_G, "BagsBar")
+    if bagsBar and not (bagsBar.IsForbidden and bagsBar:IsForbidden()) then
+      if visible and bagsBar.Show then
+        pcall(bagsBar.Show, bagsBar)
+      elseif not visible and bagsBar.Hide then
+        pcall(bagsBar.Hide, bagsBar)
+      end
+    else
+      for i = 1, #FALLBACK_BAG_BAR_NAMES do
+        local btn = rawget(_G, FALLBACK_BAG_BAR_NAMES[i])
+        if btn and not (btn.IsForbidden and btn:IsForbidden()) then
+          if visible and btn.Show then
+            pcall(btn.Show, btn)
+          elseif not visible and btn.Hide then
+            pcall(btn.Hide, btn)
+          end
+        end
+      end
+    end
+  end
+  if state.frame then
+    local tokens = HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil
+    ApplyThemeAccents(tokens)
+  end
+  return visible
+end
+
+function Bags:ToggleBagBar()
+  return self:SetBagBarVisible(not self:IsBagBarVisible())
+end
+
+function Bags:GetBagBarButton()
+  return state.frame and state.frame.bagBarBtn or nil
+end
+
 function Bags:ResetDefaults()
   HL.db = HL.db or {}
   HL.db.bags = {}
@@ -1758,6 +1829,7 @@ function Bags:ResetDefaults()
   HL.charDB.bags.search = ""
   HL.charDB.bags.categoryFilter = "all"
   state.scrollOffset = 0
+  self:SetBagBarVisible(DEFAULT_CFG.showBagBar)
   self:Refresh()
 end
 
@@ -2033,6 +2105,9 @@ function EnsureFrame()
     elseif HL.Config and HL.Config.Show then
       HL.Config:Show()
     end
+  end)
+  f.bagBarBtn = MakeToolbarButton(f, "HearthlightBagsBarToggleButton", 34, "Bar", "Show / Hide Blizzard Bag Bar", function()
+    Bags:ToggleBagBar()
   end)
   f.viewBtn = MakeToolbarButton(f, "HearthlightBagsViewButton", 36, "Cat", "Toggle Categories / Single Grid", function()
     local cfg = GetBagsConfig()

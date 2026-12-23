@@ -261,4 +261,29 @@ describe("Profiles", function()
     assert.is_false(HL.db.fader.hoverUnfadeAll)
     assert.are.equal(6.5, HL.db.fader.hoverUnfadeDuration)
   end)
+
+  it("resets an active profile to defaults and auto-switches by situation", function()
+    HL.db.style = "minimal"
+    assert.is_true(Profiles:Save("RaidProfile", true))
+    assert.is_true(Profiles:Use("Default"))
+    HL.db.style = "minimal"
+    assert.is_true(Profiles:Reset("Default", true))
+    assert.are.equal("fantasy", HL.db.style)
+
+    assert.is_true(Profiles:SetSituationProfile("raid", "RaidProfile"))
+    assert.is_true(Profiles:SetAutoSwitchEnabled(true))
+
+    _G.IsInInstance = function() return true, "raid" end
+    assert.are.equal("raid", Profiles:GetCurrentSituation())
+    assert.is_true(Profiles:EvaluateSituation())
+    assert.are.equal("RaidProfile", Profiles:GetActiveName())
+    assert.are.equal("minimal", HL.db.style)
+
+    _G.IsInInstance = function() return false, "none" end
+    assert.are.equal("alone", Profiles:GetCurrentSituation())
+    assert.is_true(Profiles:EvaluateSituation())
+    assert.are.equal("Default", Profiles:GetActiveName())
+
+    _G.IsInInstance = nil
+  end)
 end)

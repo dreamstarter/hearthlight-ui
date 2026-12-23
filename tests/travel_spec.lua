@@ -132,4 +132,35 @@ describe("Travel", function()
     assert.are.equal("travel", faded)
     assert.are.equal("panel", themed)
   end)
+
+  it("formats distance in meters, hides ETA when disabled, and clears pin on arrival", function()
+    local cleared = false
+    _G.C_Map = {
+      GetUserWaypoint = function()
+        return { uiMapID = 1414, position = { x = 0.50, y = 0.50 } }
+      end,
+      GetPlayerMapPosition = function()
+        return { x = 0.50, y = 0.60 }
+      end,
+      ClearUserWaypoint = function()
+        cleared = true
+      end,
+    }
+    _G.GetUnitSpeed = function() return 7 end
+    HL.db.travel.distanceUnit = "meters"
+    HL.db.travel.showEta = false
+    Travel:OnInitialize()
+    Travel:Update()
+    assert.is_false(cleared)
+
+    _G.C_Map.GetPlayerMapPosition = function()
+      return { x = 0.50, y = 0.501 }
+    end
+    HL.db.travel.clearOnArrival = true
+    HL.db.travel.arrivalDistance = 8
+    Travel:Update()
+    assert.is_true(cleared)
+    _G.C_Map = nil
+    _G.GetUnitSpeed = nil
+  end)
 end)

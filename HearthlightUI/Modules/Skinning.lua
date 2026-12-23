@@ -113,10 +113,61 @@ AddStaticWindowGroup("System", {
   "KeyBindingFrame", "StaticPopup1", "WorldMapFrame",
 })
 
+local MOVABLE_WINDOWS = {
+  "CharacterFrame",
+  "SpellBookFrame",
+  "PlayerTalentFrame",
+  "ClassTalentFrame",
+  "PlayerSpellsFrame",
+  "QuestLogFrame",
+  "QuestFrame",
+  "GossipFrame",
+  "FriendsFrame",
+  "GuildFrame",
+  "PVEFrame",
+  "EncounterJournal",
+  "CollectionsJournal",
+  "TradeFrame",
+  "TradeSkillFrame",
+  "ProfessionsFrame",
+  "AuctionFrame",
+  "AuctionHouseFrame",
+  "MerchantFrame",
+  "MailFrame",
+  "BankFrame",
+  "GameMenuFrame",
+  "AddonList",
+  "MacroFrame",
+  "KeyBindingFrame",
+}
+
+local EQUIP_SLOTS = {
+  { id = 1, name = "CharacterHeadSlot" },
+  { id = 2, name = "CharacterNeckSlot" },
+  { id = 3, name = "CharacterShoulderSlot" },
+  { id = 15, name = "CharacterBackSlot" },
+  { id = 5, name = "CharacterChestSlot" },
+  { id = 9, name = "CharacterWristSlot" },
+  { id = 10, name = "CharacterHandsSlot" },
+  { id = 6, name = "CharacterWaistSlot" },
+  { id = 7, name = "CharacterLegsSlot" },
+  { id = 8, name = "CharacterFeetSlot" },
+  { id = 11, name = "CharacterFinger0Slot" },
+  { id = 12, name = "CharacterFinger1Slot" },
+  { id = 13, name = "CharacterTrinket0Slot" },
+  { id = 14, name = "CharacterTrinket1Slot" },
+  { id = 16, name = "CharacterMainHandSlot" },
+  { id = 17, name = "CharacterSecondaryHandSlot" },
+  { id = 18, name = "CharacterRangedSlot" },
+}
+
 local registeredWindows = {}
 local registeredSkins = {}
 local appliedWindows = {}
 local childChrome = setmetatable({}, { __mode = "k" })
+local dragHooked = setmetatable({}, { __mode = "k" })
+local equipOverlays = setmetatable({}, { __mode = "k" })
+local paperDollHooked = setmetatable({}, { __mode = "k" })
 local skinThemeDriver = nil
 local pendingThemeRefresh = false
 
@@ -148,6 +199,23 @@ local function ResolveThemeStyle(tokensOverride)
     if tokens.style == "fantasy" and type(tokens.backdropSpec) == "table" then
       backdrop = tokens.backdropSpec
     end
+  end
+  local skinCfg = HL.db and HL.db.skinning
+  local accentMode = skinCfg and skinCfg.accentMode or "biome"
+  if accentMode == "class" then
+    local unitClass = rawget(_G, "UnitClass")
+    local classColors = rawget(_G, "RAID_CLASS_COLORS")
+    if type(unitClass) == "function" and type(classColors) == "table" then
+      local ok, _, classFile = pcall(unitClass, "player")
+      if ok and type(classFile) == "string" and not (HL.IsSecret and HL.IsSecret(classFile)) then
+        local cc = classColors[classFile]
+        if cc and cc.r then
+          bd = { cc.r, cc.g, cc.b, 1.0 }
+        end
+      end
+    end
+  elseif accentMode == "gold" then
+    bd = { 0.86, 0.70, 0.36, 1.0 }
   end
   return {
     bg = bg,
@@ -552,8 +620,328 @@ function Skinning:GetChildChrome(frame)
   return childChrome[frame]
 end
 
+local function ApplySavedWindowPosition(name, frame)
+  local skinCfg = HL.db and HL.db.skinning
+  local pos = skinCfg and skinCfg.windowPositions and skinCfg.windowPositions[name]
+  if not pos or not frame or IsForbiddenSafe(frame) or IsInCombat() then
+    return
+  end
+  if frame.ClearAllPoints and frame.SetPoint then
+    pcall(frame.ClearAllPoints, frame)
+    pcall(frame.SetPoint, frame, pos.point or "CENTER", _G.UIParent, pos.relativePoint or "CENTER", pos.x or 0, pos.y or 0)
+  end
+end
+
+local function SaveWindowPosition(name, frame)
+  if not frame or not frame.GetPoint then
+    return
+  end
+  local ok, point, _, relPoint, x, y = pcall(frame.GetPoint, frame, 1)
+  if not ok or type(point) ~= "string" then
+    return
+  end
+  HL.db = HL.db or {}
+  HL.db.skinning = HL.db.skinning or {}
+  HL.db.skinning.windowPositions = HL.db.skinning.windowPositions or {}
+  HL.db.skinning.windowPositions[name] = {
+    point = point,
+    relativePoint = type(relPoint) == "string" and relPoint or point,
+    x = tonumber(x) or 0,
+    y = tonumber(y) or 0,
+  }
+end
+
+local function EnsureWindowMovable(name, frame)
+  local skinCfg = HL.db and HL.db.skinning
+  if not frame or IsForbiddenSafe(frame) or not (skinCfg and skinCfg.movableWindows) then
+    return false
+  end
+  return HL.SafeCombatCall("Skinning_Move_" .. name, function()
+    if frame.SetMovable then pcall(frame.SetMovable, frame, true) end
+    if frame.EnableMouse then pcall(frame.EnableMouse, frame, true) end
+    if frame.SetClampedToScreen then pcall(frame.SetClampedToScreen, frame, true) end
+    if frame.RegisterForDrag then pcall(frame.RegisterForDrag, frame, "LeftButton") end
+    if not dragHooked[frame] and frame.HookScript then
+      dragHooked[frame] = true
+      pcall(frame.HookScript, frame, "OnDragStart", function(self)
+        local cfg = HL.db and HL.db.skinning
+        if cfg and cfg.movableWindows and not IsInCombat() and self.StartMoving then
+          pcall(self.StartMoving, self)
+        end
+      end)
+      pcall(frame.HookScript, frame, "OnDragStop", function(self)
+        if self.StopMovingOrSizing then
+          pcall(self.StopMovingOrSizing, self)
+        end
+        SaveWindowPosition(name, self)
+      end)
+      pcall(frame.HookScript, frame, "OnShow", function(self)
+        local cfg = HL.db and HL.db.skinning
+        if cfg and cfg.movableWindows then
+          ApplySavedWindowPosition(name, self)
+        end
+      end)
+    end
+    ApplySavedWindowPosition(name, frame)
+  end)
+end
+
+function Skinning:ApplyMovableWindows()
+  local skinCfg = HL.db and HL.db.skinning
+  if not (skinCfg and skinCfg.movableWindows) then
+    return
+  end
+  for i = 1, #MOVABLE_WINDOWS do
+    local name = MOVABLE_WINDOWS[i]
+    local frame = rawget(_G, name)
+    if frame then
+      EnsureWindowMovable(name, frame)
+    end
+  end
+end
+
+function Skinning:ResetWindowPositions()
+  HL.db = HL.db or {}
+  HL.db.skinning = HL.db.skinning or {}
+  HL.db.skinning.windowPositions = {}
+  if HL.Print then
+    HL.Print("Blizzard window positions reset.")
+  end
+end
+
+local function GetSlotItemLevel(link)
+  local C_Item = rawget(_G, "C_Item")
+  if C_Item and type(C_Item.GetDetailedItemLevelInfo) == "function" then
+    local ok, ilvl = pcall(C_Item.GetDetailedItemLevelInfo, link)
+    if ok then
+      local safe = HL.SafeNumber(ilvl)
+      if safe and safe > 0 then
+        return safe
+      end
+    end
+  end
+  if C_Item and type(C_Item.GetItemInfo) == "function" then
+    local ok, _, _, _, ilvl = pcall(C_Item.GetItemInfo, link)
+    if ok then
+      local safe = HL.SafeNumber(ilvl)
+      if safe and safe > 0 then
+        return safe
+      end
+    end
+  end
+  return nil
+end
+
+local function GetQualityColorSafe(quality)
+  local C_Item = rawget(_G, "C_Item")
+  if C_Item and type(C_Item.GetItemQualityColor) == "function" then
+    local ok, r, g, b = pcall(C_Item.GetItemQualityColor, quality)
+    if ok and r then
+      return r, g, b
+    end
+  end
+  local getQ = rawget(_G, "GetItemQualityColor")
+  if type(getQ) == "function" then
+    local ok, r, g, b = pcall(getQ, quality)
+    if ok and r then
+      return r, g, b
+    end
+  end
+  return 0.95, 0.95, 0.95
+end
+
+local function EnsureEquipOverlay(slotBtn)
+  local ov = equipOverlays[slotBtn]
+  if ov then
+    return ov
+  end
+  local frame = CreateFrame("Frame", nil, slotBtn)
+  if frame.SetAllPoints then frame:SetAllPoints(slotBtn) end
+  if frame.EnableMouse then frame:EnableMouse(false) end
+  if frame.SetFrameLevel then
+    local lvl = (slotBtn.GetFrameLevel and slotBtn:GetFrameLevel()) or 2
+    frame:SetFrameLevel(lvl + 4)
+  end
+  local ilvlText = frame:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+  ilvlText:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
+  if ilvlText.SetShadowOffset then
+    ilvlText:SetShadowOffset(1, -1)
+    ilvlText:SetShadowColor(0, 0, 0, 0.95)
+  end
+  local durText = frame:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+  durText:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
+  if durText.SetShadowOffset then
+    durText:SetShadowOffset(1, -1)
+    durText:SetShadowColor(0, 0, 0, 0.95)
+  end
+  ov = { frame = frame, ilvlText = ilvlText, durText = durText }
+  equipOverlays[slotBtn] = ov
+  return ov
+end
+
+function Skinning:GetEquipOverlay(slotBtn)
+  return slotBtn and equipOverlays[slotBtn] or nil
+end
+
+function Skinning:UpdateCharacterOverlays()
+  local cfg = HL.db and HL.db.skinning
+  local showIlvl = cfg and cfg.enabled and cfg.charItemLevel ~= false
+  local showDur = cfg and cfg.enabled and cfg.charDurability ~= false
+  local getLink = rawget(_G, "GetInventoryItemLink")
+  local getQuality = rawget(_G, "GetInventoryItemQuality")
+  local getDur = rawget(_G, "GetInventoryItemDurability")
+
+  for i = 1, #EQUIP_SLOTS do
+    local entry = EQUIP_SLOTS[i]
+    local slotBtn = rawget(_G, entry.name)
+    if slotBtn and not IsForbiddenSafe(slotBtn) then
+      if not showIlvl and not showDur then
+        local existing = equipOverlays[slotBtn]
+        if existing and existing.frame and existing.frame.Hide then
+          existing.frame:Hide()
+        end
+      else
+        local ov = EnsureEquipOverlay(slotBtn)
+        local link = (type(getLink) == "function") and select(2, pcall(getLink, "player", entry.id)) or nil
+        if link and type(link) == "string" then
+          local anyShown = false
+          if showIlvl then
+            local ilvl = GetSlotItemLevel(link)
+            if ilvl and ilvl > 0 then
+              local q = (type(getQuality) == "function") and HL.SafeNumber(select(2, pcall(getQuality, "player", entry.id))) or 1
+              local r, g, b = GetQualityColorSafe(q or 1)
+              ov.ilvlText:SetText(tostring(math.floor(ilvl + 0.5)))
+              ov.ilvlText:SetTextColor(r, g, b, 1)
+              ov.ilvlText:Show()
+              anyShown = true
+            else
+              ov.ilvlText:Hide()
+            end
+          else
+            ov.ilvlText:Hide()
+          end
+          if showDur and type(getDur) == "function" then
+            local ok, curRaw, maxRaw = pcall(getDur, entry.id)
+            local cur = ok and HL.SafeNumber(curRaw) or nil
+            local maxD = ok and HL.SafeNumber(maxRaw) or nil
+            if cur and maxD and maxD > 0 then
+              local pct = math.floor((cur / maxD) * 100 + 0.5)
+              ov.durText:SetText(tostring(pct) .. "%")
+              if pct >= 75 then
+                ov.durText:SetTextColor(0.45, 0.90, 0.45, 1)
+              elseif pct >= 40 then
+                ov.durText:SetTextColor(0.95, 0.80, 0.25, 1)
+              else
+                ov.durText:SetTextColor(0.95, 0.28, 0.24, 1)
+              end
+              ov.durText:Show()
+              anyShown = true
+            else
+              ov.durText:Hide()
+            end
+          else
+            ov.durText:Hide()
+          end
+          if anyShown then
+            ov.frame:Show()
+          else
+            ov.frame:Hide()
+          end
+        else
+          ov.ilvlText:Hide()
+          ov.durText:Hide()
+          ov.frame:Hide()
+        end
+      end
+    end
+  end
+
+  local paperDoll = rawget(_G, "PaperDollFrame")
+  if paperDoll and not IsForbiddenSafe(paperDoll) and not paperDollHooked[paperDoll] and paperDoll.HookScript then
+    paperDollHooked[paperDoll] = true
+    pcall(paperDoll.HookScript, paperDoll, "OnShow", function()
+      Skinning:UpdateCharacterOverlays()
+    end)
+  end
+end
+
+local function ApplyLootRollFrames()
+  local cfg = HL.db and HL.db.skinning
+  local active = cfg and cfg.enabled and cfg.skinLootRolls ~= false
+  local scale = HL.Clamp((cfg and tonumber(cfg.lootRollScale)) or 1.0, 0.75, 1.40)
+  for i = 1, 4 do
+    local name = "GroupLootFrame" .. tostring(i)
+    local frame = rawget(_G, name)
+    if frame and not IsForbiddenSafe(frame) then
+      if active then
+        ApplyWindow(name, frame)
+        HL.SafeCombatCall("Skinning_LootScale_" .. name, function()
+          if frame.SetScale then
+            pcall(frame.SetScale, frame, scale)
+          end
+        end)
+      else
+        RestoreWindow(name)
+        HL.SafeCombatCall("Skinning_LootScale_" .. name, function()
+          if frame.SetScale then
+            pcall(frame.SetScale, frame, 1.0)
+          end
+        end)
+      end
+    end
+  end
+end
+
+local function ApplyDamageMeterFrames()
+  local cfg = HL.db and HL.db.skinning
+  local active = cfg and cfg.enabled and cfg.skinDamageMeter ~= false
+  local scale = HL.Clamp((cfg and tonumber(cfg.damageMeterScale)) or 1.0, 0.70, 1.40)
+  local dmNames = {
+    "DamageMeter",
+    "DamageMeterSessionWindow1",
+    "DamageMeterSessionWindow2",
+    "DamageMeterSessionWindow3",
+  }
+  local faderTarget = nil
+  for i = 1, #dmNames do
+    local name = dmNames[i]
+    local frame = rawget(_G, name)
+    if frame and not IsForbiddenSafe(frame) then
+      if active then
+        ApplyWindow(name, frame)
+        if not faderTarget then
+          faderTarget = frame
+        end
+        HL.SafeCombatCall("Skinning_DMScale_" .. name, function()
+          if frame.SetScale then
+            pcall(frame.SetScale, frame, scale)
+          end
+        end)
+      else
+        RestoreWindow(name)
+        HL.SafeCombatCall("Skinning_DMScale_" .. name, function()
+          if frame.SetScale then
+            pcall(frame.SetScale, frame, 1.0)
+          end
+        end)
+      end
+    end
+  end
+  if HL.Fader then
+    if active and cfg.damageMeterFadeWithHud and faderTarget and HL.Fader.Register then
+      HL.Fader:Register("damageMeter", faderTarget)
+    elseif HL.Fader.Unregister then
+      HL.Fader:Unregister("damageMeter")
+      if faderTarget and faderTarget.SetAlpha then
+        pcall(faderTarget.SetAlpha, faderTarget, 1)
+      end
+    end
+  end
+end
+
 function Skinning:ApplyAll()
   if not (HL.db and HL.db.skinning and HL.db.skinning.enabled) and next(appliedWindows) == nil then
+    self:ApplyMovableWindows()
     return
   end
   for i = 1, #BUILTIN_WINDOWS do
@@ -577,24 +965,35 @@ function Skinning:ApplyAll()
     end
   end
 
+  local qolOwnsChat = HL.db and HL.db.qol and HL.db.qol.enabled and HL.db.qol.chatBackdrop ~= false
   for i = 1, 10 do
     local chatName = "ChatFrame" .. tostring(i)
-    local chatFrames = {
-      chatName,
-      chatName .. "EditBox",
-      chatName .. "ButtonFrame",
-      chatName .. "Tab",
-    }
-    for j = 1, #chatFrames do
-      local name = chatFrames[j]
-      local frame = rawget(_G, name)
-      if frame then
-        AddWindowGroup("Chat", name)
-        if IsWindowEnabled(name) then
-          ApplyWindow(name, frame)
-        else
-          RestoreWindow(name)
-        end
+    local buttonFrameName = chatName .. "ButtonFrame"
+    local tabName = chatName .. "Tab"
+    -- Never box Blizzard chat button rail or tabs — QoL renders clean flat chrome.
+    if appliedWindows[buttonFrameName] then RestoreWindow(buttonFrameName) end
+    if appliedWindows[tabName] then RestoreWindow(tabName) end
+
+    local mainFrame = rawget(_G, chatName)
+    if mainFrame then
+      AddWindowGroup("Chat", chatName)
+      if qolOwnsChat then
+        RestoreWindow(chatName)
+      elseif IsWindowEnabled(chatName) then
+        ApplyWindow(chatName, mainFrame)
+      else
+        RestoreWindow(chatName)
+      end
+    end
+
+    local editName = chatName .. "EditBox"
+    local editFrame = rawget(_G, editName)
+    if editFrame then
+      AddWindowGroup("Chat", editName)
+      if IsWindowEnabled(editName) then
+        ApplyWindow(editName, editFrame)
+      else
+        RestoreWindow(editName)
       end
     end
   end
@@ -611,12 +1010,43 @@ function Skinning:ApplyAll()
       end
     end
   end
+
+  ApplyLootRollFrames()
+  ApplyDamageMeterFrames()
+  self:ApplyMovableWindows()
+  self:UpdateCharacterOverlays()
 end
 
 function Skinning:RestoreAll()
   for name in pairs(appliedWindows) do
     RestoreWindow(name)
   end
+  for i = 1, 4 do
+    local frame = rawget(_G, "GroupLootFrame" .. tostring(i))
+    if frame and not IsForbiddenSafe(frame) and frame.SetScale then
+      HL.SafeCombatCall("Skinning_LootScale_Reset_" .. tostring(i), function()
+        pcall(frame.SetScale, frame, 1.0)
+      end)
+    end
+  end
+  local dmNames = {
+    "DamageMeter",
+    "DamageMeterSessionWindow1",
+    "DamageMeterSessionWindow2",
+    "DamageMeterSessionWindow3",
+  }
+  for i = 1, #dmNames do
+    local frame = rawget(_G, dmNames[i])
+    if frame and not IsForbiddenSafe(frame) and frame.SetScale then
+      HL.SafeCombatCall("Skinning_DMScale_Reset_" .. dmNames[i], function()
+        pcall(frame.SetScale, frame, 1.0)
+      end)
+    end
+  end
+  if HL.Fader and HL.Fader.Unregister then
+    HL.Fader:Unregister("damageMeter")
+  end
+  self:UpdateCharacterOverlays()
 end
 
 function Skinning:GetPrimitives()
@@ -642,6 +1072,17 @@ function Skinning:OnInitialize()
     end)
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Skinning", function()
       Skinning:ApplyAll()
+    end)
+    HL.Events:Register("PLAYER_EQUIPMENT_CHANGED", "HL_Skinning_Equip", function()
+      Skinning:UpdateCharacterOverlays()
+    end)
+    HL.Events:Register("UPDATE_INVENTORY_DURABILITY", "HL_Skinning_Dur", function()
+      Skinning:UpdateCharacterOverlays()
+    end)
+    HL.Events:Register("UNIT_INVENTORY_CHANGED", "HL_Skinning_Inv", function(_, unit)
+      if unit == "player" then
+        Skinning:UpdateCharacterOverlays()
+      end
     end)
   end
 end

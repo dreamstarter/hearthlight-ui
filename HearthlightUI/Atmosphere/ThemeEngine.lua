@@ -225,6 +225,10 @@ local function ComposeTokens()
   end
 
   -- 5. Minimum contrast floor clamp
+  local bgOpacity = HL.db and HL.db.atmosphere and tonumber(HL.db.atmosphere.bgOpacity)
+  if bgOpacity and bgOpacity ~= 1.0 then
+    tokens.bg[4] = HL.Clamp((tokens.bg[4] or 0.92) * HL.Clamp(bgOpacity, 0.4, 1.0), 0.25, 0.98)
+  end
   for i = 1, #COLOR_KEYS do
     local k = COLOR_KEYS[i]
     tokens[k] = ClampColor(tokens[k])

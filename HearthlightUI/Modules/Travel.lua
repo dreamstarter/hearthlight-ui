@@ -8,6 +8,7 @@ local flightStartedAt = nil
 local flightElapsed = 0
 local flightActive = false
 local flightPendingUntil = nil
+local arrivalTriggered = false
 
 local function SafeNumber(value)
   return HL.SafeNumber(value)
@@ -221,11 +222,18 @@ local function FormatSeconds(seconds)
 end
 
 local function BuildText()
+  local cfg = HL.db and HL.db.travel or {}
   local parts = {}
   local waypoint = Travel:GetWaypointInfo()
   if waypoint then
-    local eta = waypoint.eta and (" | ETA " .. FormatSeconds(waypoint.eta)) or ""
-    parts[#parts + 1] = "Waypoint " .. tostring(waypoint.distance) .. " yd" .. eta
+    local unitLabel = "yd"
+    local distVal = waypoint.distance
+    if cfg.distanceUnit == "meters" then
+      unitLabel = "m"
+      distVal = math.floor(waypoint.distance * 0.9144 + 0.5)
+    end
+    local eta = (cfg.showEta ~= false and waypoint.eta) and (" | ETA " .. FormatSeconds(waypoint.eta)) or ""
+    parts[#parts + 1] = "Waypoint " .. tostring(distVal) .. " " .. unitLabel .. eta
   end
   local elapsed = Travel:GetFlightElapsed()
   if flightActive or elapsed > 0 then
@@ -260,6 +268,25 @@ function Travel:Update()
   if not cfg or not cfg.enabled then
     travelFrame:Hide()
     return
+  end
+  local wp = self:GetWaypointInfo()
+  if wp then
+    local arrDist = HL.Clamp(tonumber(cfg.arrivalDistance) or 8, 2, 40)
+    if wp.distance <= arrDist then
+      if not arrivalTriggered then
+        arrivalTriggered = true
+        if cfg.arrivalSound and _G.PlaySound then
+          pcall(_G.PlaySound, 8455, "SFX")
+        end
+        if cfg.clearOnArrival and _G.C_Map and type(_G.C_Map.ClearUserWaypoint) == "function" then
+          pcall(_G.C_Map.ClearUserWaypoint)
+        end
+      end
+    else
+      arrivalTriggered = false
+    end
+  else
+    arrivalTriggered = false
   end
   travelFrame:Show()
   travelFrame.text:SetText(BuildText())

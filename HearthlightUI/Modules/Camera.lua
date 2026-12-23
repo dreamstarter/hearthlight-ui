@@ -4,6 +4,9 @@ local Camera = HL:RegisterModule("Camera", {})
 
 local CVAR_SHOULDER = "test_cameraOverShoulder"
 local CVAR_DYNAMIC_PITCH = "test_cameraDynamicPitch"
+local CVAR_MAX_ZOOM = "cameraDistanceMaxZoomFactor"
+local CVAR_HEAD_MOVE = "test_cameraHeadMovementStrength"
+local CVAR_TARGET_FOCUS = "test_cameraTargetFocusEnemyEnable"
 
 local DIALOGUE_EVENTS = {
   "GOSSIP_SHOW",
@@ -26,6 +29,9 @@ local inCombat = false
 local lastIndoors = false
 local lastMounted = false
 local cameraEventsHooked = false
+local popupHookInstalled = false
+local warningUnregistered = false
+local hookedPopupButtons = setmetatable({}, { __mode = "k" })
 
 local function ReadCVar(name)
   if _G.C_CVar and type(_G.C_CVar.GetCVar) == "function" then
@@ -72,6 +78,9 @@ local function CaptureBaseline()
   cfg.savedBaseline = {
     overShoulder = ReadCVar(CVAR_SHOULDER) or "0",
     dynamicPitch = ReadCVar(CVAR_DYNAMIC_PITCH) or "0",
+    maxZoom = ReadCVar(CVAR_MAX_ZOOM),
+    headMove = ReadCVar(CVAR_HEAD_MOVE),
+    targetFocus = ReadCVar(CVAR_TARGET_FOCUS),
   }
 end
 
@@ -87,7 +96,25 @@ local function RestoreBaseline()
   if base.dynamicPitch ~= nil then
     WriteCVar(CVAR_DYNAMIC_PITCH, base.dynamicPitch)
   end
+  if base.maxZoom ~= nil then
+    WriteCVar(CVAR_MAX_ZOOM, base.maxZoom)
+  end
+  if base.headMove ~= nil then
+    WriteCVar(CVAR_HEAD_MOVE, base.headMove)
+  end
+  if base.targetFocus ~= nil then
+    WriteCVar(CVAR_TARGET_FOCUS, base.targetFocus)
+  end
   cfg.savedBaseline = nil
+end
+
+function Camera:ApplyMaxZoom()
+  local cfg = HL.db and HL.db.camera
+  if not cfg or not cfg.maxZoomEnabled then
+    return
+  end
+  local factor = HL.Clamp(tonumber(cfg.maxZoomFactor) or 2.6, 1.0, 2.6)
+  WriteCVar(CVAR_MAX_ZOOM, string.format("%.1f", factor))
 end
 
 local function ComputeTargetShoulder()
@@ -99,16 +126,17 @@ local function ComputeTargetShoulder()
   local mounted = (_G.IsMounted and _G.IsMounted()) and true or false
   local combat = inCombat or ((_G.InCombatLockdown and _G.InCombatLockdown()) and true or false)
 
+  local sign = (cfg.shoulderSide == "left") and -1 or 1
   if indoors then
-    return cfg.indoorsShoulder or 0.0
+    return (cfg.indoorsShoulder or 0.0) * sign
   elseif dialogueOpen then
-    return (cfg.overShoulder or 0.85) * 1.1
+    return (cfg.overShoulder or 0.85) * 1.1 * sign
   elseif combat then
-    return cfg.combatShoulder or 1.15
+    return (cfg.combatShoulder or 1.15) * sign
   elseif mounted then
-    return cfg.mountedShoulder or 0.45
+    return (cfg.mountedShoulder or 0.45) * sign
   end
-  return cfg.overShoulder or 0.85
+  return (cfg.overShoulder or 0.85) * sign
 end
 
 local function OnCameraLerp(_, elapsed)
@@ -239,6 +267,121 @@ local function DeactivateCameraHooks()
   dialogueOpen = false
 end
 
+local function SyncWarningSuppression()
+  local cfg = HL.db and HL.db.camera
+  local shouldSuppress = (cfg and cfg.enabled and cfg.warningAcknowledged) and true or false
+  local uiParent = rawget(_G, "UIParent")
+  local hidePopup = rawget(_G, "StaticPopup_Hide")
+  if shouldSuppress then
+    if type(hidePopup) == "function" then
+      pcall(hidePopup, "EXPERIMENTAL_CVAR_WARNING")
+    end
+    if uiParent and uiParent.UnregisterEvent and not warningUnregistered then
+      local apply = function()
+        pcall(uiParent.UnregisterEvent, uiParent, "EXPERIMENTAL_CVAR_WARNING")
+        warningUnregistered = true
+      end
+      if HL.SafeCombatCall then
+        HL.SafeCombatCall("HL_CamWarnSuppress", apply)
+      else
+        apply()
+      end
+    end
+  elseif warningUnregistered and uiParent and uiParent.RegisterEvent then
+    local restore = function()
+      pcall(uiParent.RegisterEvent, uiParent, "EXPERIMENTAL_CVAR_WARNING")
+      warningUnregistered = false
+    end
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("HL_CamWarnSuppress", restore)
+    else
+      restore()
+    end
+  end
+end
+
+local function BindExperimentalPopupButtons()
+  for i = 1, 4 do
+    local popup = rawget(_G, "StaticPopup" .. tostring(i))
+    if popup and popup.which == "EXPERIMENTAL_CVAR_WARNING" then
+      local btn1 = popup.button1
+      if btn1 and not hookedPopupButtons[btn1] and btn1.HookScript then
+        hookedPopupButtons[btn1] = true
+        pcall(btn1.HookScript, btn1, "OnClick", function()
+          local cfg = HL.db and HL.db.camera
+          if cfg then
+            cfg.warningAcknowledged = true
+          end
+          SyncWarningSuppression()
+        end)
+      end
+      local btn2 = popup.button2
+      if btn2 and not hookedPopupButtons[btn2] and btn2.HookScript then
+        hookedPopupButtons[btn2] = true
+        pcall(btn2.HookScript, btn2, "OnClick", function()
+          local cfg = HL.db and HL.db.camera
+          if cfg then
+            cfg.enabled = false
+          end
+          DeactivateCameraHooks()
+          RestoreBaseline()
+          SyncWarningSuppression()
+        end)
+      end
+    end
+  end
+end
+
+local function InstallWarningHook()
+  if popupHookInstalled then
+    return
+  end
+  popupHookInstalled = true
+  if _G.hooksecurefunc and type(_G.StaticPopup_Show) == "function" then
+    _G.hooksecurefunc("StaticPopup_Show", function(which)
+      if which ~= "EXPERIMENTAL_CVAR_WARNING" then
+        return
+      end
+      local cfg = HL.db and HL.db.camera
+      if cfg and cfg.enabled then
+        if cfg.warningAcknowledged then
+          local hidePopup = rawget(_G, "StaticPopup_Hide")
+          if type(hidePopup) == "function" then
+            pcall(hidePopup, "EXPERIMENTAL_CVAR_WARNING")
+          end
+        else
+          BindExperimentalPopupButtons()
+        end
+      end
+    end)
+  end
+  if HL.Events and HL.Events.Register then
+    HL.Events:Register("EXPERIMENTAL_CVAR_WARNING", "HL_CamWarn", function()
+      local cfg = HL.db and HL.db.camera
+      if cfg and cfg.enabled then
+        if cfg.warningAcknowledged then
+          SyncWarningSuppression()
+        else
+          BindExperimentalPopupButtons()
+        end
+      end
+    end)
+  end
+end
+
+function Camera:ResetWarningAcknowledged()
+  local cfg = HL.db and HL.db.camera
+  if cfg then
+    cfg.warningAcknowledged = false
+  end
+  SyncWarningSuppression()
+end
+
+function Camera:OnInitialize()
+  InstallWarningHook()
+  SyncWarningSuppression()
+end
+
 function Camera:SetEnabled(enabled, silent)
   local cfg = HL.db and HL.db.camera
   if not cfg then
@@ -259,11 +402,15 @@ function Camera:SetEnabled(enabled, silent)
     if cfg.dynamicPitch then
       WriteCVar(CVAR_DYNAMIC_PITCH, "1")
     end
+    WriteCVar(CVAR_HEAD_MOVE, cfg.headMovement and "1" or "0")
+    WriteCVar(CVAR_TARGET_FOCUS, cfg.targetFocus and "1" or "0")
+    self:ApplyMaxZoom()
     lastIndoors = (_G.IsIndoors and _G.IsIndoors()) and true or false
     lastMounted = (_G.IsMounted and _G.IsMounted()) and true or false
     inCombat = (_G.InCombatLockdown and _G.InCombatLockdown()) and true or false
     currentShoulder = tonumber(ReadCVar(CVAR_SHOULDER)) or 0
     ActivateCameraHooks()
+    SyncWarningSuppression()
     UpdateTargetShoulder(false)
     if not silent then
       HL.Print("Situational Immersion Camera |cFF88EE88enabled|r.")
@@ -271,6 +418,7 @@ function Camera:SetEnabled(enabled, silent)
   else
     DeactivateCameraHooks()
     RestoreBaseline()
+    SyncWarningSuppression()
     if not silent then
       HL.Print("Situational Immersion Camera |cFFEE8888disabled|r (ActionCam CVars restored).")
     end
@@ -278,15 +426,20 @@ function Camera:SetEnabled(enabled, silent)
 end
 
 function Camera:OnEnable()
+  InstallWarningHook()
+  SyncWarningSuppression()
   local cfg = HL.db and HL.db.camera
+  if cfg and cfg.maxZoomEnabled then
+    self:ApplyMaxZoom()
+  end
   if cfg and cfg.enabled then
     self:SetEnabled(true, true)
   end
-
 end
 
 function Camera:OnProfileApplied()
   local profileCfg = HL.db and HL.db.camera
+  SyncWarningSuppression()
   if profileCfg then
     self:SetEnabled(profileCfg.enabled, true)
   end

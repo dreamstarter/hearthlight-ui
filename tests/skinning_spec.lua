@@ -194,4 +194,98 @@ describe("Skinning", function()
     assert.are.equal(1, frame.NineSlice:GetAlpha())
     assert.are.equal(0.9, frame.Bg:GetAlpha())
   end)
+
+  it("supports class accent mode, movable windows without mutating frames, and character overlays", function()
+    _G.UnitClass = function() return "Warrior", "WARRIOR" end
+    _G.RAID_CLASS_COLORS = { WARRIOR = { r = 0.78, g = 0.61, b = 0.43 } }
+    HL.db.skinning.accentMode = "class"
+
+    local charFrame = NewBackdropFrame()
+    charFrame._point = { "CENTER", nil, "CENTER", 120, -40 }
+    function charFrame:SetMovable() end
+    function charFrame:EnableMouse() end
+    function charFrame:SetClampedToScreen() end
+    function charFrame:RegisterForDrag() end
+    function charFrame:GetPoint() return unpack(self._point) end
+    _G.CharacterFrame = charFrame
+
+    HL.db.skinning.movableWindows = false
+    Skinning:ApplyAll()
+
+    local br, bg, bb = charFrame:GetBackdropBorderColor()
+    assert.are.equal(0.78, br)
+    assert.are.equal(0.61, bg)
+    assert.are.equal(0.43, bb)
+
+    local beforeKeys = 0
+    for _ in pairs(charFrame) do beforeKeys = beforeKeys + 1 end
+
+    HL.db.skinning.movableWindows = true
+    Skinning:ApplyMovableWindows()
+
+    local onDragStop = charFrame:GetScript("OnDragStop")
+    assert.is_function(onDragStop)
+    onDragStop(charFrame)
+    assert.are.equal(120, HL.db.skinning.windowPositions.CharacterFrame.x)
+
+    local afterKeys = 0
+    for _ in pairs(charFrame) do afterKeys = afterKeys + 1 end
+    assert.are.equal(beforeKeys, afterKeys)
+
+    Skinning:ResetWindowPositions()
+    assert.is_nil(HL.db.skinning.windowPositions.CharacterFrame)
+
+    -- Character sheet slot overlay
+    local headSlot = wow.frame()
+    _G.CharacterHeadSlot = headSlot
+    _G.GetInventoryItemLink = function(_, slot)
+      if slot == 1 then return "|cffa335ee|Hitem:100|h[Helm]|h|r" end
+      return nil
+    end
+    _G.GetInventoryItemQuality = function() return 4 end
+    _G.GetInventoryItemDurability = function(slot)
+      if slot == 1 then return 80, 100 end
+      return nil
+    end
+    _G.C_Item = {
+      GetDetailedItemLevelInfo = function() return 66 end,
+      GetItemQualityColor = function() return 0.64, 0.21, 0.93 end,
+    }
+
+    Skinning:UpdateCharacterOverlays()
+    local ov = Skinning:GetEquipOverlay(headSlot)
+    assert.is_not_nil(ov)
+    assert.is_true(ov.frame:IsShown())
+    assert.are.equal("66", ov.ilvlText:GetText())
+    assert.are.equal("80%", ov.durText:GetText())
+
+    _G.CharacterFrame = nil
+    _G.CharacterHeadSlot = nil
+    _G.GetInventoryItemLink = nil
+    _G.GetInventoryItemQuality = nil
+    _G.GetInventoryItemDurability = nil
+    _G.C_Item = nil
+    _G.UnitClass = nil
+    _G.RAID_CLASS_COLORS = nil
+  end)
+
+  it("never double-boxes ChatFrame1 or ChatFrame1ButtonFrame when QoL owns chat chrome", function()
+    local cf = NewBackdropFrame()
+    local btnRail = NewBackdropFrame()
+    local tab = NewBackdropFrame()
+    _G.ChatFrame1 = cf
+    _G.ChatFrame1ButtonFrame = btnRail
+    _G.ChatFrame1Tab = tab
+    HL.db.qol = { enabled = true, chatBackdrop = true }
+
+    Skinning:ApplyAll()
+    assert.is_nil(cf:GetBackdrop())
+    assert.is_nil(btnRail:GetBackdrop())
+    assert.is_nil(tab:GetBackdrop())
+
+    _G.ChatFrame1 = nil
+    _G.ChatFrame1ButtonFrame = nil
+    _G.ChatFrame1Tab = nil
+    HL.db.qol = nil
+  end)
 end)

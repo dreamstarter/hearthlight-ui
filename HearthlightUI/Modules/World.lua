@@ -82,7 +82,10 @@ end
 
 local function OnBannerUpdate(self, elapsed)
   bannerElapsed = bannerElapsed + elapsed
-  local total = FADE_IN_TIME + HOLD_TIME + FADE_OUT_TIME
+  local cfg = HL.db and HL.db.world
+  local totalDur = HL.Clamp((cfg and tonumber(cfg.zoneBannerDuration)) or 4.0, 2.0, 10.0)
+  local holdTime = math.max(0.8, totalDur - FADE_IN_TIME - FADE_OUT_TIME)
+  local total = FADE_IN_TIME + holdTime + FADE_OUT_TIME
   if bannerElapsed >= total then
     self:SetAlpha(0)
     self:Hide()
@@ -94,10 +97,10 @@ local function OnBannerUpdate(self, elapsed)
   local alpha
   if bannerElapsed < FADE_IN_TIME then
     alpha = bannerElapsed / FADE_IN_TIME
-  elseif bannerElapsed < (FADE_IN_TIME + HOLD_TIME) then
+  elseif bannerElapsed < (FADE_IN_TIME + holdTime) then
     alpha = 1.0
   else
-    local outT = (bannerElapsed - FADE_IN_TIME - HOLD_TIME) / FADE_OUT_TIME
+    local outT = (bannerElapsed - FADE_IN_TIME - holdTime) / FADE_OUT_TIME
     alpha = 1.0 - HL.Clamp(outT, 0, 1)
   end
   self:SetAlpha(HL.Clamp(alpha, 0, 1))
@@ -273,10 +276,6 @@ function World:ShowZoneBanner(forcePreview)
   if not bannerAnimating then
     bannerAnimating = true
     bannerFrame:SetScript("OnUpdate", OnBannerUpdate)
-  end
-
-  if HL.Vignette and HL.Vignette.PlayCue then
-    HL.Vignette:PlayCue("zoneBanner")
   end
 end
 
@@ -465,6 +464,14 @@ local function StyleMirrorTimer(timer, tokens)
 
   local sb = state.statusBar or FindTimerStatusBar(timer)
   if sb then
+    local bw = HL.Clamp(tonumber(cfg.mirrorBarWidth) or 220, 160, 340)
+    local bh = HL.Clamp(tonumber(cfg.mirrorBarHeight) or 14, 8, 24)
+    if sb.SetSize then
+      pcall(sb.SetSize, sb, bw, bh)
+    end
+    if mirrorAnchor and mirrorAnchor.SetSize then
+      mirrorAnchor:SetSize(bw + 6, bh + 12)
+    end
     local barTex = (HL.Theme and HL.Theme.GetBarTexture and HL.Theme:GetBarTexture()) or "Interface\\TargetingFrame\\UI-StatusBar"
     sb:SetStatusBarTexture(barTex)
 
@@ -569,7 +576,11 @@ function World:OnInitialize()
       World:ShowZoneBanner(false)
     end)
     HL.Events:Register("ZONE_CHANGED", "HL_WorldZone", function()
-      World:ShowZoneBanner(false)
+      local cfg = HL.db and HL.db.world
+      local curZone = _G.GetRealZoneText and _G.GetRealZoneText() or ""
+      if (cfg and cfg.revealSubZones) or (curZone ~= "" and curZone ~= lastShownZone) then
+        World:ShowZoneBanner(false)
+      end
     end)
     HL.Events:Register("ZONE_CHANGED_INDOORS", "HL_WorldZone", function()
       World:ShowZoneBanner(false)

@@ -240,4 +240,34 @@ describe("DataBar", function()
     assert.is_false(createdFrame.stripLine:IsShown())
     assert.is_false(createdFrame._hlCustomChrome)
   end)
+
+  it("supports darkBand = false in strip mode and optional coordinates", function()
+    local createdFrame = nil
+    local baseCreateFrame = _G.CreateFrame
+    _G.CreateFrame = function(...)
+      local f = baseCreateFrame(...)
+      createdFrame = f
+      return f
+    end
+    _G.GetZoneText = function() return "Orgrimmar" end
+    _G.date = function() return "14:21" end
+    _G.C_Map = {
+      GetBestMapForUnit = function() return 1454 end,
+      GetPlayerMapPosition = function()
+        return {
+          GetXY = function() return 0.41, 0.563 end,
+        }
+      end,
+    }
+    HL.db.dataBar.style = "strip"
+    HL.db.dataBar.darkBand = false
+    HL.db.dataBar.zone = true
+    HL.db.dataBar.coords = true
+
+    DataBar:OnInitialize()
+    DataBar:Update()
+    assert.is_false(createdFrame.stripBg:IsShown())
+    assert.is_true(string.find(createdFrame.text:GetText(), "41.0, 56.3", 1, true) ~= nil)
+    _G.C_Map = nil
+  end)
 end)

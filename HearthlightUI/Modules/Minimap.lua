@@ -472,7 +472,12 @@ local function UpdateMinimapMeta()
         zoneHeader.zoneText:SetText(zName)
       end
       if zoneHeader.clockText then
-        zoneHeader.clockText:SetText(FormatClockTime())
+        if cfg.showClock ~= false then
+          zoneHeader.clockText:SetText(FormatClockTime())
+          zoneHeader.clockText:Show()
+        else
+          zoneHeader.clockText:Hide()
+        end
       end
     end
   end
@@ -1098,6 +1103,12 @@ local function OnMedallionClick(_, button)
     return
   end
   if button == "LeftButton" then
+    if _G.IsAltKeyDown and _G.IsAltKeyDown() then
+      if HL.Weather and HL.Weather.ToggleForecastCard then
+        HL.Weather:ToggleForecastCard()
+      end
+      return
+    end
     if HL.Weather and HL.Weather.ToggleManualDimFog then
       HL.Weather:ToggleManualDimFog()
     end
@@ -1135,8 +1146,27 @@ local function OnMedallionEnter(self)
     _G.GameTooltip:AddDoubleLine("Time / Env:", FormatCap(tokens.timePhase or "day") .. " · " .. envStr, 0.72, 0.72, 0.72, 1, 0.9, 0.65)
     _G.GameTooltip:AddDoubleLine("Dim / Fog:", tokens.manualDimFog and "Active" or "Off", 0.72, 0.72, 0.72, tokens.manualDimFog and 0.5 or 0.7, tokens.manualDimFog and 0.95 or 0.7, tokens.manualDimFog and 0.5 or 0.7)
   end
+  if HL.Weather and HL.Weather.GetForecast then
+    local fc = HL.Weather:GetForecast()
+    if fc then
+      _G.GameTooltip:AddDoubleLine("Conditions:", fc.conditionLabel .. " · " .. fc.tempText, 0.72, 0.72, 0.72, 0.96, 0.86, 0.58)
+      _G.GameTooltip:AddDoubleLine("Wind / Sky:", fc.wind .. " · " .. fc.nextPhaseText, 0.72, 0.72, 0.72, 0.82, 0.88, 0.94)
+      if fc.flavor and not (HL.db and HL.db.atmosphere and HL.db.atmosphere.forecastShowFlavor == false) then
+        _G.GameTooltip:AddLine(fc.flavor, 0.78, 0.76, 0.68, true)
+      end
+      if fc.slots and #fc.slots > 0 then
+        _G.GameTooltip:AddLine(" ")
+        _G.GameTooltip:AddLine("Forecast Outlook", 0.94, 0.76, 0.36)
+        for i = 1, #fc.slots do
+          local slot = fc.slots[i]
+          _G.GameTooltip:AddDoubleLine(slot.timeLabel, string.format("%s · %s (%d%%)", slot.summary, slot.tempText, slot.precipChance), 0.72, 0.72, 0.72, 0.92, 0.94, 0.96)
+        end
+      end
+    end
+  end
   _G.GameTooltip:AddLine(" ")
   _G.GameTooltip:AddLine("Left-Click: Toggle Manual Dim / Fog", 1, 1, 1)
+  _G.GameTooltip:AddLine("Alt+Left-Click: Toggle Weather Forecast Card", 0.78, 0.94, 0.72)
   _G.GameTooltip:AddLine("Shift+Left-Click: Open Hearthlight Settings", 0.94, 0.80, 0.42)
   _G.GameTooltip:AddLine("Right-Click: Cycle Weather Preview (Shift: Clear)", 0.75, 0.9, 1)
   _G.GameTooltip:Show()
@@ -1312,6 +1342,9 @@ function MinimapMod:OnInitialize()
   if HL.Events then
     HL.Events:Register("ZONE_CHANGED_NEW_AREA", "HL_MinimapMeta", function()
       SuppressBlizzardMinimapChrome()
+      if HL.db and HL.db.minimap and HL.db.minimap.autoZoomOut ~= false and _G.Minimap and _G.Minimap.SetZoom then
+        pcall(_G.Minimap.SetZoom, _G.Minimap, 0)
+      end
       UpdateMinimapMeta()
     end)
     HL.Events:Register("ZONE_CHANGED", "HL_MinimapMeta", UpdateMinimapMeta)
@@ -1331,6 +1364,9 @@ function MinimapMod:OnEnable()
 
   AnchorAndStyleBlizzardMinimap()
   self:ApplyShape()
+  if cfg.autoZoomOut ~= false and _G.Minimap and _G.Minimap.SetZoom then
+    pcall(_G.Minimap.SetZoom, _G.Minimap, 0)
+  end
   UpdateMinimapMeta()
 
   if HL.Theme and HL.Theme.GetTokens then

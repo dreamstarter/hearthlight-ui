@@ -115,4 +115,468 @@ describe("UnitFrames preview", function()
     assert.are.equal("classic", pf._textLayout)
     assert.are.equal(5, pf._barPadding)
   end)
+
+  it("applies player dimensions, scale, class crest, hpTextFormat, and combo point anchor", function()
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.IsSecret = function() return false end
+    HL.SafeNumber = function(v) return type(v) == "number" and v or nil end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      showAuras = true,
+      showParty = false,
+      showFocus = false,
+      playerWidth = 280,
+      playerHeight = 56,
+      playerScale = 1.2,
+      showPlayerPowerBar = false,
+      showPlayerClassIcon = true,
+      hpTextFormat = "curmax",
+      comboPosition = "player",
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetFrameLevel = function() end
+      f.GetFrameLevel = function() return 5 end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      f.GetWidth = function(self) return self._w or 280 end
+      f.GetHeight = function(self) return self._h or 56 end
+      f.SetSize = function(self, w, h) self._w = w; self._h = h end
+      f.SetScale = function(self, s) self._scale = s end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        fs.GetFont = function() return "Fonts\\FRIZQT__.TTF", 11, "OUTLINE" end
+        fs.SetFont = function() end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" or u == "target" end
+    _G.UnitHealth = function() return 500 end
+    _G.UnitHealthMax = function() return 1000 end
+    _G.UnitPower = function() return 60 end
+    _G.UnitPowerMax = function() return 100 end
+    _G.UnitPowerType = function() return 0 end
+    _G.GetComboPoints = function() return 3 end
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    assert.is_not_nil(pf)
+    assert.are.equal(280, pf._w)
+    assert.are.equal(56, pf._h)
+    assert.are.equal(1.2, pf._scale)
+    assert.is_false(pf.powerBar:IsShown())
+    assert.is_true(pf.classIconFrame:IsShown())
+    assert.are.equal("500 / 1.0k", pf.hpText:GetText())
+    assert.is_true(pf.comboPips[1]:IsShown())
+    assert.is_true(pf.comboPips[3]:IsShown())
+    assert.is_true(pf.comboPips[4]:IsShown())
+    local r1 = pf.comboPips[3]:GetVertexColor()
+    local r4 = pf.comboPips[4]:GetVertexColor()
+    assert.is_true(r1 > r4)
+
+    _G.UnitExists = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+    _G.UnitPower = nil
+    _G.UnitPowerMax = nil
+    _G.UnitPowerType = nil
+    _G.GetComboPoints = nil
+  end)
+
+  it("supports pet sizing/visibility, player aura alignment, and raid group badge", function()
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          accent = { 0.9, 0.7, 0.3, 1 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.IsSecret = function() return false end
+    HL.SafeNumber = function(v) return type(v) == "number" and v or nil end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      showAuras = true,
+      showParty = false,
+      showFocus = false,
+      playerAuraAlign = "right",
+      playerDebuffsPosition = "above",
+      playerAuraPerRow = 6,
+      playerAuraSpacing = 3,
+      showPet = true,
+      showPetName = false,
+      petWidth = 120,
+      petHeight = 24,
+      petScale = 1.1,
+      showRaidGroupBadge = true,
+      raidGroupTextSize = 14,
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetFrameLevel = function() end
+      f.GetFrameLevel = function() return 5 end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      f.SetSize = function(self, w, h) self._w = w; self._h = h end
+      f.SetScale = function(self, s) self._scale = s end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        fs.GetFont = function() return "Fonts\\FRIZQT__.TTF", 11, "OUTLINE" end
+        fs.SetFont = function() end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" or u == "pet" end
+    _G.UnitName = function(u) return u == "player" and "Aria" or "Wolf" end
+    _G.IsInRaid = function() return true end
+    _G.GetRaidRosterInfo = function(i)
+      if i == 1 then return "Aria", 0, 3 end
+      return nil
+    end
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    local pet = UnitFrames:GetUnitFrame("pet")
+    assert.is_not_nil(pf)
+    assert.is_not_nil(pet)
+    assert.are.equal(120, pet._w)
+    assert.are.equal(24, pet._h)
+    assert.are.equal(1.1, pet._scale)
+    assert.is_false(pet.nameText:IsShown())
+    assert.is_true(pf.raidGroupText:IsShown())
+    assert.are.equal("G3", pf.raidGroupText:GetText())
+
+    HL.db.unitFrames.showPet = false
+    UnitFrames:RefreshAllStyles()
+    assert.is_false(pet:IsShown())
+
+    _G.UnitExists = nil
+    _G.UnitName = nil
+    _G.IsInRaid = nil
+    _G.GetRaidRosterInfo = nil
+  end)
+
+  it("supports target/ToT/focus sizing, guild, distance, threat %, and FSR state", function()
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          border = { 0.4, 0.4, 0.4, 1 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.IsSecret = function() return false end
+    HL.SafeNumber = function(v) return type(v) == "number" and v or nil end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      showAuras = true,
+      showParty = false,
+      showFocus = true,
+      showToT = true,
+      showToTName = false,
+      targetWidth = 260,
+      targetHeight = 54,
+      targetScale = 1.1,
+      targetShowGuild = true,
+      targetShowDistance = true,
+      totWidth = 150,
+      totHeight = 28,
+      totScale = 0.95,
+      focusWidth = 190,
+      focusHeight = 32,
+      focusScale = 1.05,
+      showFiveSecondRule = true,
+      showManaTicks = true,
+    }
+    HL.db.combatAlerts = {
+      showTargetThreatPct = true,
+      showFocusThreatPct = true,
+    }
+    local events = {}
+    HL.Events = {
+      Register = function(_, ev, key, fn)
+        events[ev .. ":" .. key] = fn
+      end,
+      RegisterThrottle = function() end,
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetFrameLevel = function() end
+      f.GetFrameLevel = function() return 5 end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      f.SetSize = function(self, w, h) self._w = w; self._h = h end
+      f.SetScale = function(self, s) self._scale = s end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        fs.GetFont = function() return "Fonts\\FRIZQT__.TTF", 11, "OUTLINE" end
+        fs.SetFont = function() end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" or u == "target" or u == "focus" end
+    _G.UnitIsPlayer = function(u) return u == "target" end
+    _G.GetGuildInfo = function() return "Hearthlight" end
+    _G.CheckInteractDistance = function(_, idx) return idx == 4 end
+    _G.UnitDetailedThreatSituation = function() return false, 1, 82 end
+    local mana = 100
+    _G.UnitPower = function() return mana end
+    _G.UnitPowerType = function() return 0 end
+
+    UnitFrames:OnEnable()
+    local tf = UnitFrames:GetUnitFrame("target")
+    local tot = UnitFrames:GetUnitFrame("targettarget")
+    local ff = UnitFrames:GetUnitFrame("focus")
+    assert.is_not_nil(tf)
+    assert.is_not_nil(tot)
+    assert.is_not_nil(ff)
+    assert.are.equal(260, tf._w)
+    assert.are.equal(54, tf._h)
+    assert.are.equal(1.1, tf._scale)
+    assert.are.equal(150, tot._w)
+    assert.are.equal(28, tot._h)
+    assert.is_false(tot.nameText:IsShown())
+    assert.are.equal(190, ff._w)
+    assert.are.equal(32, ff._h)
+    assert.are.equal(1.05, ff._scale)
+
+    UnitFrames:RefreshUnit("target")
+    assert.is_true(tf.guildText:IsShown())
+    assert.are.equal("<Hearthlight>", tf.guildText:GetText())
+    assert.is_true(tf.distanceText:IsShown())
+    assert.are.equal("10-28 yd", tf.distanceText:GetText())
+    assert.is_true(tf.threatPctText:IsShown())
+    assert.are.equal("82%", tf.threatPctText:GetText())
+
+    mana = 80
+    assert.is_function(events["UNIT_POWER_UPDATE:HL_UnitFrames_FSR"])
+    events["UNIT_POWER_UPDATE:HL_UnitFrames_FSR"]("UNIT_POWER_UPDATE", "player")
+    local fsrOn, fsrMode = UnitFrames:GetFSRState()
+    assert.is_true(fsrOn)
+    assert.are.equal("fsr", fsrMode)
+
+    HL.db.unitFrames.showToT = false
+    HL.db.unitFrames.showFocus = false
+    UnitFrames:RefreshAllStyles()
+    assert.is_false(tot:IsShown())
+    assert.is_false(ff:IsShown())
+
+    _G.UnitExists = nil
+    _G.UnitIsPlayer = nil
+    _G.GetGuildInfo = nil
+    _G.CheckInteractDistance = nil
+    _G.UnitDetailedThreatSituation = nil
+    _G.UnitPower = nil
+    _G.UnitPowerType = nil
+  end)
+
+  it("supports per-unit name placement (outside/inside/hidden) and aura hide/offset controls", function()
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.IsSecret = function() return false end
+    HL.SafeNumber = function(v) return type(v) == "number" and v or nil end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      showAuras = true,
+      showParty = false,
+      showFocus = false,
+      textLayout = "modern",
+      playerNamePosition = "inside",
+      targetNamePosition = "hidden",
+      playerShowBuffs = false,
+      playerShowDebuffs = true,
+      playerBuffOffsetX = 6,
+      playerBuffOffsetY = 24,
+      playerDebuffOffsetX = -4,
+      playerDebuffOffsetY = 12,
+      targetShowBuffs = true,
+      targetShowDebuffs = false,
+      targetBuffOffsetX = 10,
+      targetBuffOffsetY = 22,
+      targetDebuffOffsetX = 0,
+      targetDebuffOffsetY = 8,
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetShadowOffset = function() end
+      f.SetShadowColor = function() end
+      f.SetDrawLayer = function() end
+      f.SetFrameLevel = function() end
+      f.GetFrameLevel = function() return 5 end
+      f.SetDrawEdge = function() end
+      f.SetReverse = function() end
+      f.SetHideCountdownNumbers = function() end
+      f.SetCooldown = function() end
+      f.Clear = function() end
+      f.SetSize = function(self, w, h) self._w = w; self._h = h end
+      f.SetScale = function(self, s) self._scale = s end
+      f.ClearAllPoints = function(self) self._points = {} end
+      f.SetPoint = function(self, point, rel, relPoint, x, y)
+        self._points = self._points or {}
+        self._points[#self._points + 1] = { point = point, relPoint = relPoint, x = x, y = y }
+      end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        fs.GetFont = function() return "Fonts\\FRIZQT__.TTF", 11, "OUTLINE" end
+        fs.SetFont = function() end
+        fs.ClearAllPoints = function(s) s._points = {} end
+        fs.SetPoint = function(s, point, rel, relPoint, x, y)
+          s._points = s._points or {}
+          s._points[#s._points + 1] = { point = point, relPoint = relPoint, x = x, y = y }
+        end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" or u == "target" end
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(_, idx, filter)
+        if idx == 1 then
+          return { icon = 12345, applications = 1, duration = 60, expirationTime = 100, name = filter }
+        end
+        return nil
+      end,
+    }
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    local tf = UnitFrames:GetUnitFrame("target")
+    assert.are.equal("inside", pf._namePosition)
+    assert.is_true(pf.nameText:IsShown())
+    assert.are.equal("RIGHT", pf.hpText._points[1].point)
+
+    assert.are.equal("hidden", tf._namePosition)
+    assert.is_false(tf.nameText:IsShown())
+    assert.are.equal("CENTER", tf.hpText._points[1].point)
+
+    -- Player buffs hidden, debuffs shown; Target buffs shown, debuffs hidden
+    pf:Show()
+    tf:Show()
+    UnitFrames:RefreshUnit("player")
+    UnitFrames:RefreshUnit("target")
+    assert.is_false(pf.buffPool[1]:IsShown())
+    assert.is_true(pf.debuffPool[1]:IsShown())
+    assert.is_true(tf.buffPool[1]:IsShown())
+    assert.is_false(tf.debuffPool[1]:IsShown())
+
+    -- Verify X/Y offsets propagated to first aura buttons
+    assert.are.equal(6, pf.buffPool[1]._points[1].x)
+    assert.are.equal(24, pf.buffPool[1]._points[1].y)
+    assert.are.equal(-4, pf.debuffPool[1]._points[1].x)
+    assert.are.equal(-12, pf.debuffPool[1]._points[1].y)
+    assert.are.equal(10, tf.buffPool[1]._points[1].x)
+    assert.are.equal(22, tf.buffPool[1]._points[1].y)
+
+    -- Switch player name to outside and target name to inside
+    HL.db.unitFrames.playerNamePosition = "outside"
+    HL.db.unitFrames.targetNamePosition = "inside"
+    UnitFrames:RefreshAllStyles()
+    assert.are.equal("outside", pf._namePosition)
+    assert.is_true(pf.nameText:IsShown())
+    assert.are.equal("CENTER", pf.hpText._points[1].point)
+    assert.are.equal("inside", tf._namePosition)
+    assert.is_true(tf.nameText:IsShown())
+    assert.are.equal("RIGHT", tf.hpText._points[1].point)
+
+    _G.UnitExists = nil
+    _G.C_UnitAuras = nil
+  end)
 end)

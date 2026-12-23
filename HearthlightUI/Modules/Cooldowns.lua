@@ -15,6 +15,63 @@ local activeList = {}
 local tickerActive = false
 local previewActive = false
 
+local function GetPlayerClassColor()
+  local unitClass = rawget(_G, "UnitClass")
+  local classColors = rawget(_G, "RAID_CLASS_COLORS")
+  if type(unitClass) == "function" and type(classColors) == "table" then
+    local ok, _, classFile = pcall(unitClass, "player")
+    if ok and type(classFile) == "string" and not (HL.IsSecret and HL.IsSecret(classFile)) then
+      local cc = classColors[classFile]
+      if cc and cc.r then
+        return cc.r, cc.g, cc.b
+      end
+    end
+  end
+  return nil, nil, nil
+end
+
+local function ApplyShapeMask(slot, shape)
+  if not slot or not slot.icon or not slot.icon.AddMaskTexture then
+    return
+  end
+  local maskPath = nil
+  if shape == "rounded" then
+    maskPath = HL.Media and HL.Media.maskRounded
+  elseif shape == "circle" then
+    maskPath = HL.Media and HL.Media.minimapMask
+  elseif shape == "hex" then
+    maskPath = HL.Media and HL.Media.maskHex
+  end
+  if maskPath then
+    if not slot.maskTex and slot.CreateMaskTexture then
+      local m = slot:CreateMaskTexture()
+      if m then
+        m:SetAllPoints(slot.icon)
+        slot.maskTex = m
+        pcall(slot.icon.AddMaskTexture, slot.icon, m)
+      end
+    end
+    if slot.maskTex and slot.maskTex.SetTexture then
+      slot.maskTex:SetTexture(maskPath)
+      if slot.maskTex.Show then slot.maskTex:Show() end
+    end
+  elseif slot.maskTex and slot.icon.RemoveMaskTexture then
+    pcall(slot.icon.RemoveMaskTexture, slot.icon, slot.maskTex)
+    slot.maskTex = nil
+  end
+end
+
+local function ApplyTimerFontScale(text, iconSize, scale)
+  if not text or not text.GetFont or not text.SetFont then
+    return
+  end
+  local ok, fontPath, _, flags = pcall(text.GetFont, text)
+  if ok and fontPath and fontPath ~= "" then
+    local sz = math.max(9, math.min(24, math.floor(iconSize * scale + 0.5)))
+    pcall(text.SetFont, text, fontPath, sz, flags or "OUTLINE")
+  end
+end
+
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
     fs:SetShadowOffset(1, -1)
@@ -184,20 +241,31 @@ local function LayoutCooldownSlots(shownCount)
   if not container then
     return
   end
-  local cfg = HL.db and HL.db.cooldowns
-  local iconSize = HL.Clamp((cfg and cfg.iconSize) or 34, 24, 48)
-  local gap = 5
-  local isGrid = (cfg and cfg.layout == "grid")
+  local cfg = HL.db and HL.db.cooldowns or {}
+  local iconSize = HL.Clamp(tonumber(cfg.iconSize) or 34, 24, 48)
+  local gap = HL.Clamp(tonumber(cfg.spacing) or 5, 1, 12)
+  local isGrid = (cfg.layout == "grid")
+  local dir = cfg.growthDir or "center"
+  local shape = cfg.iconShape or "square"
+  local swipeAlpha = HL.Clamp(tonumber(cfg.swipeAlpha) or 0.70, 0.20, 1.0)
+  local timerScale = HL.Clamp(tonumber(cfg.timerFontScale) or 0.40, 0.25, 0.65)
+  local cr, cg, cb
+  if cfg.classColorBorder then
+    cr, cg, cb = GetPlayerClassColor()
+  end
 
   local cols = shownCount
   local rows = 1
-  if isGrid and shownCount > 4 then
+  if dir == "up" or dir == "down" then
+    cols = 1
+    rows = math.max(1, shownCount)
+  elseif isGrid and shownCount > 4 then
     cols = math.ceil(shownCount / 2)
     rows = 2
   end
 
   local totalW = math.max(iconSize, cols * iconSize + math.max(0, cols - 1) * gap)
-  local totalH = rows * iconSize + math.max(0, rows - 1) * gap
+  local totalH = math.max(iconSize, rows * iconSize + math.max(0, rows - 1) * gap)
   container:SetSize(totalW + 8, totalH + 8)
 
   for i = 1, MAX_POOL do
@@ -205,13 +273,46 @@ local function LayoutCooldownSlots(shownCount)
     if slot then
       if i <= shownCount then
         local idx = i - 1
-        local col = idx % cols
-        local row = math.floor(idx / cols)
-        local xOff = -totalW * 0.5 + col * (iconSize + gap) + iconSize * 0.5
-        local yOff = totalH * 0.5 - row * (iconSize + gap) - iconSize * 0.5
+        local col = idx % math.max(1, cols)
+        local row = math.floor(idx / math.max(1, cols))
+        local xOff
+        local yOff
+        if dir == "left" then
+          xOff = totalW * 0.5 - col * (iconSize + gap) - iconSize * 0.5
+          yOff = totalH * 0.5 - row * (iconSize + gap) - iconSize * 0.5
+        elseif dir == "right" then
+          xOff = -totalW * 0.5 + col * (iconSize + gap) + iconSize * 0.5
+          yOff = totalH * 0.5 - row * (iconSize + gap) - iconSize * 0.5
+        elseif dir == "up" then
+          xOff = 0
+          yOff = -totalH * 0.5 + row * (iconSize + gap) + iconSize * 0.5
+        elseif dir == "down" then
+          xOff = 0
+          yOff = totalH * 0.5 - row * (iconSize + gap) - iconSize * 0.5
+        else
+          xOff = -totalW * 0.5 + col * (iconSize + gap) + iconSize * 0.5
+          yOff = totalH * 0.5 - row * (iconSize + gap) - iconSize * 0.5
+        end
         slot:SetSize(iconSize, iconSize)
         slot:ClearAllPoints()
         slot:SetPoint("CENTER", container, "CENTER", xOff, yOff)
+        ApplyShapeMask(slot, shape)
+        ApplyTimerFontScale(slot.text, iconSize, timerScale)
+        if slot.cd and slot.cd.SetSwipeColor then
+          pcall(slot.cd.SetSwipeColor, slot.cd, 0, 0, 0, swipeAlpha)
+        end
+        if slot.bgFrame and slot.bgFrame.SetBackdropBorderColor then
+          local alpha = cfg.dimRecharging and 0.55 or 1.0
+          if cr then
+            pcall(slot.bgFrame.SetBackdropBorderColor, slot.bgFrame, cr, cg, cb, alpha)
+          elseif HL.Theme and HL.Theme.GetTokens then
+            local tk = HL.Theme:GetTokens()
+            local bd = tk and (tk.accent or tk.border)
+            if bd then
+              pcall(slot.bgFrame.SetBackdropBorderColor, slot.bgFrame, bd[1], bd[2], bd[3], alpha)
+            end
+          end
+        end
         slot:Show()
       else
         slot:Hide()
@@ -264,34 +365,38 @@ function Cooldowns:UpdateCooldowns()
     end
   else
 
-    for i = 1, #trackedSpellOrder do
-      local spellID = trackedSpellOrder[i]
-      local s, d = QuerySpellCooldownSafe(spellID)
-      if s and d and s > 0 and d > 2.0 then
-        local rem = (s + d) - now
-        if rem > 0.1 then
-          list[#list + 1] = {
-            start = s,
-            duration = d,
-            remaining = rem,
-            texture = LookupSpellTexture(spellID),
-          }
+    if cfg.trackSpells ~= false then
+      for i = 1, #trackedSpellOrder do
+        local spellID = trackedSpellOrder[i]
+        local s, d = QuerySpellCooldownSafe(spellID)
+        if s and d and s > 0 and d > 2.0 then
+          local rem = (s + d) - now
+          if rem > 0.1 then
+            list[#list + 1] = {
+              start = s,
+              duration = d,
+              remaining = rem,
+              texture = LookupSpellTexture(spellID),
+            }
+          end
         end
       end
     end
 
-    for i = 1, #trackedItemOrder do
-      local itemID = trackedItemOrder[i]
-      local s, d = QueryItemCooldownSafe(itemID)
-      if s and d and s > 0 and d > 2.0 then
-        local rem = (s + d) - now
-        if rem > 0.1 then
-          list[#list + 1] = {
-            start = s,
-            duration = d,
-            remaining = rem,
-            texture = LookupItemTexture(itemID),
-          }
+    if cfg.trackItems ~= false then
+      for i = 1, #trackedItemOrder do
+        local itemID = trackedItemOrder[i]
+        local s, d = QueryItemCooldownSafe(itemID)
+        if s and d and s > 0 and d > 2.0 then
+          local rem = (s + d) - now
+          if rem > 0.1 then
+            list[#list + 1] = {
+              start = s,
+              duration = d,
+              remaining = rem,
+              texture = LookupItemTexture(itemID),
+            }
+          end
         end
       end
     end
@@ -323,6 +428,14 @@ function Cooldowns:SetPreview(enabled)
   previewActive = not not enabled
   self:UpdateCooldowns()
   return previewActive
+end
+
+function Cooldowns:GetSlot(index)
+  return index and iconPool[index] or nil
+end
+
+function Cooldowns:GetContainer()
+  return container
 end
 
 function Cooldowns:IsPreviewActive()

@@ -228,4 +228,49 @@ describe("Fader", function()
     assert.are.equal(0, container:GetAlpha())
     assert.are.equal(0, other:GetAlpha())
   end)
+
+  it("supports globalAlpha, actionBarIdleAlpha, hideInRested, and hideWhileMoving", function()
+    local player = wow.frame(1)
+    local bar = wow.frame(1)
+    Fader:Register("player", player)
+    Fader:Register("actionBarMain", bar)
+
+    HL.db.fader.defaultAlpha = 0.0
+    HL.db.fader.actionBarIdleAlpha = 0.25
+    Fader:SetGlobalAlpha(0.8)
+    Fader:Evaluate(true)
+
+    assert.are.equal(0, player:GetAlpha())
+    assert.are.equal(0.25, bar:GetAlpha())
+
+    state.combat = true
+    Fader:Evaluate(true)
+    assert.are.equal(0.8, player:GetAlpha())
+    assert.are.equal(0.8, bar:GetAlpha())
+
+    state.combat = false
+    -- Simulate low HP -> normally busy, unless hideInRested or hideWhileMoving suppresses soft busy
+    _G.UnitHealth = function() return 50 end
+    _G.UnitHealthMax = function() return 100 end
+    _G.IsResting = function() return true end
+    HL.db.fader.hideInRested = false
+    Fader:Evaluate(true)
+    assert.are.equal(0.8, player:GetAlpha())
+
+    HL.db.fader.hideInRested = true
+    Fader:Evaluate(true)
+    assert.are.equal(0, player:GetAlpha())
+
+    _G.IsResting = function() return false end
+    _G.GetUnitSpeed = function() return 7 end
+    HL.db.fader.hideInRested = false
+    HL.db.fader.hideWhileMoving = true
+    Fader:Evaluate(true)
+    assert.are.equal(0, player:GetAlpha())
+
+    _G.GetUnitSpeed = nil
+    _G.IsResting = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+  end)
 end)

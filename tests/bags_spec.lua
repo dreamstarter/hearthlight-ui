@@ -16,6 +16,8 @@ describe("Bags", function()
     _G.BankPortraitTexture = nil
     _G.BankFrameTopTileStreaks = nil
     _G.MerchantFrame = nil
+    _G.BagsBar = nil
+    _G.MainMenuBarBackpackButton = nil
     _G.GetCursorInfo = nil
     _G.CursorHasItem = nil
     _G.IsShiftKeyDown = nil
@@ -801,6 +803,43 @@ describe("Bags", function()
     }
     Bags:ApplyBankSkin()
     assert.are.equal(1, forbiddenAlpha)
+    CleanupGlobals()
+  end)
+
+  it("toggles Blizzard bag bar visibility from Bags API, toolbar button, and ResetDefaults", function()
+    local bagsBar = wow.frame()
+    bagsBar:Show()
+    _G.BagsBar = bagsBar
+
+    Bags:OnInitialize()
+    assert.is_true(Bags:IsBagBarVisible())
+    assert.is_true(bagsBar:IsShown())
+
+    assert.is_false(Bags:ToggleBagBar())
+    assert.is_false(Bags:IsBagBarVisible())
+    assert.is_false(bagsBar:IsShown())
+
+    -- Toolbar button toggles it back on
+    local btn = Bags:GetBagBarButton()
+    assert.is_not_nil(btn)
+    local onClick = btn:GetScript("OnClick")
+    assert.is_function(onClick)
+    onClick(btn)
+    assert.is_true(Bags:IsBagBarVisible())
+    assert.is_true(bagsBar:IsShown())
+
+    -- Fallback button path when _G.BagsBar is nil
+    _G.BagsBar = nil
+    local bp = wow.frame()
+    bp:Show()
+    _G.MainMenuBarBackpackButton = bp
+    Bags:SetBagBarVisible(false)
+    assert.is_false(bp:IsShown())
+
+    -- ResetDefaults restores showBagBar = true
+    Bags:ResetDefaults()
+    assert.is_true(Bags:IsBagBarVisible())
+    assert.is_true(bp:IsShown())
     CleanupGlobals()
   end)
 end)

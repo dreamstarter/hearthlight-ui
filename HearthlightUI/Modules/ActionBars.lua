@@ -70,6 +70,7 @@ local styledButtons = setmetatable({}, { __mode = "k" })
 local hookedHoverButtons = setmetatable({}, { __mode = "k" })
 local buttonToBindCmd = setmetatable({}, { __mode = "k" })
 local styledHudChrome = setmetatable({}, { __mode = "k" })
+local hookedBagBarFrames = setmetatable({}, { __mode = "k" })
 local hookedStatusContainers = setmetatable({}, { __mode = "k" })
 local barLayoutState = {
   backdrops = setmetatable({}, { __mode = "k" }),
@@ -1625,6 +1626,96 @@ function ActionBars:GetBarBackdrop(barId)
   return container and barLayoutState.backdrops[container] or nil
 end
 
+local function IsBagBarConfiguredVisible()
+  return not (HL.db and HL.db.bags and HL.db.bags.showBagBar == false)
+end
+
+local function HookBagBarHideOnce(frame)
+  if not frame or hookedBagBarFrames[frame] then
+    return
+  end
+  local hook = rawget(_G, "hooksecurefunc")
+  if type(hook) ~= "function" then
+    return
+  end
+  hookedBagBarFrames[frame] = true
+  pcall(hook, frame, "Show", function(self)
+    if IsBagBarConfiguredVisible() then
+      return
+    end
+    if _G.InCombatLockdown and _G.InCombatLockdown() then
+      return
+    end
+    if self and self.Hide and not IsForbiddenSafe(self) then
+      pcall(self.Hide, self)
+    end
+  end)
+end
+
+local function ApplyBagBarVisibility()
+  local showBar = IsBagBarConfiguredVisible()
+  local apply = function()
+    local microContainer = _G.MicroMenuContainer or _G.MicroMenu or _G.MicroButtonAndBagsBar
+    local bagsBar = _G.BagsBar
+    if bagsBar and bagsBar ~= microContainer and not IsForbiddenSafe(bagsBar) then
+      HookBagBarHideOnce(bagsBar)
+      if showBar then
+        if bagsBar.Show then pcall(bagsBar.Show, bagsBar) end
+      else
+        if bagsBar.Hide then pcall(bagsBar.Hide, bagsBar) end
+      end
+      local chromeEntry = styledHudChrome[bagsBar]
+      if chromeEntry and chromeEntry.chrome then
+        if showBar and chromeEntry.chrome.Show then
+          pcall(chromeEntry.chrome.Show, chromeEntry.chrome)
+        elseif not showBar and chromeEntry.chrome.Hide then
+          pcall(chromeEntry.chrome.Hide, chromeEntry.chrome)
+        end
+      end
+    else
+      for i = 1, #BAG_BUTTON_NAMES do
+        local btn = _G[BAG_BUTTON_NAMES[i]]
+        if btn and not IsForbiddenSafe(btn) then
+          HookBagBarHideOnce(btn)
+          if showBar then
+            if btn.Show then pcall(btn.Show, btn) end
+          else
+            if btn.Hide then pcall(btn.Hide, btn) end
+          end
+          local chromeEntry = styledHudChrome[btn]
+          if chromeEntry and chromeEntry.chrome then
+            if showBar and chromeEntry.chrome.Show then
+              pcall(chromeEntry.chrome.Show, chromeEntry.chrome)
+            elseif not showBar and chromeEntry.chrome.Hide then
+              pcall(chromeEntry.chrome.Hide, chromeEntry.chrome)
+            end
+          end
+        end
+      end
+    end
+  end
+  if HL.SafeCombatCall then
+    HL.SafeCombatCall("HL_BagBarVisibility", apply)
+  else
+    apply()
+  end
+end
+
+function ActionBars:IsBagBarVisible()
+  return IsBagBarConfiguredVisible()
+end
+
+function ActionBars:SetBagBarVisible(shown)
+  HL.db = HL.db or {}
+  HL.db.bags = HL.db.bags or {}
+  HL.db.bags.showBagBar = not not shown
+  ApplyBagBarVisibility()
+  if shown and HL.Fader and HL.Fader.Evaluate then
+    HL.Fader:Evaluate()
+  end
+  return HL.db.bags.showBagBar
+end
+
 function ActionBars:RefreshStyles()
   local cfg = HL.db and HL.db.actionBars
   if not cfg then
@@ -1661,6 +1752,7 @@ function ActionBars:RefreshStyles()
       end
     end
   end
+  ApplyBagBarVisibility()
 end
 
 function ActionBars:SetPreview(enabled)

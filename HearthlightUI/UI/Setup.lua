@@ -309,7 +309,7 @@ local function BuildStep3(parent)
     end
   end)
 
-  CreateWizardCheckbox(p, 24, -86, "Subtle UI Sound Cues (Zone banners & Torch triggers)", function()
+  CreateWizardCheckbox(p, 24, -86, "Subtle UI Sound Cues (Night Watch Torch & combat alerts)", function()
     return HL.db and HL.db.atmosphere and HL.db.atmosphere.soundCues
   end, function(v)
     if HL.db and HL.db.atmosphere then HL.db.atmosphere.soundCues = v end

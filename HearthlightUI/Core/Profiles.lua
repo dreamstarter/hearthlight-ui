@@ -27,7 +27,24 @@ local DYNAMIC_SCHEMAS = {
   },
   ["fader.alwaysVisible"] = true,
   ["skinning.windows"] = true,
+  ["skinning.windowPositions"] = {
+    point = "CENTER",
+    relativePoint = "CENTER",
+    x = 0,
+    y = 0,
+  },
+  ["actionBars.bars"] = {
+    buttonSize = 36,
+    spacing = 4,
+    numButtons = 12,
+    perRow = 12,
+    scale = 1.0,
+    shape = "global",
+  },
+  ["bags.collapsed"] = true,
 }
+
+local SITUATION_KEYS = { "alone", "party", "dungeon", "raid", "pvp", "mounted" }
 
 local function DeepCopy(src)
   if type(src) ~= "table" then
@@ -83,7 +100,8 @@ local function CleanValue(value, default, path, depth)
       if dynamic ~= nil then
         if type(dynamic) ~= "table" then
           childDefault = dynamic
-        elseif path == "positions" or path == "fader.elements" then
+        elseif path == "positions" or path == "fader.elements"
+          or path == "skinning.windowPositions" or path == "actionBars.bars" then
           childDefault = dynamic
         else
           childDefault = dynamic[k]
@@ -181,6 +199,16 @@ local function GetStore()
     and store.assignments.characters or {}
   store.assignments.specs = type(store.assignments.specs) == "table"
     and store.assignments.specs or {}
+  store.autoSwitch = type(store.autoSwitch) == "table" and store.autoSwitch or {}
+  if store.autoSwitch.enabled == nil then
+    store.autoSwitch.enabled = false
+  end
+  for i = 1, #SITUATION_KEYS do
+    local k = SITUATION_KEYS[i]
+    if type(store.autoSwitch[k]) ~= "string" then
+      store.autoSwitch[k] = ""
+    end
+  end
   if not IsValidName(store.active) or not store.profiles[store.active] then
     store.active = "Default"
   end
@@ -495,6 +523,15 @@ function Profiles:Delete(name)
       store.assignments.specs[key] = nil
     end
   end
+  for i = 1, #SITUATION_KEYS do
+    local k = SITUATION_KEYS[i]
+    if store.autoSwitch[k] == name then
+      store.autoSwitch[k] = ""
+    end
+  end
+  if store.autoSwitch.baseProfile == name then
+    store.autoSwitch.baseProfile = nil
+  end
   return true
 end
 
@@ -519,7 +556,138 @@ function Profiles:Rename(oldName, newName)
       store.assignments.specs[key] = newName
     end
   end
+  for i = 1, #SITUATION_KEYS do
+    local k = SITUATION_KEYS[i]
+    if store.autoSwitch[k] == oldName then
+      store.autoSwitch[k] = newName
+    end
+  end
+  if store.autoSwitch.baseProfile == oldName then
+    store.autoSwitch.baseProfile = newName
+  end
   return true
+end
+
+function Profiles:Reset(name, silent)
+  local store = GetStore()
+  if not store or type(HL.defaultsDB) ~= "table" then
+    return false
+  end
+  local target = name or store.active
+  if not IsValidName(target) or not store.profiles[target] then
+    return false
+  end
+  store.profiles[target] = {
+    schemaVersion = SCHEMA_VERSION,
+    settings = DeepCopy(HL.defaultsDB),
+  }
+  if target == store.active then
+    self:Apply(target)
+  end
+  if not silent then
+    HL.Print("Reset profile to defaults: |cFFFFFFFF" .. target .. "|r.")
+  end
+  return true
+end
+
+function Profiles:GetCurrentSituation()
+  if _G.IsInInstance then
+    local ok, _, instType = pcall(_G.IsInInstance)
+    if ok and type(instType) == "string" then
+      if instType == "raid" then
+        return "raid"
+      elseif instType == "party" or instType == "scenario" then
+        return "dungeon"
+      elseif instType == "pvp" or instType == "arena" then
+        return "pvp"
+      end
+    end
+  end
+  if (_G.IsInRaid and _G.IsInRaid()) or (_G.IsInGroup and _G.IsInGroup()) then
+    return "party"
+  end
+  if _G.IsMounted and _G.IsMounted() then
+    return "mounted"
+  end
+  return "alone"
+end
+
+function Profiles:GetAutoSwitchConfig()
+  local store = GetStore()
+  return store and store.autoSwitch or nil
+end
+
+function Profiles:SetAutoSwitchEnabled(enabled)
+  local store = GetStore()
+  if not store then
+    return false
+  end
+  store.autoSwitch.enabled = not not enabled
+  if store.autoSwitch.enabled then
+    self:EvaluateSituation()
+  end
+  return true
+end
+
+function Profiles:SetSituationProfile(situation, profileName)
+  local store = GetStore()
+  if not store then
+    return false
+  end
+  local validSit = false
+  for i = 1, #SITUATION_KEYS do
+    if SITUATION_KEYS[i] == situation then
+      validSit = true
+      break
+    end
+  end
+  if not validSit then
+    return false
+  end
+  if profileName == nil or profileName == "" then
+    store.autoSwitch[situation] = ""
+  elseif IsValidName(profileName) and store.profiles[profileName] then
+    store.autoSwitch[situation] = profileName
+  else
+    return false
+  end
+  if store.autoSwitch.enabled then
+    self:EvaluateSituation()
+  end
+  return true
+end
+
+function Profiles:EvaluateSituation()
+  local store = GetStore()
+  if not store or not store.autoSwitch or not store.autoSwitch.enabled then
+    return false
+  end
+  local sit = self:GetCurrentSituation()
+  local mapped = store.autoSwitch[sit]
+  local function SwitchTo(target)
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("HL_ProfileAutoSwitch", function()
+        Profiles:Use(target)
+      end)
+    else
+      Profiles:Use(target)
+    end
+  end
+  if mapped and mapped ~= "" and store.profiles[mapped] then
+    if store.active ~= mapped then
+      store.autoSwitch.baseProfile = store.autoSwitch.baseProfile or store.active
+      SwitchTo(mapped)
+      return true
+    end
+    return false
+  end
+  local base = store.autoSwitch.baseProfile
+  if base and store.profiles[base] and store.active ~= base then
+    store.autoSwitch.baseProfile = nil
+    SwitchTo(base)
+    return true
+  end
+  return false
 end
 
 function Profiles:AssignCharacter(name, profileName)
@@ -594,6 +762,17 @@ function Profiles:OnInitialize()
     HL.Events:Register("PLAYER_LOGOUT", "HL_ProfilesSave", function()
       Profiles:Save(nil, true)
     end)
+    local sitEvents = {
+      "GROUP_ROSTER_UPDATE",
+      "ZONE_CHANGED_NEW_AREA",
+      "PLAYER_ENTERING_WORLD",
+      "PLAYER_MOUNT_DISPLAY_CHANGED",
+    }
+    for i = 1, #sitEvents do
+      HL.Events:Register(sitEvents[i], "HL_ProfilesSituation", function()
+        Profiles:EvaluateSituation()
+      end)
+    end
   end
 end
 

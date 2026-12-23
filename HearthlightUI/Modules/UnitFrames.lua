@@ -17,6 +17,14 @@ local animDriver = CreateFrame("Frame")
 local animatingBars = false
 local previewActive = false
 
+local fsrDriver = CreateFrame("Frame")
+local fsrActive = false
+local fsrMode = nil
+local fsrStart = 0
+local lastPlayerMana = nil
+local FSR_DURATION = 5.0
+local MANA_TICK_DURATION = 2.0
+
 local CLASSIFICATION_LABELS = {
   worldboss = "Boss",
   rareelite = "R+",
@@ -169,11 +177,25 @@ local function GetUnitHealthColor(unit)
   if UnitIsConnected and not UnitIsConnected(unit) then
     return 0.45, 0.45, 0.48
   end
-  if UnitIsPlayer and UnitIsPlayer(unit) and UnitClass and _G.RAID_CLASS_COLORS then
-    local _, classToken = UnitClass(unit)
-    local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
-    if cc then
-      return cc.r, cc.g, cc.b
+  if UnitIsPlayer and UnitIsPlayer(unit) then
+    if cfg then
+      if (unit == "player" and cfg.playerClassColor == false)
+        or (unit == "target" and cfg.targetClassColor == false)
+        or (unit == "focus" and cfg.focusClassColor == false) then
+        -- fall through to reaction color
+      elseif UnitClass and _G.RAID_CLASS_COLORS then
+        local _, classToken = UnitClass(unit)
+        local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
+        if cc then
+          return cc.r, cc.g, cc.b
+        end
+      end
+    elseif UnitClass and _G.RAID_CLASS_COLORS then
+      local _, classToken = UnitClass(unit)
+      local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
+      if cc then
+        return cc.r, cc.g, cc.b
+      end
     end
   end
   if UnitReaction then
@@ -416,11 +438,26 @@ local function ApplyPreviewAuras(frame)
   if not frame or not frame:IsShown() then
     return
   end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local hideAll = (cfg.showAuras == false)
+  local showBuff = not hideAll
+  local showDebuff = not hideAll
+  if frame.unit == "player" then
+    if cfg.playerShowBuffs == false then showBuff = false end
+    if cfg.playerShowDebuffs == false then showDebuff = false end
+  elseif frame.unit == "target" then
+    if cfg.targetShowBuffs == false then showBuff = false end
+    if cfg.targetShowDebuffs == false then showDebuff = false end
+  elseif frame.unit == "focus" then
+    if cfg.focusShowBuffs ~= true then showBuff = false end
+    if cfg.focusShowDebuffs == false then showDebuff = false end
+  end
   local pools = { frame.buffPool, frame.debuffPool }
+  local poolShown = { showBuff, showDebuff }
   for p = 1, #pools do
     local pool = pools[p]
     if pool then
-      local count = (p == 1) and 3 or 2
+      local count = poolShown[p] and ((p == 1) and 3 or 2) or 0
       for i = 1, #pool do
         local icon = pool[i]
         if i <= count then
@@ -437,26 +474,268 @@ local function ApplyPreviewAuras(frame)
   end
 end
 
+local function FormatHealthText(hpNum, maxHpNum, compact, fmt)
+  if fmt == "none" then
+    return ""
+  end
+  local pct = math.floor((hpNum / maxHpNum) * 100 + 0.5)
+  if compact then
+    return pct .. "%"
+  end
+  if fmt == "curmax" then
+    return AbbreviateNumber(hpNum) .. " / " .. AbbreviateNumber(maxHpNum)
+  elseif fmt == "percent" then
+    return pct .. "%"
+  elseif fmt == "current" then
+    return AbbreviateNumber(hpNum)
+  end
+  return AbbreviateNumber(hpNum) .. " · " .. pct .. "%"
+end
+
+local function FormatPowerText(pNum, maxPNum, fmt)
+  if fmt == "none" or maxPNum <= 0 then
+    return ""
+  end
+  if fmt == "curmax" then
+    return AbbreviateNumber(pNum) .. " / " .. AbbreviateNumber(maxPNum)
+  elseif fmt == "percent" then
+    return math.floor((pNum / maxPNum) * 100 + 0.5) .. "%"
+  end
+  return AbbreviateNumber(pNum)
+end
+
+local function ApplyFontSize(fs, size)
+  if not fs or not fs.GetFont or not fs.SetFont then
+    return
+  end
+  local ok, fontPath, _, flags = pcall(fs.GetFont, fs)
+  if ok and fontPath and fontPath ~= "" then
+    pcall(fs.SetFont, fs, fontPath, size, flags or "OUTLINE")
+  end
+end
+
 local function UpdateUnitAuras(frame)
   if not frame or not frame:IsShown() then
     return
   end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local hideAllAuras = (cfg.showAuras == false)
   if frame.buffPool then
-    UpdateAuraPool(frame, frame.buffPool, "HELPFUL", frame.maxBuffs or 8)
+    local maxB = frame.maxBuffs or 8
+    if hideAllAuras then
+      maxB = 0
+    elseif frame.unit == "player" then
+      maxB = (cfg.playerShowBuffs == false) and 0 or (tonumber(cfg.maxPlayerBuffs) or maxB)
+    elseif frame.unit == "target" then
+      maxB = (cfg.targetShowBuffs == false) and 0 or (tonumber(cfg.targetMaxBuffs) or maxB)
+    elseif frame.unit == "focus" then
+      maxB = (cfg.focusShowBuffs ~= true) and 0 or (tonumber(cfg.focusMaxBuffs) or maxB)
+    end
+    UpdateAuraPool(frame, frame.buffPool, "HELPFUL", maxB)
   end
   if frame.debuffPool then
-    UpdateAuraPool(frame, frame.debuffPool, "HARMFUL", frame.maxDebuffs or 8)
+    local maxD = frame.maxDebuffs or 8
+    if hideAllAuras then
+      maxD = 0
+    elseif frame.unit == "player" then
+      maxD = (cfg.playerShowDebuffs == false) and 0 or (tonumber(cfg.maxPlayerDebuffs) or maxD)
+    elseif frame.unit == "target" then
+      maxD = (cfg.targetShowDebuffs == false) and 0 or (tonumber(cfg.targetMaxDebuffs) or maxD)
+    elseif frame.unit == "focus" then
+      maxD = (cfg.focusShowDebuffs == false) and 0 or (tonumber(cfg.focusMaxDebuffs) or maxD)
+    end
+    UpdateAuraPool(frame, frame.debuffPool, "HARMFUL", maxD)
+  end
+end
+
+local function EstimateUnitRange(unit)
+  if not unit or not UnitExists or not UnitExists(unit) then
+    return nil
+  end
+  local isCombat = _G.InCombatLockdown and _G.InCombatLockdown()
+  if not isCombat and _G.CheckInteractDistance then
+    local ok3, close = pcall(_G.CheckInteractDistance, unit, 3)
+    if ok3 and close and not HL.IsSecret(close) then
+      return "0-10 yd"
+    end
+    local ok4, mid = pcall(_G.CheckInteractDistance, unit, 4)
+    if ok4 and mid and not HL.IsSecret(mid) then
+      return "10-28 yd"
+    end
+    if ok4 and not mid and not HL.IsSecret(mid) then
+      return ">28 yd"
+    end
+  end
+  if _G.UnitInRange then
+    local ok, inRange, checked = pcall(_G.UnitInRange, unit)
+    if ok and checked and not HL.IsSecret(checked) and not HL.IsSecret(inRange) then
+      return inRange and "<40 yd" or ">40 yd"
+    end
+  end
+  return nil
+end
+
+local function UpdateUnitThreatBadge(frame)
+  if not frame or not frame.threatPctText then
+    return
+  end
+  local alertCfg = HL.db and HL.db.combatAlerts or {}
+  local enabled = (frame.unit == "target" and alertCfg.showTargetThreatPct)
+    or (frame.unit == "focus" and alertCfg.showFocusThreatPct)
+  if not enabled then
+    frame.threatPctText:Hide()
+    return
+  end
+  if previewActive then
+    frame.threatPctText:SetText("78%")
+    frame.threatPctText:SetTextColor(0.95, 0.78, 0.24, 1)
+    frame.threatPctText:Show()
+    return
+  end
+  if not UnitExists or not UnitExists(frame.unit) or not UnitDetailedThreatSituation then
+    frame.threatPctText:Hide()
+    return
+  end
+  local ok, isTanking, _, scaledPct = pcall(UnitDetailedThreatSituation, "player", frame.unit)
+  local pct = ok and HL.SafeNumber(scaledPct) or nil
+  if not pct then
+    frame.threatPctText:Hide()
+    return
+  end
+  local rounded = math.min(100, math.floor(pct + 0.5))
+  frame.threatPctText:SetText(tostring(rounded) .. "%")
+  if (isTanking and not HL.IsSecret(isTanking)) or rounded >= 95 then
+    frame.threatPctText:SetTextColor(0.96, 0.26, 0.22, 1)
+  elseif rounded >= 70 then
+    frame.threatPctText:SetTextColor(0.96, 0.76, 0.24, 1)
+  else
+    frame.threatPctText:SetTextColor(0.42, 0.88, 0.48, 1)
+  end
+  frame.threatPctText:Show()
+end
+
+local function UpdateTargetMeta(frame)
+  if not frame or frame.unit ~= "target" then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  if frame.guildText then
+    if cfg.targetShowGuild then
+      if previewActive then
+        frame.guildText:SetText("<Hearthlight>")
+        frame.guildText:Show()
+      elseif _G.GetGuildInfo and UnitIsPlayer and UnitIsPlayer("target") then
+        local ok, gName = pcall(_G.GetGuildInfo, "target")
+        if ok and type(gName) == "string" and gName ~= "" and not HL.IsSecret(gName) then
+          frame.guildText:SetText("<" .. gName .. ">")
+          frame.guildText:Show()
+        else
+          frame.guildText:Hide()
+        end
+      else
+        frame.guildText:Hide()
+      end
+    else
+      frame.guildText:Hide()
+    end
+  end
+  if frame.distanceText then
+    if cfg.targetShowDistance then
+      local label = previewActive and "12-28 yd" or EstimateUnitRange("target")
+      if label then
+        frame.distanceText:SetText(label)
+        frame.distanceText:Show()
+      else
+        frame.distanceText:Hide()
+      end
+    else
+      frame.distanceText:Hide()
+    end
+  end
+  UpdateUnitThreatBadge(frame)
+end
+
+local function OnFSRUpdate()
+  local pf = unitFrames.player
+  local cfg = HL.db and HL.db.unitFrames
+  if not pf or not pf.fsrSpark or not pf.powerBar or not cfg or not cfg.showFiveSecondRule then
+    fsrActive = false
+    fsrMode = nil
+    fsrDriver:SetScript("OnUpdate", nil)
+    if pf and pf.fsrSpark then pf.fsrSpark:Hide() end
+    return
+  end
+  local pType = HL.SafeNumber(UnitPowerType and UnitPowerType("player"))
+  local cur = HL.SafeNumber(UnitPower and UnitPower("player"))
+  local maxP = HL.SafeNumber(UnitPowerMax and UnitPowerMax("player"))
+  if pType ~= 0 or not cur or not maxP or maxP <= 0 or cur >= maxP then
+    fsrActive = false
+    fsrMode = nil
+    fsrDriver:SetScript("OnUpdate", nil)
+    pf.fsrSpark:Hide()
+    return
+  end
+  local now = (GetTime and GetTime()) or 0
+  local elapsed = now - fsrStart
+  local pct = 0
+  if fsrMode == "fsr" then
+    if elapsed >= FSR_DURATION then
+      if cfg.showManaTicks == false then
+        fsrActive = false
+        fsrMode = nil
+        fsrDriver:SetScript("OnUpdate", nil)
+        pf.fsrSpark:Hide()
+        return
+      end
+      fsrMode = "tick"
+      fsrStart = now
+      elapsed = 0
+    else
+      pct = elapsed / FSR_DURATION
+    end
+  end
+  if fsrMode == "tick" then
+    if cfg.showManaTicks == false then
+      fsrActive = false
+      fsrMode = nil
+      fsrDriver:SetScript("OnUpdate", nil)
+      pf.fsrSpark:Hide()
+      return
+    end
+    pct = (elapsed % MANA_TICK_DURATION) / MANA_TICK_DURATION
+  end
+  local barW = pf.powerBar:GetWidth() or 200
+  local barH = pf.powerBar:GetHeight() or 10
+  pf.fsrSpark:SetHeight(barH + 4)
+  pf.fsrSpark:ClearAllPoints()
+  pf.fsrSpark:SetPoint("CENTER", pf.powerBar, "LEFT", barW * HL.Clamp(pct, 0, 1), 0)
+  pf.fsrSpark:Show()
+end
+
+local function TriggerFiveSecondRule()
+  local cfg = HL.db and HL.db.unitFrames
+  if not cfg or not cfg.showFiveSecondRule then
+    return
+  end
+  fsrMode = "fsr"
+  fsrStart = (GetTime and GetTime()) or 0
+  if not fsrActive then
+    fsrActive = true
+    fsrDriver:SetScript("OnUpdate", OnFSRUpdate)
   end
 end
 
 local function UpdatePrediction(frame)
   local unit = frame.unit
   local cfg = HL.db and HL.db.unitFrames
-  if not (cfg and cfg.healPrediction) or not UnitExists(unit) then
+  local allowBase = not cfg or cfg.healPrediction ~= false
+  if not allowBase or not UnitExists(unit) then
     if frame.healTex then frame.healTex:Hide() end
     if frame.absorbTex then frame.absorbTex:Hide() end
     return
   end
+  local showHeals = not cfg or cfg.showIncomingHeals ~= false
+  local showAbsorbs = not cfg or cfg.showAbsorbs ~= false
 
   local bar = frame.hpBar
   local barW = bar:GetWidth() or 1
@@ -470,7 +749,7 @@ local function UpdatePrediction(frame)
   local curPct = HL.Clamp(hp / maxHp, 0, 1)
 
   if frame.healTex then
-    local inc = HL.SafeNumber(UnitGetIncomingHeals and UnitGetIncomingHeals(unit)) or 0
+    local inc = showHeals and (HL.SafeNumber(UnitGetIncomingHeals and UnitGetIncomingHeals(unit)) or 0) or 0
     if inc > 0 and hp < maxHp then
       local incPct = math.min(1 - curPct, inc / maxHp)
       if incPct > 0.005 then
@@ -488,7 +767,7 @@ local function UpdatePrediction(frame)
   end
 
   if frame.absorbTex then
-    local abs = HL.SafeNumber(UnitGetTotalAbsorbs and UnitGetTotalAbsorbs(unit)) or 0
+    local abs = showAbsorbs and (HL.SafeNumber(UnitGetTotalAbsorbs and UnitGetTotalAbsorbs(unit)) or 0) or 0
     if abs > 0 then
       local absPct = math.min(1, abs / maxHp)
       if absPct > 0.005 then
@@ -508,10 +787,44 @@ local function UpdatePrediction(frame)
   end
 end
 
-local function UpdateComboPoints(frame)
-  if not frame.comboPips then
+local function LayoutComboPips(frame, attachBelow)
+  if not frame or not frame.comboPips then
     return
   end
+  local cfg = HL.db and HL.db.unitFrames
+  local w = HL.Clamp((cfg and tonumber(cfg.comboWidth)) or 16, 8, 32)
+  local h = HL.Clamp((cfg and tonumber(cfg.comboHeight)) or 4, 2, 12)
+  local gap = HL.Clamp((cfg and tonumber(cfg.comboGap)) or 3, 1, 10)
+  for i = 1, 5 do
+    local pip = frame.comboPips[i]
+    pip:SetSize(w, h)
+    pip:ClearAllPoints()
+    if attachBelow then
+      pip:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 6 + (i - 1) * (w + gap), -3)
+    else
+      pip:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 6 + (i - 1) * (w + gap), 3)
+    end
+  end
+end
+
+local function UpdateComboPoints(frame)
+  local cfg = HL.db and HL.db.unitFrames
+  local mode = (cfg and cfg.comboPosition) or "target"
+  local activeFrame = (mode == "player") and unitFrames.player or unitFrames.target
+  local otherFrame = (mode == "player") and unitFrames.target or unitFrames.player
+
+  if otherFrame and otherFrame.comboPips then
+    for i = 1, 5 do
+      otherFrame.comboPips[i]:Hide()
+    end
+  end
+
+  local target = activeFrame or frame
+  if not target or not target.comboPips then
+    return
+  end
+  LayoutComboPips(target, mode == "player")
+
   local cp = 0
   if GetComboPoints then
     cp = HL.SafeNumber(GetComboPoints("player", "target")) or 0
@@ -522,14 +835,14 @@ local function UpdateComboPoints(frame)
   local showPips = (cp > 0) and UnitExists("target")
   for i = 1, 5 do
     if showPips then
-      frame.comboPips[i]:Show()
+      target.comboPips[i]:Show()
       if i <= cp then
-        frame.comboPips[i]:SetVertexColor(0.98, 0.78, 0.24, 1)
+        target.comboPips[i]:SetVertexColor(0.98, 0.78, 0.24, 1)
       else
-        frame.comboPips[i]:SetVertexColor(0.18, 0.18, 0.20, 0.75)
+        target.comboPips[i]:SetVertexColor(0.18, 0.18, 0.20, 0.75)
       end
     else
-      frame.comboPips[i]:Hide()
+      target.comboPips[i]:Hide()
     end
   end
 end
@@ -594,6 +907,36 @@ local function UpdateStatusIcons(frame)
     end
   end
 
+  if frame.raidGroupText and unit == "player" then
+    local cfg = HL.db and HL.db.unitFrames
+    local subgroup = nil
+    if cfg and cfg.showRaidGroupBadge then
+      if _G.IsInRaid and _G.IsInRaid() and _G.GetRaidRosterInfo and _G.UnitName then
+        local myName = _G.UnitName("player")
+        if myName and not HL.IsSecret(myName) then
+          for i = 1, 40 do
+            local name, _, grp = _G.GetRaidRosterInfo(i)
+            if name and not HL.IsSecret(name) and name == myName then
+              subgroup = HL.SafeNumber(grp)
+              break
+            end
+          end
+        end
+      end
+    end
+    if subgroup then
+      local size = HL.Clamp(tonumber(cfg.raidGroupTextSize) or 11, 9, 18)
+      ApplyFontSize(frame.raidGroupText, size)
+      local tokens = HL.Theme and HL.Theme:GetTokens()
+      local ac = (tokens and tokens.accent) or { 0.94, 0.78, 0.40 }
+      frame.raidGroupText:SetTextColor(ac[1], ac[2], ac[3], 1)
+      frame.raidGroupText:SetText("G" .. tostring(subgroup))
+      frame.raidGroupText:Show()
+    else
+      frame.raidGroupText:Hide()
+    end
+  end
+
   if frame.threatGlow then
     local sit = HL.SafeNumber(UnitThreatSituation and UnitThreatSituation(unit)) or 0
     if sit >= 2 then
@@ -606,18 +949,30 @@ local function UpdateStatusIcons(frame)
 
   local bgTarget = frame.bgFrame or frame
   local tokens = HL.Theme and HL.Theme:GetTokens()
+  local ufCfg = HL.db and HL.db.unitFrames
+  local rarityAllowed = true
+  if frame.unit == "target" and ufCfg and ufCfg.targetRarityBorder == false then
+    rarityAllowed = false
+  elseif frame.unit == "focus" and ufCfg and ufCfg.focusRarityBorder == false then
+    rarityAllowed = false
+  end
   if tokens and tokens.style == "fantasy" and bgTarget.SetBackdropBorderColor and UnitClassification then
     local classif = UnitClassification(unit)
     if classif and not HL.IsSecret(classif) then
-      if classif == "worldboss" or classif == "rareelite" or classif == "elite" then
+      if rarityAllowed and (classif == "worldboss" or classif == "rareelite" or classif == "elite") then
         bgTarget:SetBackdropBorderColor(0.96, 0.78, 0.30, 1)
-      elseif classif == "rare" then
+      elseif rarityAllowed and classif == "rare" then
         bgTarget:SetBackdropBorderColor(0.76, 0.80, 0.88, 1)
       else
         local bd = tokens.border
         bgTarget:SetBackdropBorderColor(bd[1], bd[2], bd[3], bd[4])
       end
     end
+  end
+  if frame.unit == "target" then
+    UpdateTargetMeta(frame)
+  elseif frame.unit == "focus" then
+    UpdateUnitThreatBadge(frame)
   end
 end
 
@@ -658,19 +1013,37 @@ local function UpdateUnitFrame(frame)
         end
       end
       if frame.hpText then
-        local pct = math.floor((preview.hp / preview.maxHp) * 100 + 0.5)
-        frame.hpText:SetText(frame.compact and (pct .. "%") or (AbbreviateNumber(preview.hp) .. " · " .. pct .. "%"))
+        frame.hpText:SetText(FormatHealthText(preview.hp, preview.maxHp, frame.compact, cfg and cfg.hpTextFormat))
       end
       if frame.powerText then
-        frame.powerText:SetText(AbbreviateNumber(preview.power))
+        frame.powerText:SetText(FormatPowerText(preview.power, preview.maxPower, cfg and cfg.powerTextFormat))
       end
       if frame.trailTex then
         frame.trailTex:Hide()
       end
+      local cfg = HL.db and HL.db.unitFrames
       ApplyPreviewAuras(frame)
+      if frame.raidGroupText and unit == "player" then
+        if cfg and cfg.showRaidGroupBadge then
+          local size = HL.Clamp(tonumber(cfg.raidGroupTextSize) or 11, 9, 18)
+          ApplyFontSize(frame.raidGroupText, size)
+          frame.raidGroupText:SetText("G2")
+          frame.raidGroupText:Show()
+        else
+          frame.raidGroupText:Hide()
+        end
+      end
+      if frame.unit == "target" then
+        UpdateTargetMeta(frame)
+      elseif frame.unit == "focus" then
+        UpdateUnitThreatBadge(frame)
+      end
+      local comboMode = (cfg and cfg.comboPosition) or "target"
       if frame.comboPips then
+        local showOnThis = (unit == comboMode)
+        LayoutComboPips(frame, unit == "player")
         for i = 1, 5 do
-          if i <= 3 then
+          if showOnThis and i <= 3 then
             frame.comboPips[i]:Show()
           else
             frame.comboPips[i]:Hide()
@@ -800,12 +1173,15 @@ local function UpdateUnitFrame(frame)
     elseif UnitIsConnected and not UnitIsConnected(unit) then
       frame.hpText:SetText("Offline")
     elseif hpNum and maxHpNum then
-      local pct = math.floor((hpNum / maxHpNum) * 100 + 0.5)
-      if frame.compact then
-        frame.hpText:SetText(pct .. "%")
-      else
-        frame.hpText:SetText(AbbreviateNumber(hpNum) .. " · " .. pct .. "%")
+      local fmt = cfg and cfg.hpTextFormat
+      local isCompact = frame.compact
+      if unit == "target" and cfg and cfg.targetHpTextFormat then
+        fmt = cfg.targetHpTextFormat
+      elseif unit == "focus" and cfg and cfg.focusHpTextFormat then
+        fmt = cfg.focusHpTextFormat
+        isCompact = false
       end
+      frame.hpText:SetText(FormatHealthText(hpNum, maxHpNum, isCompact, fmt))
     else
       local hpStr = hp
       if _G.AbbreviateNumbers then
@@ -842,11 +1218,7 @@ local function UpdateUnitFrame(frame)
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then
       frame.powerText:SetText("")
     elseif pNum and maxPNum then
-      if maxPNum > 0 then
-        frame.powerText:SetText(AbbreviateNumber(pNum))
-      else
-        frame.powerText:SetText("")
-      end
+      frame.powerText:SetText(FormatPowerText(pNum, maxPNum, cfg and cfg.powerTextFormat))
     else
       local pStr = power
       if _G.AbbreviateNumbers then
@@ -895,12 +1267,21 @@ local function ApplyTextLayout(frame)
     return
   end
   local cfg = HL.db and HL.db.unitFrames
-  local mode = (cfg and cfg.textLayout) or "modern"
-  local useModern = (not frame.compact) and (mode == "modern")
+  local namePos
+  if frame.unit == "player" and cfg and cfg.playerNamePosition and cfg.playerNamePosition ~= "auto" then
+    namePos = cfg.playerNamePosition
+  elseif frame.unit == "target" and cfg and cfg.targetNamePosition and cfg.targetNamePosition ~= "auto" then
+    namePos = cfg.targetNamePosition
+  else
+    local mode = (cfg and cfg.textLayout) or "modern"
+    local useModern = (not frame.compact) and (mode == "modern")
+    namePos = useModern and "outside" or "inside"
+  end
 
   frame.nameText:ClearAllPoints()
   frame.hpText:ClearAllPoints()
-  if useModern then
+  if namePos == "outside" then
+    frame.nameText:Show()
     frame.nameText:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 2, 3)
     frame.nameText:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
     frame.nameText:SetJustifyH("LEFT")
@@ -911,7 +1292,20 @@ local function ApplyTextLayout(frame)
       frame.powerText:SetPoint("CENTER", frame.powerBar, "CENTER", 0, 0)
       frame.powerText:SetJustifyH("CENTER")
     end
+    frame._textLayout = "modern"
+  elseif namePos == "hidden" then
+    frame.nameText:Hide()
+    frame.hpText:SetPoint("CENTER", frame.hpBar, "CENTER", 0, 0)
+    frame.hpText:SetJustifyH("CENTER")
+    if frame.powerText and frame.powerBar then
+      frame.powerText:ClearAllPoints()
+      frame.powerText:SetPoint("CENTER", frame.powerBar, "CENTER", 0, 0)
+      frame.powerText:SetJustifyH("CENTER")
+    end
+    frame._textLayout = "hidden"
   else
+    namePos = "inside"
+    frame.nameText:Show()
     frame.nameText:SetPoint("LEFT", frame.hpBar, "LEFT", 4, 0)
     frame.nameText:SetPoint("RIGHT", frame.hpBar, "RIGHT", -56, 0)
     frame.nameText:SetJustifyH("LEFT")
@@ -922,8 +1316,318 @@ local function ApplyTextLayout(frame)
       frame.powerText:SetPoint("RIGHT", frame.powerBar, "RIGHT", -4, 0)
       frame.powerText:SetJustifyH("RIGHT")
     end
+    frame._textLayout = "classic"
   end
-  frame._textLayout = useModern and "modern" or "classic"
+  if frame.unit == "player" then
+    local textSize = HL.Clamp((cfg and tonumber(cfg.textSize)) or 11, 9, 16)
+    ApplyFontSize(frame.nameText, textSize)
+    ApplyFontSize(frame.hpText, textSize)
+    if frame.powerText then
+      ApplyFontSize(frame.powerText, math.max(9, textSize - 1))
+    end
+  end
+  frame._namePosition = namePos
+end
+
+local function LayoutAuraPools(frame, opts)
+  if not frame then
+    return
+  end
+  local buffsAbove = opts.buffsAbove
+  local debuffsAbove = opts.debuffsAbove
+  local buffsAlignRight = opts.buffsAlignRight
+  local debuffsAlignRight = opts.debuffsAlignRight
+  local buffSize = opts.buffSize or 18
+  local debuffSize = opts.debuffSize or buffSize
+  local buffPerRow = opts.buffPerRow or 8
+  local debuffPerRow = opts.debuffPerRow or buffPerRow
+  local buffGap = opts.buffGap or 2
+  local debuffGap = opts.debuffGap or buffGap
+  local buffX = opts.buffOffsetX or 0
+  local debuffX = opts.debuffOffsetX or 0
+  local buffY = opts.buffOffsetY or 4
+  local debuffY = opts.debuffOffsetY or 4
+  if buffsAbove == debuffsAbove and opts.buffsEnabled ~= false and opts.debuffsEnabled ~= false and not opts.explicitDebuffY and debuffY <= 4 then
+    debuffY = buffSize + buffGap + buffY
+  end
+
+  local function PlacePool(pool, isAbove, alignRight, iconSize, perRow, gap, baseOffsetX, baseOffsetY)
+    if not pool then return end
+    for i = 1, #pool do
+      local btn = pool[i]
+      local col = (i - 1) % perRow
+      local row = math.floor((i - 1) / perRow)
+      local x = col * (iconSize + gap)
+      local y = baseOffsetY + row * (iconSize + gap)
+      local ox = alignRight and (baseOffsetX - x) or (baseOffsetX + x)
+      local oy = isAbove and y or -y
+      btn:SetSize(iconSize, iconSize)
+      btn:ClearAllPoints()
+      if isAbove then
+        if alignRight then
+          btn:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", ox, oy)
+        else
+          btn:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", ox, oy)
+        end
+      else
+        if alignRight then
+          btn:SetPoint("TOPRIGHT", frame, "BOTTOMRIGHT", ox, oy)
+        else
+          btn:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", ox, oy)
+        end
+      end
+    end
+  end
+
+  PlacePool(frame.buffPool, buffsAbove, buffsAlignRight, buffSize, buffPerRow, buffGap, buffX, buffY)
+  PlacePool(frame.debuffPool, debuffsAbove, debuffsAlignRight, debuffSize, debuffPerRow, debuffGap, debuffX, debuffY)
+end
+
+local function LayoutPlayerAuras(frame)
+  if not frame or frame.unit ~= "player" then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local alignRight = (cfg.playerAuraAlign == "right")
+  local size = HL.Clamp(tonumber(cfg.playerAuraSize) or 18, 12, 34)
+  local perRow = HL.Clamp(tonumber(cfg.playerAuraPerRow) or 8, 4, 12)
+  local gap = HL.Clamp(tonumber(cfg.playerAuraSpacing) or 2, 0, 8)
+  local buffOffY = cfg.playerBuffOffsetY
+  if buffOffY == nil then
+    buffOffY = 18
+  end
+  LayoutAuraPools(frame, {
+    buffsEnabled = (cfg.playerShowBuffs ~= false),
+    debuffsEnabled = (cfg.playerShowDebuffs ~= false),
+    buffsAbove = (cfg.playerBuffsPosition ~= "below"),
+    debuffsAbove = (cfg.playerDebuffsPosition == "above"),
+    buffsAlignRight = alignRight,
+    debuffsAlignRight = alignRight,
+    buffSize = size,
+    debuffSize = size,
+    buffPerRow = perRow,
+    debuffPerRow = perRow,
+    buffGap = gap,
+    debuffGap = gap,
+    buffOffsetX = HL.Clamp(tonumber(cfg.playerBuffOffsetX) or 0, -60, 60),
+    buffOffsetY = HL.Clamp(tonumber(buffOffY) or 18, -40, 60),
+    debuffOffsetX = HL.Clamp(tonumber(cfg.playerDebuffOffsetX) or 0, -60, 60),
+    debuffOffsetY = HL.Clamp(tonumber(cfg.playerDebuffOffsetY) or 4, -40, 60),
+    explicitDebuffY = (cfg.playerDebuffOffsetY ~= nil),
+  })
+end
+
+local function ApplyTargetLayout()
+  local target = unitFrames.target
+  if not target then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local w = HL.Clamp(tonumber(cfg.targetWidth) or 224, 140, 340)
+  local h = HL.Clamp(tonumber(cfg.targetHeight) or 50, 28, 72)
+  local scale = HL.Clamp(tonumber(cfg.targetScale) or 1.0, 0.70, 1.50)
+  local textSize = HL.Clamp(tonumber(cfg.targetTextSize) or 11, 9, 16)
+
+  HL.SafeCombatCall("HL_UF_TargetLayout", function()
+    target:SetSize(w, h)
+    if target.SetScale then pcall(target.SetScale, target, scale) end
+    ApplyFontSize(target.nameText, textSize)
+    ApplyFontSize(target.hpText, textSize)
+    if target.distanceText then
+      target.distanceText:ClearAllPoints()
+      local dPos = cfg.targetDistancePosition or "left"
+      if dPos == "right" then
+        target.distanceText:SetPoint("LEFT", target, "RIGHT", 6, 0)
+      elseif dPos == "above" then
+        target.distanceText:SetPoint("BOTTOMRIGHT", target, "TOPRIGHT", -2, 3)
+      else
+        target.distanceText:SetPoint("RIGHT", target, "LEFT", -6, 0)
+      end
+    end
+    local tbOffY = cfg.targetBuffOffsetY
+    if tbOffY == nil then
+      tbOffY = 18
+    end
+    LayoutAuraPools(target, {
+      buffsEnabled = (cfg.targetShowBuffs ~= false),
+      debuffsEnabled = (cfg.targetShowDebuffs ~= false),
+      buffsAbove = (cfg.targetBuffsPosition ~= "below"),
+      debuffsAbove = (cfg.targetDebuffsPosition == "above"),
+      buffsAlignRight = (cfg.targetBuffsAlign == "right"),
+      debuffsAlignRight = (cfg.targetDebuffsAlign == "right"),
+      buffSize = HL.Clamp(tonumber(cfg.targetBuffSize) or 18, 12, 32),
+      debuffSize = HL.Clamp(tonumber(cfg.targetDebuffSize) or 18, 12, 32),
+      buffPerRow = HL.Clamp(tonumber(cfg.targetBuffPerRow) or 6, 3, 12),
+      debuffPerRow = HL.Clamp(tonumber(cfg.targetDebuffPerRow) or 6, 3, 12),
+      buffGap = HL.Clamp(tonumber(cfg.targetBuffSpacing) or 2, 0, 8),
+      debuffGap = HL.Clamp(tonumber(cfg.targetDebuffSpacing) or 2, 0, 8),
+      buffOffsetX = HL.Clamp(tonumber(cfg.targetBuffOffsetX) or 0, -60, 60),
+      buffOffsetY = HL.Clamp(tonumber(tbOffY) or 18, -40, 60),
+      debuffOffsetX = HL.Clamp(tonumber(cfg.targetDebuffOffsetX) or 0, -60, 60),
+      debuffOffsetY = HL.Clamp(tonumber(cfg.targetDebuffOffsetY) or 4, -40, 60),
+      explicitDebuffY = (cfg.targetDebuffOffsetY ~= nil),
+    })
+  end)
+end
+
+local function ApplyToTLayout()
+  local tot = unitFrames.targettarget
+  if not tot then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local showToT = cfg.showToT ~= false
+  local showName = cfg.showToTName ~= false
+  local w = HL.Clamp(tonumber(cfg.totWidth) or 130, 80, 240)
+  local h = HL.Clamp(tonumber(cfg.totHeight) or 32, 18, 50)
+  local scale = HL.Clamp(tonumber(cfg.totScale) or 1.0, 0.70, 1.50)
+
+  HL.SafeCombatCall("HL_UF_ToTLayout", function()
+    tot:SetSize(w, h)
+    if tot.SetScale then pcall(tot.SetScale, tot, scale) end
+    if tot.nameText then
+      if showName then tot.nameText:Show() else tot.nameText:Hide() end
+    end
+    if not showToT then
+      if _G.UnregisterUnitWatch then pcall(_G.UnregisterUnitWatch, tot) end
+      tot:Hide()
+    elseif not previewActive and _G.RegisterUnitWatch then
+      pcall(_G.RegisterUnitWatch, tot)
+    end
+  end)
+end
+
+local function ApplyFocusLayout()
+  local focus = unitFrames.focus
+  if not focus then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local showFocus = cfg.showFocus ~= false
+  local w = HL.Clamp(tonumber(cfg.focusWidth) or 160, 120, 320)
+  local h = HL.Clamp(tonumber(cfg.focusHeight) or 38, 18, 60)
+  local scale = HL.Clamp(tonumber(cfg.focusScale) or 1.0, 0.70, 1.50)
+  local textSize = HL.Clamp(tonumber(cfg.focusTextSize) or 10, 9, 16)
+  local auraPos = cfg.focusAuraPosition or "below"
+  local auraSize = HL.Clamp(tonumber(cfg.focusAuraSize) or 15, 12, 28)
+
+  HL.SafeCombatCall("HL_UF_FocusLayout", function()
+    focus:SetSize(w, h)
+    if focus.SetScale then pcall(focus.SetScale, focus, scale) end
+    ApplyFontSize(focus.nameText, textSize)
+    ApplyFontSize(focus.hpText, textSize)
+    if not showFocus then
+      if _G.UnregisterUnitWatch then pcall(_G.UnregisterUnitWatch, focus) end
+      focus:Hide()
+    elseif not previewActive and _G.RegisterUnitWatch then
+      pcall(_G.RegisterUnitWatch, focus)
+    end
+    LayoutAuraPools(focus, {
+      buffsAbove = (auraPos == "above"),
+      debuffsAbove = (auraPos == "above"),
+      buffsAlignRight = false,
+      debuffsAlignRight = true,
+      buffSize = auraSize,
+      debuffSize = auraSize,
+      buffPerRow = 6,
+      debuffPerRow = 6,
+      buffGap = 2,
+      debuffGap = 2,
+      buffOffsetY = 4,
+      debuffOffsetY = 4,
+    })
+  end)
+end
+
+local function ApplyPetLayout()
+  local pet = unitFrames.pet
+  if not pet then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local showPet = cfg.showPet ~= false
+  local showName = cfg.showPetName ~= false
+  local w = HL.Clamp(tonumber(cfg.petWidth) or 140, 80, 240)
+  local h = HL.Clamp(tonumber(cfg.petHeight) or 34, 18, 50)
+  local scale = HL.Clamp(tonumber(cfg.petScale) or 1.0, 0.70, 1.50)
+
+  HL.SafeCombatCall("HL_UF_PetLayout", function()
+    pet:SetSize(w, h)
+    if pet.SetScale then
+      pcall(pet.SetScale, pet, scale)
+    end
+    if pet.nameText then
+      if showName then
+        pet.nameText:Show()
+      else
+        pet.nameText:Hide()
+      end
+    end
+    if not showPet then
+      if _G.UnregisterUnitWatch then
+        pcall(_G.UnregisterUnitWatch, pet)
+      end
+      pet:Hide()
+    elseif not previewActive and _G.RegisterUnitWatch then
+      pcall(_G.RegisterUnitWatch, pet)
+    end
+  end)
+end
+
+local function ApplyPlayerLayout()
+  local frame = unitFrames.player
+  if not frame then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames or {}
+  local w = HL.Clamp(tonumber(cfg.playerWidth) or 224, 140, 340)
+  local h = HL.Clamp(tonumber(cfg.playerHeight) or 50, 28, 72)
+  local scale = HL.Clamp(tonumber(cfg.playerScale) or 1.0, 0.70, 1.50)
+  local showPower = cfg.showPlayerPowerBar ~= false
+  local powerH = showPower and HL.Clamp(tonumber(cfg.playerPowerHeight) or 11, 4, 24) or 0
+
+  HL.SafeCombatCall("HL_UF_PlayerLayout", function()
+    frame:SetSize(w, h)
+    if frame.SetScale then
+      pcall(frame.SetScale, frame, scale)
+    end
+    frame._powerHeight = powerH
+    if frame.powerBar then
+      if showPower then
+        frame.powerBar:Show()
+      else
+        frame.powerBar:Hide()
+      end
+    end
+    if frame.classIconFrame then
+      if cfg.showPlayerClassIcon then
+        local iconSize = HL.Clamp(tonumber(cfg.classIconSize) or 38, 24, 56)
+        frame.classIconFrame:SetSize(iconSize, iconSize)
+        frame.classIconFrame:ClearAllPoints()
+        if cfg.classIconPosition == "right" then
+          frame.classIconFrame:SetPoint("LEFT", frame, "RIGHT", 4, 0)
+        else
+          frame.classIconFrame:SetPoint("RIGHT", frame, "LEFT", -4, 0)
+        end
+        if frame.classIconTex and UnitClass and _G.CLASS_ICON_TCOORDS then
+          local ok, _, classFile = pcall(UnitClass, "player")
+          local coords = ok and classFile and _G.CLASS_ICON_TCOORDS[classFile]
+          if coords then
+            frame.classIconTex:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+          end
+        end
+        frame.classIconFrame:Show()
+      else
+        frame.classIconFrame:Hide()
+      end
+    end
+    local pad = frame._barPadding or 5
+    if frame.sheenTex then
+      frame.sheenTex:SetHeight(math.max(4, math.floor((h - pad * 2 - powerH) * 0.38)))
+    end
+    LayoutPlayerAuras(frame)
+    UpdateComboPoints(unitFrames.target)
+  end)
 end
 
 local function ApplyThemeToUnitFrame(bgFrame, tokens)
@@ -942,7 +1646,9 @@ local function ApplyThemeToUnitFrame(bgFrame, tokens)
     frame.powerBar:ClearAllPoints()
     frame.powerBar:SetPoint("BOTTOMLEFT", frame.content, "BOTTOMLEFT", pad, pad)
     frame.powerBar:SetPoint("BOTTOMRIGHT", frame.content, "BOTTOMRIGHT", -pad, pad)
-    frame.powerBar:SetHeight(powerH)
+    if powerH > 0 then
+      frame.powerBar:SetHeight(powerH)
+    end
   end
   frame._barPadding = pad
 
@@ -972,7 +1678,14 @@ local function ApplyThemeToUnitFrame(bgFrame, tokens)
 
   -- Highlight elite/rare/boss borders cleanly when present; sleek dark hairline in Minimal mode
   local specialBorder = false
-  if frame.unit and UnitExists and UnitExists(frame.unit) and UnitClassification and bgFrame.SetBackdropBorderColor then
+  local ufCfg = HL.db and HL.db.unitFrames
+  local rarityAllowed = true
+  if frame.unit == "target" and ufCfg and ufCfg.targetRarityBorder == false then
+    rarityAllowed = false
+  elseif frame.unit == "focus" and ufCfg and ufCfg.focusRarityBorder == false then
+    rarityAllowed = false
+  end
+  if rarityAllowed and frame.unit and UnitExists and UnitExists(frame.unit) and UnitClassification and bgFrame.SetBackdropBorderColor then
     local classif = UnitClassification(frame.unit)
     if classif and not HL.IsSecret(classif) then
       if classif == "worldboss" or classif == "rareelite" or classif == "elite" then
@@ -1139,6 +1852,32 @@ local function CreateUnitFrame(opts)
   raidIcon:Hide()
   btn.raidIcon = raidIcon
 
+  if opts.unit == "target" then
+    local gFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    gFS:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 2, 16)
+    gFS:SetTextColor(0.76, 0.78, 0.80, 0.92)
+    gFS:Hide()
+    btn.guildText = gFS
+
+    local dFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    dFS:SetPoint("RIGHT", btn, "LEFT", -6, 0)
+    dFS:SetTextColor(0.86, 0.86, 0.88, 0.95)
+    dFS:Hide()
+    btn.distanceText = dFS
+  end
+
+  if opts.unit == "target" or opts.unit == "focus" then
+    local tFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    tFS:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -2, 3)
+    tFS:SetJustifyH("RIGHT")
+    if tFS.SetShadowOffset then
+      tFS:SetShadowOffset(1, -1)
+      tFS:SetShadowColor(0, 0, 0, 0.95)
+    end
+    tFS:Hide()
+    btn.threatPctText = tFS
+  end
+
   if opts.unit == "player" or opts.unit == "target" then
     local combatIcon = content:CreateTexture(nil, "OVERLAY")
     combatIcon:SetSize(14, 14)
@@ -1157,6 +1896,16 @@ local function CreateUnitFrame(opts)
     restIcon:SetTexCoord(0.0, 0.5, 0.0, 0.421875)
     restIcon:Hide()
     btn.restIcon = restIcon
+
+    local grpFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    grpFS:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -18, 3)
+    grpFS:SetJustifyH("RIGHT")
+    if grpFS.SetShadowOffset then
+      grpFS:SetShadowOffset(1, -1)
+      grpFS:SetShadowColor(0, 0, 0, 0.95)
+    end
+    grpFS:Hide()
+    btn.raidGroupText = grpFS
   end
 
   if opts.unit == "player" or string.sub(opts.unit, 1, 5) == "party" then
@@ -1175,13 +1924,67 @@ local function CreateUnitFrame(opts)
     btn.happinessText = hap
   end
 
+  if opts.unit == "player" then
+    local fsr = powerBar:CreateTexture(nil, "OVERLAY")
+    fsr:SetSize(3, powerH + 4)
+    fsr:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
+    if fsr.SetBlendMode then fsr:SetBlendMode("ADD") end
+    fsr:Hide()
+    btn.fsrSpark = fsr
+
+    local crest = HL.CreateBackdropFrame("Frame", nil, content)
+    crest:SetSize(38, 38)
+    crest:SetPoint("RIGHT", btn, "LEFT", -4, 0)
+    crest:EnableMouse(false)
+    local cTex = crest:CreateTexture(nil, "ARTWORK")
+    cTex:SetPoint("TOPLEFT", crest, "TOPLEFT", 3, -3)
+    cTex:SetPoint("BOTTOMRIGHT", crest, "BOTTOMRIGHT", -3, 3)
+    cTex:SetTexture("Interface\\Glues\\CharacterCreate\\UI-CharacterCreate-Classes")
+    crest:Hide()
+    btn.classIconFrame = crest
+    btn.classIconTex = cTex
+    if HL.Theme then
+      HL.Theme:RegisterFrame(crest, "button")
+    end
+  end
+
   if opts.unit == "target" then
+    local gFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    gFS:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 2, 16)
+    gFS:SetTextColor(0.76, 0.78, 0.80, 0.92)
+    gFS:Hide()
+    btn.guildText = gFS
+
+    local dFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    dFS:SetPoint("RIGHT", btn, "LEFT", -6, 0)
+    dFS:SetTextColor(0.86, 0.86, 0.88, 0.95)
+    dFS:Hide()
+    btn.distanceText = dFS
+  end
+
+  if opts.unit == "target" or opts.unit == "focus" then
+    local tFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    tFS:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -2, 3)
+    tFS:SetJustifyH("RIGHT")
+    if tFS.SetShadowOffset then
+      tFS:SetShadowOffset(1, -1)
+      tFS:SetShadowColor(0, 0, 0, 0.95)
+    end
+    tFS:Hide()
+    btn.threatPctText = tFS
+  end
+
+  if opts.unit == "player" or opts.unit == "target" then
     local pips = {}
     for i = 1, 5 do
       local pip = content:CreateTexture(nil, "OVERLAY")
       pip:SetSize(16, 4)
       pip:SetTexture("Interface\\Buttons\\WHITE8x8")
-      pip:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 6 + (i - 1) * 19, 3)
+      if opts.unit == "player" then
+        pip:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 6 + (i - 1) * 19, -3)
+      else
+        pip:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 6 + (i - 1) * 19, 3)
+      end
       pip:Hide()
       pips[i] = pip
     end
@@ -1247,6 +2050,11 @@ local function CreateUnitFrame(opts)
 end
 
 function UnitFrames:RefreshAllStyles()
+  ApplyPlayerLayout()
+  ApplyTargetLayout()
+  ApplyToTLayout()
+  ApplyFocusLayout()
+  ApplyPetLayout()
   for i = 1, #allFramesList do
     local f = allFramesList[i]
     ApplyTextLayout(f)
@@ -1255,6 +2063,7 @@ function UnitFrames:RefreshAllStyles()
       ApplyThemeToUnitFrame(f.bgFrame, HL.Theme:GetTokens())
     end
   end
+  UpdateComboPoints(unitFrames.target)
 end
 
 function UnitFrames:GetUnitFrame(unit)
@@ -1303,8 +2112,8 @@ function UnitFrames:OnEnable()
     width = 224,
     height = 50,
     powerHeight = 11,
-    maxBuffs = 8,
-    maxDebuffs = 8,
+    maxBuffs = 16,
+    maxDebuffs = 16,
     debuffsBelow = true,
   })
   local target = CreateUnitFrame({
@@ -1313,8 +2122,8 @@ function UnitFrames:OnEnable()
     width = 224,
     height = 50,
     powerHeight = 11,
-    maxBuffs = 12,
-    maxDebuffs = 12,
+    maxBuffs = 16,
+    maxDebuffs = 16,
     debuffsBelow = true,
     unitWatchRefresh = true,
   })
@@ -1338,7 +2147,7 @@ function UnitFrames:OnEnable()
   })
 
   local focus = nil
-  if cfg.showFocus and UnitExists then
+  if UnitExists then
     focus = CreateUnitFrame({
       unit = "focus",
       globalName = "HearthlightUF_Focus",
@@ -1346,7 +2155,8 @@ function UnitFrames:OnEnable()
       height = 38,
       powerHeight = 6,
       compact = true,
-      maxDebuffs = 4,
+      maxBuffs = 12,
+      maxDebuffs = 12,
       debuffsBelow = true,
       auraSize = 15,
       unitWatchRefresh = true,
@@ -1495,15 +2305,47 @@ function UnitFrames:OnEnable()
       end
     end)
 
+    HL.Events:Register("UNIT_POWER_UPDATE", "HL_UnitFrames_FSR", function(_, unit)
+      if unit ~= "player" then
+        return
+      end
+      local pType = HL.SafeNumber(UnitPowerType and UnitPowerType("player"))
+      local cur = HL.SafeNumber(UnitPower and UnitPower("player"))
+      if pType == 0 and cur then
+        if lastPlayerMana and cur < lastPlayerMana then
+          TriggerFiveSecondRule()
+        end
+        lastPlayerMana = cur
+      end
+    end)
+
     HL.Events:RegisterThrottle("HL_UF_SlowPoll", 0.20, function()
-      if UnitExists("target") and unitFrames.targettarget then
-        UpdateUnitFrame(unitFrames.targettarget)
+      if UnitExists("target") then
+        if unitFrames.targettarget then
+          UpdateUnitFrame(unitFrames.targettarget)
+        end
+        if unitFrames.target then
+          UpdateTargetMeta(unitFrames.target)
+        end
+      end
+      if UnitExists("focus") and unitFrames.focus then
+        UpdateUnitThreatBadge(unitFrames.focus)
       end
       UpdatePartyRange()
     end)
   end
 
+  ApplyPlayerLayout()
+  ApplyTargetLayout()
+  ApplyToTLayout()
+  ApplyFocusLayout()
+  ApplyPetLayout()
+  lastPlayerMana = HL.SafeNumber(UnitPower and UnitPower("player"))
   UpdateUnitFrame(player)
+end
+
+function UnitFrames:GetFSRState()
+  return fsrActive, fsrMode
 end
 
 function UnitFrames:OnProfileApplied()
