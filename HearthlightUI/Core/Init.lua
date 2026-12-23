@@ -459,6 +459,10 @@ local DEFAULTS_DB = {
     skinDamageMeter = true,
     damageMeterFadeWithHud = false,
     damageMeterScale = 1.0,
+    reworkCharacter = true,
+    reworkTalents = true,
+    reworkSpellbook = true,
+    spellbookShowPassives = true,
   },
   dataBar = {
     enabled = true,
@@ -724,6 +728,7 @@ local function PrintHelp()
   HL.Print("  /hl forecast - Toggle the Weather Forecast HUD card")
   HL.Print("  /hl torch [set|clear] [itemID] - Configure Night Watch Torch override")
   HL.Print("  /hl bags - Toggle unified Hearthlight Bags (if not yielded)")
+  HL.Print("  /hl spellbook - Toggle the two-page Hearthlight Spellbook")
   HL.Print("  /hl test <rain|snow|sandstorm|blight|night|day|dawn|dusk|indoors|submerged|clear> - Simulate atmosphere")
   HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Preview representative HUD data")
   HL.Print("  /hl test biome <biomeId> - Simulate a biome (e.g. lush_forest, alpine_snow, blighted_undead)")
@@ -1035,6 +1040,15 @@ local function HandleSlashCommand(input)
       HL.Weather:ToggleForecastCard()
     else
       HL.Print("Weather module not loaded.")
+    end
+    return
+  end
+
+  if cmd == "spellbook" then
+    if HL.Spellbook and HL.Spellbook.Toggle then
+      HL.Spellbook:Toggle()
+    else
+      HL.Print("Spellbook module not loaded.")
     end
     return
   end

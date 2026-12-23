@@ -465,9 +465,53 @@ local function GetWindowGroup(name)
   return nil
 end
 
+local REWORKED_CHARACTER = {
+  CharacterFrame = true,
+  CharacterFrameInset = true,
+  CharacterFrameInsetRight = true,
+  CharacterFrameTab1 = true,
+  CharacterFrameTab2 = true,
+  CharacterFrameTab3 = true,
+  CharacterFrameTab4 = true,
+  CharacterFrameTab5 = true,
+  PaperDollFrame = true,
+  ReputationFrame = true,
+  SkillFrame = true,
+  HonorFrame = true,
+  TokenFrame = true,
+  ProfessionsFrame = true,
+}
+
+local REWORKED_TALENTS = {
+  PlayerTalentFrame = true,
+  ClassTalentFrame = true,
+  PlayerSpellsFrame = true,
+  TalentFrame = true,
+}
+
+local function IsReworkedFrame(name)
+  local cfg = HL.db and HL.db.skinning
+  if not cfg then
+    return false
+  end
+  if REWORKED_CHARACTER[name] and HL.CharacterPanels ~= nil and cfg.reworkCharacter ~= false then
+    return true
+  end
+  if REWORKED_TALENTS[name] and HL.CharacterPanels ~= nil and cfg.reworkTalents ~= false then
+    return true
+  end
+  if name == "SpellBookFrame" and HL.Spellbook ~= nil and cfg.reworkSpellbook ~= false then
+    return true
+  end
+  return false
+end
+
 local function IsWindowEnabled(name)
   local cfg = HL.db and HL.db.skinning
   if not cfg or cfg.enabled == false then
+    return false
+  end
+  if IsReworkedFrame(name) then
     return false
   end
   if cfg.windows and cfg.windows[name] ~= nil then
@@ -785,6 +829,16 @@ end
 
 function Skinning:UpdateCharacterOverlays()
   local cfg = HL.db and HL.db.skinning
+  if HL.CharacterPanels ~= nil and cfg and cfg.reworkCharacter ~= false then
+    for i = 1, #EQUIP_SLOTS do
+      local slotBtn = rawget(_G, EQUIP_SLOTS[i].name)
+      local existing = slotBtn and equipOverlays[slotBtn]
+      if existing and existing.frame and existing.frame.Hide then
+        existing.frame:Hide()
+      end
+    end
+    return
+  end
   local showIlvl = cfg and cfg.enabled and cfg.charItemLevel ~= false
   local showDur = cfg and cfg.enabled and cfg.charDurability ~= false
   local getLink = rawget(_G, "GetInventoryItemLink")

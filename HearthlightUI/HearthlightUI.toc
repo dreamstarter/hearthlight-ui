@@ -30,6 +30,8 @@ Modules\Cooldowns.lua
 Modules\QoL.lua
 Modules\Compat.lua
 Modules\Skinning.lua
+Modules\CharacterPanels.lua
+Modules\Spellbook.lua
 Modules\DataBar.lua
 Modules\Travel.lua
 Modules\Bags.lua

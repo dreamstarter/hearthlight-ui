@@ -645,6 +645,9 @@ local function BuildSkinningPage(page, idx)
     if HL.Skinning and HL.Skinning.RefreshTheme then
       HL.Skinning:RefreshTheme(HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil)
     end
+    if HL.CharacterPanels and HL.CharacterPanels.RefreshTheme then
+      HL.CharacterPanels:RefreshTheme(HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil)
+    end
   end)
 
   y = CreateCheckbox(page, idx, 14, y, "Movable Blizzard Windows", "Drag top-level Blizzard windows out of combat; positions persist across reloads.", function()
@@ -748,6 +751,52 @@ local function BuildSkinningPage(page, idx)
     HL.db.skinning.damageMeterScale = v
     if HL.Skinning and HL.Skinning.ApplyAll then HL.Skinning:ApplyAll() end
   end)
+
+  y = CreateSectionHeader(page, y - 8, "Reworked Character, Talents & Spellbook")
+  y = CreateCheckbox(page, idx, 14, y, "Rework Character Screen (3-Column Sheet)", "Replaces Blizzard's Character window with an equipment grid, hero preview, and 2-column stats sheet.", function()
+    return not (HL.db.skinning and HL.db.skinning.reworkCharacter == false)
+  end, function(v)
+    HL.db.skinning = HL.db.skinning or {}
+    HL.db.skinning.reworkCharacter = v
+    if HL.CharacterPanels and HL.CharacterPanels.ApplyAll then HL.CharacterPanels:ApplyAll() end
+    if HL.Skinning and HL.Skinning.ApplyAll then HL.Skinning:ApplyAll() end
+  end)
+
+  CreateCheckbox(page, idx, 268, y + 24, "Rework Talent Window", "Strips legacy Blizzard chrome and parchment backgrounds from the talent trees.", function()
+    return not (HL.db.skinning and HL.db.skinning.reworkTalents == false)
+  end, function(v)
+    HL.db.skinning = HL.db.skinning or {}
+    HL.db.skinning.reworkTalents = v
+    if HL.CharacterPanels and HL.CharacterPanels.ApplyAll then HL.CharacterPanels:ApplyAll() end
+    if HL.Skinning and HL.Skinning.ApplyAll then HL.Skinning:ApplyAll() end
+  end)
+
+  y = CreateCheckbox(page, idx, 14, y, "Two-Page Spellbook (Tabs on Top)", "Opens spells in a Hearthlight two-page spread with school tabs across the top (/hl spellbook).", function()
+    return not (HL.db.skinning and HL.db.skinning.reworkSpellbook == false)
+  end, function(v)
+    HL.db.skinning = HL.db.skinning or {}
+    HL.db.skinning.reworkSpellbook = v
+    if HL.Skinning and HL.Skinning.ApplyAll then HL.Skinning:ApplyAll() end
+  end)
+
+  CreateCheckbox(page, idx, 268, y + 24, "Show Passive Spells in Spellbook", "Includes passive abilities and racials alongside active spells.", function()
+    return not (HL.db.skinning and HL.db.skinning.spellbookShowPassives == false)
+  end, function(v)
+    if HL.Spellbook and HL.Spellbook.SetShowPassives then
+      HL.Spellbook:SetShowPassives(v)
+    else
+      HL.db.skinning = HL.db.skinning or {}
+      HL.db.skinning.spellbookShowPassives = v
+    end
+  end)
+
+  local openSbBtn = CreateButton(page, 186, 24, "Open Two-Page Spellbook", function()
+    if HL.Spellbook and HL.Spellbook.Toggle then
+      HL.Spellbook:Toggle()
+    end
+  end)
+  openSbBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 6)
+  y = y - 34
 
   return math.abs(y) + 50
 end
