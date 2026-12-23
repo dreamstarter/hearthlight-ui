@@ -1107,19 +1107,19 @@ function Weather:TriggerForecastAlert(title, subtitle)
   if weatherToast.SetAlpha then weatherToast:SetAlpha(0.01) end
   weatherToast:Show()
   if weatherToast.SetScript then
-    weatherToast:SetScript("OnUpdate", function(self, dt)
-      self._elapsed = (self._elapsed or 0) + (tonumber(dt) or 0)
-      local t = self._elapsed
+    weatherToast:SetScript("OnUpdate", function(frame, dt)
+      frame._elapsed = (frame._elapsed or 0) + (tonumber(dt) or 0)
+      local t = frame._elapsed
       if t < 0.35 then
-        self:SetAlpha(ClampNum(t / 0.35, 0, 1))
+        frame:SetAlpha(ClampNum(t / 0.35, 0, 1))
       elseif t < 3.85 then
-        self:SetAlpha(1)
+        frame:SetAlpha(1)
       elseif t < 4.85 then
-        self:SetAlpha(ClampNum(1 - ((t - 3.85) / 1.0), 0, 1))
+        frame:SetAlpha(ClampNum(1 - ((t - 3.85) / 1.0), 0, 1))
       else
-        self:SetAlpha(0)
-        self:Hide()
-        self:SetScript("OnUpdate", nil)
+        frame:SetAlpha(0)
+        frame:Hide()
+        frame:SetScript("OnUpdate", nil)
       end
     end)
   end

@@ -312,9 +312,9 @@ function RaidFrames:HandleClickCastSlash(slot, spell)
   local spec = slot and CLICK_SLOTS[slot]
   if not spec then
     HL.Print("Usage: /hl clickcast <shiftleft|ctrlleft|altleft|right|shiftright|middle|clear> [SpellName]")
-    for k, spec in pairs(CLICK_SLOTS) do
+    for k, slotSpec in pairs(CLICK_SLOTS) do
       local cur = HL.charDB.clickCast[k]
-      HL.Print(string.format("  %s (%s): %s", k, spec.label, cur or "default"))
+      HL.Print(string.format("  %s (%s): %s", k, slotSpec.label, cur or "default"))
     end
     return
   end

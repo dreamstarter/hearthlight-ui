@@ -1697,7 +1697,7 @@ function Bags:ToggleCategory(catId)
   if type(HL.db.bags.collapsed) ~= "table" then
     HL.db.bags.collapsed = { empty = true }
   end
-  local nextVal = not (HL.db.bags.collapsed[catId] == true)
+  local nextVal = (HL.db.bags.collapsed[catId] ~= true)
   HL.db.bags.collapsed[catId] = nextVal
   self:Refresh()
   return nextVal

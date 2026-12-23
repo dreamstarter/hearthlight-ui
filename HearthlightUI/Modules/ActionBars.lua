@@ -291,7 +291,6 @@ local hoveredBindCmd = nil
 local scanElapsed = 0
 local previewActive = false
 local previewFrame = nil
-local previewSlots = {}
 
 local function ApplyTextShadow(fs)
   if fs and fs.SetShadowOffset then
@@ -338,7 +337,6 @@ local function EnsurePreviewFrame()
     if HL.Theme and HL.Theme.RegisterFrame then
       HL.Theme:RegisterFrame(slot, "button")
     end
-    previewSlots[i] = slot
   end
 
   if HL.Theme and HL.Theme.RegisterFrame then
@@ -733,21 +731,6 @@ local function StyleStatusTrackingBar(bar)
     end
   elseif entry.overlay.Show then
     entry.overlay:Show()
-  end
-end
-
-local function StyleContainerChildren(container)
-  if not container or IsForbiddenSafe(container) then
-    return
-  end
-  if container.GetChildren then
-    local children = { container:GetChildren() }
-    for i = 1, #children do
-      local child = children[i]
-      if child and not IsForbiddenSafe(child) and (child.StatusBar or child.SetStatusBarTexture) then
-        StyleStatusTrackingBar(child)
-      end
-    end
   end
 end
 

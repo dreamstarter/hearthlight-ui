@@ -5,7 +5,6 @@ local World = HL:RegisterModule("World", {})
 local BANNER_WIDTH = 420
 local BANNER_HEIGHT = 84
 local FADE_IN_TIME = 0.45
-local HOLD_TIME = 2.60
 local FADE_OUT_TIME = 0.95
 local BANNER_COOLDOWN = 1.5
 

@@ -4,7 +4,6 @@ local Spellbook = HL:RegisterModule("Spellbook", {})
 
 local BOOK_W, BOOK_H = 780, 520
 local TOP_BAR_H = 38
-local FOOTER_H = 34
 local PAGE_W, PAGE_H = 366, 424
 local SPELLS_PER_PAGE = 7
 local SPELLS_PER_SPREAD = SPELLS_PER_PAGE * 2
@@ -18,7 +17,6 @@ local currentSpread = 1
 local searchQuery = ""
 local hookedTargets = setmetatable({}, { __mode = "k" })
 local hookedGlobalNames = {}
-local cachedSkillLines = {}
 local cachedEntries = {}
 
 local DEFAULT_BG = { 0.09, 0.08, 0.07, 0.96 }
@@ -234,7 +232,6 @@ end
 
 function Spellbook:ReadSpellsForTab(tabIndex, query, includePassives)
   local lines = self:ReadSkillLines()
-  cachedSkillLines = lines
   local q = string.lower(tostring(query or ""))
   local showPassive = (includePassives ~= false)
   local results = {}
@@ -719,7 +716,6 @@ function Spellbook:Refresh()
   local f = EnsureBookFrame()
   local c = ResolveThemeColors()
   local lines = self:ReadSkillLines()
-  cachedSkillLines = lines
   if activeTabIndex < 1 or activeTabIndex > math.max(1, #lines) then
     activeTabIndex = 1
   end

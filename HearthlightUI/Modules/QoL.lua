@@ -866,9 +866,11 @@ local function HandleMerchantShow()
               end
             else
               local getItemInfo = rawget(_G, "GetItemInfo")
-              local iOk, _, _, _, _, _, _, _, _, _, _, sp = getItemInfo and pcall(getItemInfo, info.itemID)
-              if iOk then
-                sellPrice = HL.SafeNumber(sp)
+              if type(getItemInfo) == "function" then
+                local iOk, _, _, _, _, _, _, _, _, _, _, sp = pcall(getItemInfo, info.itemID)
+                if iOk then
+                  sellPrice = HL.SafeNumber(sp)
+                end
               end
             end
             local used = pcall(_G.C_Container.UseContainerItem, bag, slot)

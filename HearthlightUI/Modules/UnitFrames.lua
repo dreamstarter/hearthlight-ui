@@ -178,19 +178,12 @@ local function GetUnitHealthColor(unit)
     return 0.45, 0.45, 0.48
   end
   if UnitIsPlayer and UnitIsPlayer(unit) then
-    if cfg then
-      if (unit == "player" and cfg.playerClassColor == false)
-        or (unit == "target" and cfg.targetClassColor == false)
-        or (unit == "focus" and cfg.focusClassColor == false) then
-        -- fall through to reaction color
-      elseif UnitClass and _G.RAID_CLASS_COLORS then
-        local _, classToken = UnitClass(unit)
-        local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
-        if cc then
-          return cc.r, cc.g, cc.b
-        end
-      end
-    elseif UnitClass and _G.RAID_CLASS_COLORS then
+    local allowClassColor = not (cfg and (
+      (unit == "player" and cfg.playerClassColor == false)
+      or (unit == "target" and cfg.targetClassColor == false)
+      or (unit == "focus" and cfg.focusClassColor == false)
+    ))
+    if allowClassColor and UnitClass and _G.RAID_CLASS_COLORS then
       local _, classToken = UnitClass(unit)
       local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
       if cc then
@@ -1012,6 +1005,7 @@ local function UpdateUnitFrame(frame)
           frame.nameText:SetText(string.format("[%d%s] %s", preview.level, tag, preview.name))
         end
       end
+      local cfg = HL.db and HL.db.unitFrames
       if frame.hpText then
         frame.hpText:SetText(FormatHealthText(preview.hp, preview.maxHp, frame.compact, cfg and cfg.hpTextFormat))
       end
@@ -1021,7 +1015,6 @@ local function UpdateUnitFrame(frame)
       if frame.trailTex then
         frame.trailTex:Hide()
       end
-      local cfg = HL.db and HL.db.unitFrames
       ApplyPreviewAuras(frame)
       if frame.raidGroupText and unit == "player" then
         if cfg and cfg.showRaidGroupBadge then
