@@ -33,7 +33,7 @@ jobs:
         run: python .tools/tests/test_guardrails.py
 
       - name: Run unit tests
-        run: busted --lua=lua5.1 --output=plainTerminal tests
+        run: busted --lua=lua --output=plainTerminal tests
 
       - name: Packager dry-run
         uses: BigWigsMods/packager@v2
