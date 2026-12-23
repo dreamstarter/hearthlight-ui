@@ -35,6 +35,7 @@ local DEFAULT_CFG = {
   qualityBorder = true,
   showJunkCoin = true,
   highlightNewItems = true,
+  showRecentCategory = true,
   showSellJunk = true,
   showEmptySlots = true,
   showFilterBar = false,
@@ -42,6 +43,7 @@ local DEFAULT_CFG = {
 }
 
 local MACRO_CATEGORIES = {
+  { id = "recent", label = "Recent", color = { 0.98, 0.84, 0.36 } },
   { id = "equipment", label = "Equipment", color = { 0.56, 0.78, 0.96 } },
   { id = "consumable", label = "Consumables", color = { 0.44, 0.86, 0.54 } },
   { id = "quest", label = "Quest Items", color = { 0.96, 0.82, 0.34 } },
@@ -89,6 +91,9 @@ local state = {
   blizzBagsHooked = false,
   tooltipHooked = false,
   justOpenedTick = nil,
+  baselineCaptured = false,
+  knownItems = {},
+  recentItems = {},
 }
 
 local bankSkin = {
@@ -428,6 +433,7 @@ local function ScanBags(includeEmpty)
 
   local items = {}
   local emptySlots = {}
+  local seenSlots = {}
   local lastBag = GetPlayerBagMax()
   for bag = 0, lastBag do
     local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
@@ -435,18 +441,30 @@ local function ScanBags(includeEmpty)
     for slot = 1, numSlots do
       local info = GetContainerInfo(bag, slot)
       if info and info.itemID then
+        local slotKey = tostring(bag) .. ":" .. tostring(slot)
+        seenSlots[slotKey] = info.itemID
+        if state.baselineCaptured and state.knownItems[slotKey] ~= info.itemID then
+          state.recentItems[slotKey] = info.itemID
+        elseif state.recentItems[slotKey] ~= nil and state.recentItems[slotKey] ~= info.itemID then
+          state.recentItems[slotKey] = nil
+        end
         local name, quality, itemLevel, itemType, itemSubType = GetItemDetails(info.itemID)
         name = (type(name) == "string" and not HL.IsSecret(name)) and name or ("Item " .. tostring(info.itemID))
         quality = HL.SafeNumber(quality) or HL.SafeNumber(info.quality) or 0
         itemLevel = HL.SafeNumber(itemLevel) or HL.SafeNumber(info.itemLevel) or 0
         local isQuest = IsContainerQuestItem(bag, slot)
-        local catId = ClassifyMacroCategory(itemType, itemSubType, quality, isQuest)
+        local isNew = IsNewBagItem(bag, slot)
+        local isRecent = isNew or (state.recentItems[slotKey] == info.itemID)
+        local baseCatId = ClassifyMacroCategory(itemType, itemSubType, quality, isQuest)
+        local baseCatDef = CATEGORY_BY_ID[baseCatId] or CATEGORY_BY_ID.other
+        local catId = (cfg.showRecentCategory ~= false and isRecent) and "recent" or baseCatId
         local catDef = CATEGORY_BY_ID[catId] or CATEGORY_BY_ID.other
         local subCat = tostring(itemSubType or itemType or "")
-        local matchesFilter = MatchesFilterPill(activeFilter, catId)
+        local matchesFilter = MatchesFilterPill(activeFilter, baseCatId)
         local matchesSearch = (query == "")
           or string.find(string.lower(name), query, 1, true)
           or string.find(string.lower(catDef.label), query, 1, true)
+          or string.find(string.lower(baseCatDef.label), query, 1, true)
           or string.find(string.lower(subCat), query, 1, true)
         if matchesFilter and matchesSearch then
           items[#items + 1] = {
@@ -460,11 +478,12 @@ local function ScanBags(includeEmpty)
             categoryId = catId,
             category = catDef.label,
             subCategory = subCat,
-            bucket = catId,
-            isQuestItem = isQuest or catId == "quest",
+            bucket = baseCatId,
+            isQuestItem = isQuest or baseCatId == "quest",
             hasNoValue = (info.hasNoValue == true),
             isLocked = (info.isLocked == true),
-            isNew = IsNewBagItem(bag, slot),
+            isNew = isNew,
+            isRecent = isRecent,
             stackCount = HL.SafeNumber(info.stackCount) or 1,
             icon = info.iconFileID or ResolveItemIcon(info.itemID),
           }
@@ -474,6 +493,13 @@ local function ScanBags(includeEmpty)
       end
     end
   end
+  for k in pairs(state.recentItems) do
+    if seenSlots[k] ~= state.recentItems[k] then
+      state.recentItems[k] = nil
+    end
+  end
+  state.knownItems = seenSlots
+  state.baselineCaptured = true
   SortItems(items, cfg)
   return items, emptySlots
 end
@@ -1234,12 +1260,16 @@ local function EnsureSlotButton(index)
         end
         if tooltip.Show then tooltip:Show() end
       end
-      if self.item.isNew then
-        local cNew = rawget(_G, "C_NewItems")
-        if type(cNew) == "table" and type(cNew.RemoveNewItem) == "function" then
-          pcall(cNew.RemoveNewItem, self.item.bag, self.item.slot)
+      if self.item.isNew or self.item.isRecent then
+        if self.item.isNew then
+          local cNew = rawget(_G, "C_NewItems")
+          if type(cNew) == "table" and type(cNew.RemoveNewItem) == "function" then
+            pcall(cNew.RemoveNewItem, self.item.bag, self.item.slot)
+          end
+          self.item.isNew = false
         end
-        self.item.isNew = false
+        state.recentItems[tostring(self.item.bag) .. ":" .. tostring(self.item.slot)] = nil
+        self.item.isRecent = false
         if self.newGlow then self.newGlow:SetShown(false) end
       end
       local showSell = rawget(_G, "ShowContainerSellCursor")
@@ -1815,6 +1845,11 @@ function Bags:GetBagBarButton()
   return state.frame and state.frame.bagBarBtn or nil
 end
 
+function Bags:ClearRecent()
+  state.recentItems = {}
+  self:Refresh()
+end
+
 function Bags:ResetDefaults()
   HL.db = HL.db or {}
   HL.db.bags = {}
@@ -1829,6 +1864,7 @@ function Bags:ResetDefaults()
   HL.charDB.bags.search = ""
   HL.charDB.bags.categoryFilter = "all"
   state.scrollOffset = 0
+  state.recentItems = {}
   self:SetBagBarVisible(DEFAULT_CFG.showBagBar)
   self:Refresh()
 end

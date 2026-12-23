@@ -525,6 +525,7 @@ local function BuildBagsPage(page, idx)
     { k = "qualityBorder", label = "Quality-colored slot borders", def = true },
     { k = "showJunkCoin", label = "Coin icon on sellable junk", def = true },
     { k = "highlightNewItems", label = "Glow on new items", def = true },
+    { k = "showRecentCategory", label = "Show Recent items category", def = true },
     { k = "showSellJunk", label = "Sell junk button at vendors", def = true },
     { k = "showEmptySlots", label = "Collapsible empty slots", def = true },
     { k = "showFilterBar", label = "Show quick filter pills", def = false },

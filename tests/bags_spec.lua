@@ -842,4 +842,57 @@ describe("Bags", function()
     assert.is_true(bp:IsShown())
     CleanupGlobals()
   end)
+
+  it("tracks newly acquired items in a toggleable Recent category while preserving equipment iLvl", function()
+    HL.db = { bags = { showRecentCategory = true } }
+    local slotItems = {
+      [1] = { itemID = 100, iconFileID = 1, quality = 2, itemLevel = 30, stackCount = 1 },
+    }
+    _G.C_Container = {
+      GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
+      GetContainerItemInfo = function(_, slot) return slotItems[slot] end,
+    }
+    _G.C_Item = {
+      GetItemInfo = function(itemID)
+        if itemID == 100 then
+          return "Old Boots", nil, 2, 30, nil, "Armor", "Mail"
+        end
+        return "Fresh Sword", nil, 3, 55, nil, "Weapon", "Sword"
+      end,
+    }
+
+    Bags:OnInitialize()
+    Bags:Refresh()
+    -- Baseline item must NOT appear in Recent
+    assert.are.equal("Equipment (1)", Bags:GetCategoryHeaders()[1])
+
+    -- Acquire a new item in slot 2
+    slotItems[2] = { itemID = 200, iconFileID = 2, quality = 3, itemLevel = 55, stackCount = 1 }
+    Bags:Refresh()
+    local headers = Bags:GetCategoryHeaders()
+    assert.are.equal("Recent (1)", headers[1])
+    assert.are.equal("Equipment (1)", headers[2])
+    local slots = Bags:GetSlotButtons()
+    assert.are.equal("Fresh Sword", slots[1].item.name)
+    assert.are.equal("equipment", slots[1].item.bucket)
+    assert.are.equal("55", slots[1].levelText:GetText())
+
+    -- Disabling showRecentCategory moves Fresh Sword back into Equipment
+    HL.db.bags.showRecentCategory = false
+    Bags:Refresh()
+    assert.are.equal("Equipment (2)", Bags:GetCategoryHeaders()[1])
+
+    -- Re-enabling shows Recent again; ClearRecent graduates it out
+    HL.db.bags.showRecentCategory = true
+    Bags:Refresh()
+    assert.are.equal("Recent (1)", Bags:GetCategoryHeaders()[1])
+    Bags:ClearRecent()
+    assert.are.equal("Equipment (2)", Bags:GetCategoryHeaders()[1])
+
+    -- ResetDefaults restores showRecentCategory = true
+    HL.db.bags.showRecentCategory = false
+    Bags:ResetDefaults()
+    assert.is_true(HL.db.bags.showRecentCategory)
+    CleanupGlobals()
+  end)
 end)

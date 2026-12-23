@@ -498,6 +498,7 @@ local DEFAULTS_DB = {
     qualityBorder = true,
     showJunkCoin = true,
     highlightNewItems = true,
+    showRecentCategory = true,
     showSellJunk = true,
     showEmptySlots = true,
     showFilterBar = false,
