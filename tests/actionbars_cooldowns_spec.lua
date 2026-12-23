@@ -87,8 +87,8 @@ describe("ActionBars and Cooldowns preview", function()
     local ActionBars = HL.ActionBars
     ActionBars:RefreshStyles()
 
-    assert.is_not_nil(ActionBars:GetStyledHudChrome(xpBar))
-    assert.is_nil(ActionBars:GetStyledHudChrome(forbiddenBar))
+    assert.are.equal(0, xpBar:GetAlpha())
+    assert.are.equal(1, forbiddenBar:GetAlpha())
     assert.is_not_nil(ActionBars:GetStyledHudChrome(microContainer))
     assert.is_not_nil(ActionBars:GetStyledHudChrome(charBtn))
     assert.is_not_nil(ActionBars:GetStyledHudChrome(bagsBar))
@@ -99,8 +99,105 @@ describe("ActionBars and Cooldowns preview", function()
 
     HL.db.actionBars.skinHudBars = false
     ActionBars:RefreshStyles()
-    assert.is_false(ActionBars:GetStyledHudChrome(xpBar).chrome:IsShown())
+    assert.are.equal(1, xpBar:GetAlpha())
     assert.is_false(ActionBars:GetStyledHudChrome(charBtn).overlay:IsShown())
+  end)
+
+  it("renders custom Hearthlight XP & Reputation bars with rested color, ticks, text modes, standing colors, and stacking", function()
+    local blizzXp = wow.frame()
+    _G.MainMenuExpBar = blizzXp
+    _G.UnitXP = function() return 4500 end
+    _G.UnitXPMax = function() return 10000 end
+    _G.GetXPExhaustion = function() return 2000 end
+    _G.UnitLevel = function() return 54 end
+    _G.GetMaxPlayerLevel = function() return 60 end
+    _G.C_Reputation = {
+      GetWatchedFactionData = function()
+        return {
+          name = "Timbermaw Hold",
+          reaction = 5, -- Friendly (green)
+          currentReactionThreshold = 3000,
+          nextReactionThreshold = 9000,
+          currentStanding = 4500,
+        }
+      end,
+    }
+
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetStatusBarColor = function(self, r, g, b, a) self._barColor = { r, g, b, a } end
+      f.GetStatusBarColor = function(self) return unpack(self._barColor or {}) end
+      f.SetValue = function(self, v) self._value = v end
+      f.GetValue = function(self) return self._value end
+      return f
+    end
+
+    HL.db.actionBars.skinHudBars = true
+    HL.db.actionBars.xpRepWidth = 500
+    HL.db.actionBars.xpRepHeight = 12
+    HL.db.actionBars.xpRepTextMode = "always"
+    HL.db.actionBars.xpRepTicks = true
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:UpdateXpRepBars()
+
+    local ui = ActionBars:GetXpRepUI()
+    assert.is_not_nil(ui.container)
+    assert.is_true(ui.container:IsShown())
+    assert.are.equal(0, blizzXp:GetAlpha())
+    assert.are.equal(500, ui.container:GetWidth())
+    assert.are.equal(27, ui.container:GetHeight()) -- 12 + 12 + 3px gap
+    assert.is_true(ui.xpBar:IsShown())
+    assert.is_true(ui.repBar:IsShown())
+    assert.are.equal(4500, ui.xpBar.fillBar:GetValue())
+    assert.are.equal(6500, ui.xpBar.restedBar:GetValue())
+    local xr, xg, xb = ui.xpBar.fillBar:GetStatusBarColor()
+    assert.are.equal(0.50, xr) -- Rested luminous violet-blue
+    assert.are.equal(0.28, xg)
+    assert.are.equal(0.94, xb)
+    assert.is_true(ui.xpBar.label:IsShown())
+    assert.is_true(string.find(ui.xpBar.label:GetText(), "45%%", 1) ~= nil)
+    assert.is_true(ui.xpBar.ticks[1]:IsShown())
+    assert.are.equal(1500, ui.repBar.fillBar:GetValue())
+    local rr, rg, rb = ui.repBar.fillBar:GetStatusBarColor()
+    assert.are.equal(0.18, rr) -- Friendly emerald green
+    assert.are.equal(0.76, rg)
+    assert.are.equal(0.34, rb)
+    assert.is_true(ui.repBar.label:IsShown())
+    assert.is_true(string.find(ui.repBar.label:GetText(), "Timbermaw Hold", 1, true) ~= nil)
+
+    -- Hover-only hides text until mouseover; disable ticks
+    HL.db.actionBars.xpRepTextMode = "hover"
+    HL.db.actionBars.xpRepTicks = false
+    ActionBars:UpdateXpRepBars()
+    assert.is_false(ui.xpBar.label:IsShown())
+    assert.is_false(ui.xpBar.ticks[1]:IsShown())
+    ui.xpBar:GetScript("OnEnter")(ui.xpBar)
+    assert.is_true(ui.xpBar.label:IsShown())
+    ui.xpBar:GetScript("OnLeave")(ui.xpBar)
+    assert.is_false(ui.xpBar.label:IsShown())
+
+    -- Max level hides XP bar, collapses container to single Rep bar height
+    _G.UnitLevel = function() return 60 end
+    _G.C_Reputation = nil
+    _G.GetWatchedFactionInfo = function() return "Argent Dawn", 7, 21000, 42000, 31500 end
+    HL.db.actionBars.xpRepWidth = 420
+    HL.db.actionBars.xpRepHeight = 14
+    ActionBars:ApplyXpRepDimensions()
+    assert.is_false(ui.xpBar:IsShown())
+    assert.is_true(ui.repBar:IsShown())
+    assert.are.equal(420, ui.container:GetWidth())
+    assert.are.equal(14, ui.container:GetHeight())
+    assert.are.equal(10500, ui.repBar.fillBar:GetValue())
+
+    -- Disable skinHudBars restores Blizzard XP bar and hides custom container
+    HL.db.actionBars.skinHudBars = false
+    ActionBars:UpdateXpRepBars()
+    assert.is_false(ui.container:IsShown())
+    assert.are.equal(1, blizzXp:GetAlpha())
   end)
 
   it("resizes XP/Rep bars safely, clamps dimensions, skips forbidden frames, and defers in combat", function()
@@ -135,6 +232,7 @@ describe("ActionBars and Cooldowns preview", function()
       fn()
     end
 
+    HL.db.actionBars.skinHudBars = false
     HL.db.actionBars.xpRepWidth = 640
     HL.db.actionBars.xpRepHeight = 18
 

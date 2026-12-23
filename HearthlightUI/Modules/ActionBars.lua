@@ -20,7 +20,32 @@ local XP_REP_MAX_WIDTH = 1000
 local XP_REP_DEFAULT_WIDTH = 560
 local XP_REP_MIN_HEIGHT = 6
 local XP_REP_MAX_HEIGHT = 32
-local XP_REP_DEFAULT_HEIGHT = 14
+local XP_REP_DEFAULT_HEIGHT = 10
+local XP_REP_GAP = 3
+
+local STANDING_NAMES = {
+  "Hated",
+  "Hostile",
+  "Unfriendly",
+  "Neutral",
+  "Friendly",
+  "Honored",
+  "Revered",
+  "Exalted",
+}
+
+local STANDING_COLORS = {
+  { 0.80, 0.16, 0.16 },
+  { 0.86, 0.24, 0.18 },
+  { 0.90, 0.48, 0.16 },
+  { 0.88, 0.72, 0.22 },
+  { 0.18, 0.76, 0.34 },
+  { 0.16, 0.74, 0.62 },
+  { 0.22, 0.56, 0.92 },
+  { 0.94, 0.76, 0.24 },
+}
+
+local xpRepUI = {}
 
 local VALID_BUTTON_SHAPES = {
   square = true,
@@ -516,7 +541,7 @@ local function RegisterActionBarFaders()
     registeredBars.bagBar = _G.BagsBar
     HL.Fader:Register("bagBar", _G.BagsBar, { defaultFade = fadeMicro })
   end
-  local xpRepContainer = _G.StatusTrackingBarManager or _G.MainStatusTrackingBarContainer or _G.MainMenuExpBar
+  local xpRepContainer = xpRepUI.container or _G.StatusTrackingBarManager or _G.MainStatusTrackingBarContainer or _G.MainMenuExpBar
   if xpRepContainer then
     registeredBars.xpRepBar = xpRepContainer
     HL.Fader:Register("xpRepBar", xpRepContainer, { defaultFade = fadeBars })
@@ -720,6 +745,457 @@ local function StyleContainerChildren(container)
   end
 end
 
+local function IsSecretSafe(val)
+  if HL.IsSecret then
+    return HL.IsSecret(val)
+  end
+  return false
+end
+
+local function SetBlizzardXpRepHidden(hidden)
+  local alpha = hidden and 0 or 1
+  local mouse = not hidden
+  local deferred = {}
+
+  local function ApplyOne(frame)
+    if not frame or IsForbiddenSafe(frame) then
+      return
+    end
+    if frame.SetAlpha then
+      pcall(frame.SetAlpha, frame, alpha)
+    end
+    if frame.EnableMouse then
+      deferred[#deferred + 1] = frame
+    end
+  end
+
+  ApplyOne(_G.StatusTrackingBarManager)
+  ApplyOne(_G.MainStatusTrackingBarContainer)
+  ApplyOne(_G.SecondaryStatusTrackingBarContainer)
+  ApplyOne(_G.MainMenuExpBar)
+  ApplyOne(_G.ReputationWatchBar)
+
+  if #deferred > 0 then
+    RunCombatSafe("ActionBars_BlizzXpRep", function()
+      for i = 1, #deferred do
+        local f = deferred[i]
+        if f and not IsForbiddenSafe(f) and f.EnableMouse then
+          pcall(f.EnableMouse, f, mouse)
+        end
+      end
+    end)
+  end
+end
+
+local function FormatCompactNum(n)
+  if n >= 1000000 then
+    return string.format("%.2fM", n / 1000000)
+  elseif n >= 1000 then
+    return string.format("%.1fK", n / 1000)
+  end
+  return tostring(math.floor(n + 0.5))
+end
+
+local function ReadXPData()
+  if not _G.UnitXP or not _G.UnitXPMax then
+    return nil
+  end
+  if _G.IsXPUserDisabled then
+    local okD, dis = pcall(_G.IsXPUserDisabled)
+    if okD and dis == true then
+      return nil
+    end
+  end
+  local level = nil
+  if _G.UnitLevel then
+    local okL, rawL = pcall(_G.UnitLevel, "player")
+    if okL then level = SafeDimValue(rawL) end
+  end
+  local maxLevel = _G.MAX_PLAYER_LEVEL
+  if _G.GetMaxPlayerLevel then
+    local okML, rawML = pcall(_G.GetMaxPlayerLevel)
+    if okML then
+      local ml = SafeDimValue(rawML)
+      if ml and ml > 0 then maxLevel = ml end
+    end
+  end
+  if level and type(maxLevel) == "number" and level >= maxLevel then
+    return nil
+  end
+
+  local okC, rawCur = pcall(_G.UnitXP, "player")
+  local okM, rawMax = pcall(_G.UnitXPMax, "player")
+  local cur = okC and SafeDimValue(rawCur) or nil
+  local max = okM and SafeDimValue(rawMax) or nil
+  if not cur or not max or max <= 0 then
+    return nil
+  end
+
+  local rested = 0
+  if _G.GetXPExhaustion then
+    local okE, rawE = pcall(_G.GetXPExhaustion)
+    if okE then
+      rested = SafeDimValue(rawE) or 0
+    end
+  end
+  if rested < 0 then rested = 0 end
+  local pct = math.floor(((cur / max) * 100) + 0.5)
+  local restedPct = math.floor(((rested / max) * 100) + 0.5)
+  return {
+    cur = cur,
+    max = max,
+    rested = rested,
+    pct = pct,
+    restedPct = restedPct,
+    level = level,
+  }
+end
+
+local function ReadRepData()
+  if _G.C_Reputation and type(_G.C_Reputation.GetWatchedFactionData) == "function" then
+    local ok, data = pcall(_G.C_Reputation.GetWatchedFactionData)
+    if ok and type(data) == "table" and type(data.name) == "string" and data.name ~= "" and not IsSecretSafe(data.name) then
+      local minV = SafeDimValue(data.currentReactionThreshold) or 0
+      local maxV = SafeDimValue(data.nextReactionThreshold) or 0
+      local curV = SafeDimValue(data.currentStanding) or 0
+      local span = maxV - minV
+      if span <= 0 then span = 1 end
+      local cur = curV - minV
+      if cur < 0 then cur = 0 elseif cur > span then cur = span end
+      local standing = SafeDimValue(data.reaction) or 4
+      return {
+        name = data.name,
+        standing = standing,
+        cur = cur,
+        max = span,
+        pct = math.floor(((cur / span) * 100) + 0.5),
+      }
+    end
+  end
+  if _G.GetWatchedFactionInfo then
+    local ok, name, standing, barMin, barMax, barValue = pcall(_G.GetWatchedFactionInfo)
+    if ok and type(name) == "string" and name ~= "" and not IsSecretSafe(name) then
+      local minV = SafeDimValue(barMin) or 0
+      local maxV = SafeDimValue(barMax) or 0
+      local curV = SafeDimValue(barValue) or 0
+      local span = maxV - minV
+      if span <= 0 then span = 1 end
+      local cur = curV - minV
+      if cur < 0 then cur = 0 elseif cur > span then cur = span end
+      return {
+        name = name,
+        standing = SafeDimValue(standing) or 4,
+        cur = cur,
+        max = span,
+        pct = math.floor(((cur / span) * 100) + 0.5),
+      }
+    end
+  end
+  return nil
+end
+
+local function RefreshXpRepText(barFrame, textStr, isHovered)
+  if not barFrame or not barFrame.label then
+    return
+  end
+  local cfg = HL.db and HL.db.actionBars
+  local mode = (cfg and cfg.xpRepTextMode) or "hover"
+  if mode == "hidden" or not textStr or textStr == "" then
+    barFrame.label:Hide()
+  elseif mode == "always" or isHovered then
+    barFrame.label:SetText(textStr)
+    barFrame.label:Show()
+  else
+    barFrame.label:Hide()
+  end
+end
+
+local function ApplyBarEdgeTheme(edges, tokens)
+  if not edges then
+    return
+  end
+  local isFantasy = tokens and tokens.style == "fantasy"
+  local c = (isFantasy and tokens.border) or { 0.05, 0.05, 0.07 }
+  local thickness = isFantasy and 2 or 1
+  local alpha = isFantasy and 0.92 or 0.95
+  if edges[1] and edges[1].SetHeight then edges[1]:SetHeight(thickness) end
+  if edges[2] and edges[2].SetHeight then edges[2]:SetHeight(thickness) end
+  if edges[3] and edges[3].SetWidth then edges[3]:SetWidth(thickness) end
+  if edges[4] and edges[4].SetWidth then edges[4]:SetWidth(thickness) end
+  for i = 1, 4 do
+    if edges[i] and edges[i].SetVertexColor then
+      edges[i]:SetVertexColor(c[1], c[2], c[3], alpha)
+    end
+  end
+end
+
+local function CreateCustomBar(name, parent, withRestedAndTicks)
+  local bar = CreateFrame("Frame", name, parent)
+  bar:SetSize(480, 10)
+  bar:EnableMouse(true)
+
+  local bg = bar:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints(bar)
+  bg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  bg:SetVertexColor(0.04, 0.04, 0.06, 0.88)
+  bar.bg = bg
+
+  if withRestedAndTicks then
+    local rested = CreateFrame("StatusBar", nil, bar)
+    rested:SetAllPoints(bar)
+    rested:SetMinMaxValues(0, 1)
+    rested:SetValue(0)
+    rested:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+    rested:SetStatusBarColor(0.22, 0.62, 0.96, 0.45)
+    if rested.SetFrameLevel then
+      rested:SetFrameLevel((bar:GetFrameLevel() or 2) + 1)
+    end
+    bar.restedBar = rested
+  end
+
+  local fill = CreateFrame("StatusBar", nil, bar)
+  fill:SetAllPoints(bar)
+  fill:SetMinMaxValues(0, 1)
+  fill:SetValue(0)
+  fill:SetStatusBarTexture((HL.Theme and HL.Theme.GetBarTexture and HL.Theme:GetBarTexture()) or "Interface\\TargetingFrame\\UI-StatusBar")
+  if fill.SetFrameLevel then
+    fill:SetFrameLevel((bar:GetFrameLevel() or 2) + 2)
+  end
+  bar.fillBar = fill
+
+  local sheen = fill:CreateTexture(nil, "OVERLAY")
+  sheen:SetHeight(1)
+  sheen:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+  sheen:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+  sheen:SetTexture("Interface\\Buttons\\WHITE8x8")
+  sheen:SetVertexColor(1, 1, 1, 0.18)
+  bar.sheen = sheen
+
+  if withRestedAndTicks then
+    local ticks = {}
+    for i = 1, 9 do
+      local t = fill:CreateTexture(nil, "OVERLAY")
+      t:SetWidth(1)
+      t:SetTexture("Interface\\Buttons\\WHITE8x8")
+      t:SetVertexColor(0, 0, 0, 0.30)
+      ticks[i] = t
+    end
+    bar.ticks = ticks
+  end
+
+  local ov, edges = CreateEdgeBorderOverlay(bar)
+  bar.borderOverlay = ov
+  bar.edges = edges
+  ApplyBarEdgeTheme(edges, HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil)
+
+  local label = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  label:SetPoint("CENTER", ov, "CENTER", 0, 0)
+  if label.SetWordWrap then label:SetWordWrap(false) end
+  ApplyTextShadow(label)
+  label:Hide()
+  bar.label = label
+
+  if HL.Theme and HL.Theme.RegisterFrame then
+    ov._hlCustomChrome = true
+    HL.Theme:RegisterFrame(ov, "bar", function(_, tokens)
+      ApplyBarEdgeTheme(edges, tokens)
+      if fill.SetStatusBarTexture and HL.Theme.GetBarTexture then
+        pcall(fill.SetStatusBarTexture, fill, HL.Theme:GetBarTexture())
+      end
+    end)
+  end
+
+  return bar
+end
+
+local function EnsureXpRepBars()
+  if xpRepUI.container then
+    return xpRepUI.container
+  end
+
+  local container = CreateFrame("Frame", "HearthlightXpRepContainer", _G.UIParent)
+  container:SetSize(480, 10)
+  container:SetPoint("BOTTOM", _G.UIParent, "BOTTOM", 0, 8)
+  container:SetFrameStrata("LOW")
+  container:SetFrameLevel(3)
+  container:EnableMouse(false)
+
+  local xpBar = CreateCustomBar("HearthlightXPBar", container, true)
+  local repBar = CreateCustomBar("HearthlightRepBar", container, false)
+
+  xpBar:SetScript("OnEnter", function(self)
+    xpRepUI.xpHovered = true
+    RefreshXpRepText(self, xpRepUI.lastXpText, true)
+    if HL.Fader and HL.Fader.AdjustHover then
+      HL.Fader:AdjustHover("xpRepBar", 1)
+    end
+    local d = xpRepUI.lastXpData
+    if _G.GameTooltip and d then
+      _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      _G.GameTooltip:AddLine("Experience" .. (d.level and (" (Level " .. tostring(d.level) .. ")") or ""), 0.94, 0.78, 0.36)
+      _G.GameTooltip:AddDoubleLine("Current:", string.format("%s / %s (%d%%)", FormatCompactNum(d.cur), FormatCompactNum(d.max), d.pct), 0.75, 0.75, 0.75, 1, 1, 1)
+      if d.rested and d.rested > 0 then
+        _G.GameTooltip:AddDoubleLine("Rested:", string.format("%s (%d%%)", FormatCompactNum(d.rested), d.restedPct), 0.75, 0.75, 0.75, 0.45, 0.78, 1)
+      end
+      _G.GameTooltip:AddDoubleLine("Remaining:", FormatCompactNum(math.max(0, d.max - d.cur)), 0.75, 0.75, 0.75, 0.85, 0.85, 0.85)
+      _G.GameTooltip:Show()
+    end
+  end)
+  xpBar:SetScript("OnLeave", function(self)
+    xpRepUI.xpHovered = false
+    RefreshXpRepText(self, xpRepUI.lastXpText, false)
+    if HL.Fader and HL.Fader.AdjustHover then
+      HL.Fader:AdjustHover("xpRepBar", -1)
+    end
+    if _G.GameTooltip then _G.GameTooltip:Hide() end
+  end)
+
+  repBar:SetScript("OnEnter", function(self)
+    xpRepUI.repHovered = true
+    RefreshXpRepText(self, xpRepUI.lastRepText, true)
+    if HL.Fader and HL.Fader.AdjustHover then
+      HL.Fader:AdjustHover("xpRepBar", 1)
+    end
+    local d = xpRepUI.lastRepData
+    if _G.GameTooltip and d then
+      local sName = STANDING_NAMES[d.standing] or "Neutral"
+      local sc = STANDING_COLORS[d.standing] or { 0.88, 0.72, 0.22 }
+      _G.GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      _G.GameTooltip:AddLine(d.name, sc[1], sc[2], sc[3])
+      _G.GameTooltip:AddDoubleLine("Standing:", sName, 0.75, 0.75, 0.75, sc[1], sc[2], sc[3])
+      _G.GameTooltip:AddDoubleLine("Progress:", string.format("%s / %s (%d%%)", FormatCompactNum(d.cur), FormatCompactNum(d.max), d.pct), 0.75, 0.75, 0.75, 1, 1, 1)
+      _G.GameTooltip:Show()
+    end
+  end)
+  repBar:SetScript("OnLeave", function(self)
+    xpRepUI.repHovered = false
+    RefreshXpRepText(self, xpRepUI.lastRepText, false)
+    if HL.Fader and HL.Fader.AdjustHover then
+      HL.Fader:AdjustHover("xpRepBar", -1)
+    end
+    if _G.GameTooltip then _G.GameTooltip:Hide() end
+  end)
+
+  xpRepUI.container = container
+  xpRepUI.xpBar = xpBar
+  xpRepUI.repBar = repBar
+
+  if HL.RegisterMovable then
+    HL:RegisterMovable("xpRepBar", container, "XP & Reputation Bars", {
+      point = "BOTTOM",
+      relativePoint = "BOTTOM",
+      x = 0,
+      y = 8,
+    })
+  end
+  if HL.Fader and HL.Fader.Register then
+    local cfg = HL.db and HL.db.actionBars
+    registeredBars.xpRepBar = container
+    HL.Fader:Register("xpRepBar", container, { defaultFade = cfg and cfg.enabled and cfg.fadeOutOfCombat })
+  end
+  return container
+end
+
+function ActionBars:GetXpRepUI()
+  return xpRepUI
+end
+
+function ActionBars:UpdateXpRepBars()
+  local cfg = HL.db and HL.db.actionBars
+  local useCustom = cfg and cfg.enabled and cfg.skinHudBars ~= false
+  if not useCustom then
+    if xpRepUI.container and xpRepUI.container.Hide then
+      xpRepUI.container:Hide()
+    end
+    SetBlizzardXpRepHidden(false)
+    return
+  end
+
+  SetBlizzardXpRepHidden(true)
+  local container = EnsureXpRepBars()
+  local xpBar = xpRepUI.xpBar
+  local repBar = xpRepUI.repBar
+  local w, h = GetXpRepTargetSize()
+
+  local xp = ReadXPData()
+  local rep = ReadRepData()
+  xpRepUI.lastXpData = xp
+  xpRepUI.lastRepData = rep
+
+  local showTicks = (cfg.xpRepTicks ~= false)
+  if xp then
+    xpBar:SetSize(w, h)
+    xpBar.fillBar:SetMinMaxValues(0, xp.max)
+    xpBar.fillBar:SetValue(xp.cur)
+    if xp.rested and xp.rested > 0 then
+      xpBar.fillBar:SetStatusBarColor(0.50, 0.28, 0.94, 1)
+      xpBar.restedBar:SetMinMaxValues(0, xp.max)
+      xpBar.restedBar:SetValue(math.min(xp.max, xp.cur + xp.rested))
+      xpBar.restedBar:Show()
+    else
+      xpBar.fillBar:SetStatusBarColor(0.24, 0.46, 0.94, 1)
+      xpBar.restedBar:SetValue(0)
+      xpBar.restedBar:Hide()
+    end
+    if xpBar.ticks then
+      for i = 1, 9 do
+        local t = xpBar.ticks[i]
+        if showTicks then
+          t:SetHeight(h)
+          t:ClearAllPoints()
+          t:SetPoint("LEFT", xpBar.fillBar, "LEFT", math.floor((w * i) / 10 + 0.5), 0)
+          t:Show()
+        else
+          t:Hide()
+        end
+      end
+    end
+    local restSuffix = (xp.rested and xp.rested > 0) and string.format(" (+%d%% Rested)", xp.restedPct) or ""
+    xpRepUI.lastXpText = string.format("XP: %s / %s (%d%%)%s", FormatCompactNum(xp.cur), FormatCompactNum(xp.max), xp.pct, restSuffix)
+    RefreshXpRepText(xpBar, xpRepUI.lastXpText, xpRepUI.xpHovered)
+    xpBar:Show()
+  else
+    xpRepUI.lastXpText = ""
+    xpBar:Hide()
+  end
+
+  if rep then
+    repBar:SetSize(w, h)
+    repBar.fillBar:SetMinMaxValues(0, rep.max)
+    repBar.fillBar:SetValue(rep.cur)
+    local sc = STANDING_COLORS[rep.standing] or { 0.88, 0.72, 0.22 }
+    repBar.fillBar:SetStatusBarColor(sc[1], sc[2], sc[3], 1)
+    local sName = STANDING_NAMES[rep.standing] or "Neutral"
+    xpRepUI.lastRepText = string.format("%s · %s: %s / %s (%d%%)", rep.name, sName, FormatCompactNum(rep.cur), FormatCompactNum(rep.max), rep.pct)
+    RefreshXpRepText(repBar, xpRepUI.lastRepText, xpRepUI.repHovered)
+    repBar:Show()
+  else
+    xpRepUI.lastRepText = ""
+    repBar:Hide()
+  end
+
+  if xp and rep then
+    container:SetSize(w, h * 2 + XP_REP_GAP)
+    xpBar:ClearAllPoints()
+    xpBar:SetPoint("BOTTOM", container, "BOTTOM", 0, 0)
+    repBar:ClearAllPoints()
+    repBar:SetPoint("BOTTOM", xpBar, "TOP", 0, XP_REP_GAP)
+    container:Show()
+  elseif xp then
+    container:SetSize(w, h)
+    xpBar:ClearAllPoints()
+    xpBar:SetPoint("BOTTOM", container, "BOTTOM", 0, 0)
+    container:Show()
+  elseif rep then
+    container:SetSize(w, h)
+    repBar:ClearAllPoints()
+    repBar:SetPoint("BOTTOM", container, "BOTTOM", 0, 0)
+    container:Show()
+  else
+    container:Hide()
+  end
+end
+
 function ActionBars:GetXpRepDimensions()
   return GetXpRepTargetSize()
 end
@@ -727,6 +1203,10 @@ end
 function ActionBars:ApplyXpRepDimensions()
   local cfg = HL.db and HL.db.actionBars
   if not cfg or not cfg.enabled or applyingXpRepSize then
+    return
+  end
+  if cfg.skinHudBars ~= false then
+    self:UpdateXpRepBars()
     return
   end
   local w, h = GetXpRepTargetSize()
@@ -778,9 +1258,6 @@ end
 
 local function StyleHudBars()
   local cfg = HL.db and HL.db.actionBars
-  if cfg and cfg.enabled then
-    ActionBars:ApplyXpRepDimensions()
-  end
   if not cfg or not cfg.enabled or cfg.skinHudBars == false then
     for _, entry in pairs(styledHudChrome) do
       if entry.chrome and entry.chrome.Hide then
@@ -790,37 +1267,15 @@ local function StyleHudBars()
         entry.overlay:Hide()
       end
     end
+    ActionBars:UpdateXpRepBars()
+    if cfg and cfg.enabled then
+      ActionBars:ApplyXpRepDimensions()
+    end
     return
   end
 
-  -- 1. Experience & Reputation bars
-  local trackingContainers = {
-    _G.MainStatusTrackingBarContainer,
-    _G.SecondaryStatusTrackingBarContainer,
-  }
-  for i = 1, #trackingContainers do
-    local c = trackingContainers[i]
-    if c then
-      if HL.Fader and HL.Fader.RegisterHoverChild then
-        HL.Fader:RegisterHoverChild("xpRepBar", c)
-      end
-      AttachHudContainerChrome(c, 2, 2)
-      StyleContainerChildren(c)
-    end
-  end
-  if _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.bars) == "table" then
-    for _, bar in pairs(_G.StatusTrackingBarManager.bars) do
-      if type(bar) == "table" then
-        StyleStatusTrackingBar(bar)
-      end
-    end
-  end
-  if _G.MainMenuExpBar then
-    StyleStatusTrackingBar(_G.MainMenuExpBar)
-  end
-  if _G.ReputationWatchBar then
-    StyleStatusTrackingBar(_G.ReputationWatchBar)
-  end
+  -- 1. Custom Hearthlight Experience & Reputation bars (replaces Blizzard tracking chrome)
+  ActionBars:UpdateXpRepBars()
 
   -- 2. Micro Menu bar
   local microContainer = _G.MicroMenuContainer or _G.MicroMenu or _G.MicroButtonAndBagsBar
@@ -869,13 +1324,6 @@ function ActionBars:GetButtonState(btn)
     return nil
   end
   return styledButtons[btn]
-end
-
-local function IsSecretSafe(val)
-  if HL.IsSecret then
-    return HL.IsSecret(val)
-  end
-  return false
 end
 
 local function UpdateSingleButtonTint(btn, state)
@@ -1361,10 +1809,22 @@ function ActionBars:OnInitialize()
       ActionBars:RefreshStyles()
     end)
     HL.Events:Register("PLAYER_XP_UPDATE", "HL_ActionBarsHud", function()
-      StyleHudBars()
+      ActionBars:UpdateXpRepBars()
+    end)
+    HL.Events:Register("UPDATE_EXHAUSTION", "HL_ActionBarsHud", function()
+      ActionBars:UpdateXpRepBars()
+    end)
+    HL.Events:Register("PLAYER_LEVEL_UP", "HL_ActionBarsHud", function()
+      ActionBars:UpdateXpRepBars()
+    end)
+    HL.Events:Register("ENABLE_XP_GAIN", "HL_ActionBarsHud", function()
+      ActionBars:UpdateXpRepBars()
+    end)
+    HL.Events:Register("DISABLE_XP_GAIN", "HL_ActionBarsHud", function()
+      ActionBars:UpdateXpRepBars()
     end)
     HL.Events:Register("UPDATE_FACTION", "HL_ActionBarsHud", function()
-      StyleHudBars()
+      ActionBars:UpdateXpRepBars()
     end)
     HL.Events:Register("ACTIONBAR_UPDATE_USABLE", "HL_ActionBarsTint", function()
       ActionBars:UpdateButtonTints()

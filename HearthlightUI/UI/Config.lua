@@ -812,7 +812,7 @@ local function BuildActionBarsCooldownsPage(page, idx)
   y = CreateSectionHeader(page, y - 4, "Experience & Reputation Bars")
   y = CreateSlider(page, idx, 14, y, 210, "XP / Rep Bar Width", 200, 1000, 10, function(v)
     return string.format("%dpx", v)
-  end, function() return HL.db.actionBars.xpRepWidth or 560 end, function(v)
+  end, function() return HL.db.actionBars.xpRepWidth or 480 end, function(v)
     HL.db.actionBars.xpRepWidth = v
     if HL.ActionBars and HL.ActionBars.ApplyXpRepDimensions then
       HL.ActionBars:ApplyXpRepDimensions()
@@ -821,14 +821,35 @@ local function BuildActionBarsCooldownsPage(page, idx)
 
   CreateSlider(page, idx, 252, y + 42, 210, "XP / Rep Bar Height", 6, 32, 1, function(v)
     return string.format("%dpx", v)
-  end, function() return HL.db.actionBars.xpRepHeight or 14 end, function(v)
+  end, function() return HL.db.actionBars.xpRepHeight or 10 end, function(v)
     HL.db.actionBars.xpRepHeight = v
     if HL.ActionBars and HL.ActionBars.ApplyXpRepDimensions then
       HL.ActionBars:ApplyXpRepDimensions()
     end
   end)
 
-  y = CreateSectionHeader(page, y - 4, "Cooldown Tracker")
+  local xpTextRowY = y
+  y = CreateToggleGroup(page, idx, 14, xpTextRowY, "XP / Rep Text:", {
+    { label = "Hover", value = "hover", width = 66 },
+    { label = "Always", value = "always", width = 68 },
+    { label = "Hidden", value = "hidden", width = 66 },
+  }, function() return (HL.db.actionBars and HL.db.actionBars.xpRepTextMode) or "hover" end, function(v)
+    HL.db.actionBars.xpRepTextMode = v
+    if HL.ActionBars and HL.ActionBars.UpdateXpRepBars then
+      HL.ActionBars:UpdateXpRepBars()
+    end
+  end)
+
+  CreateCheckbox(page, idx, 252, xpTextRowY - 16, "Show 10% XP Ticks", "Displays subtle segment dividers across the Experience bar.", function()
+    return HL.db.actionBars.xpRepTicks ~= false
+  end, function(v)
+    HL.db.actionBars.xpRepTicks = v
+    if HL.ActionBars and HL.ActionBars.UpdateXpRepBars then
+      HL.ActionBars:UpdateXpRepBars()
+    end
+  end)
+
+  y = CreateSectionHeader(page, y - 2, "Cooldown Tracker")
   y = CreateCheckbox(page, idx, 14, y, "Enable Cooldown Tracker", nil, function()
     return HL.db.cooldowns.enabled
   end, function(v)
@@ -871,13 +892,58 @@ local function BuildMinimapWorldPage(page, idx)
     if HL.Minimap then HL.Minimap:SetShape(v) end
   end)
 
-  y = CreateSlider(page, idx, 14, y - 2, 210, "Minimap Scale", 0.60, 1.80, 0.05, function(v)
+  local scaleRowY = y - 2
+  y = CreateSlider(page, idx, 14, scaleRowY, 210, "Minimap Scale", 0.60, 1.80, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return (HL.db.minimap and HL.db.minimap.scale) or 1.0 end, function(v)
     if HL.Minimap and HL.Minimap.SetScale then
       HL.Minimap:SetScale(v)
     else
       HL.db.minimap.scale = v
+    end
+  end)
+
+  CreateToggleGroup(page, idx, 252, scaleRowY, "Weather Medallion:", {
+    { label = "Docked", value = "docked", width = 70 },
+    { label = "Floating", value = "floating", width = 74 },
+    { label = "Hidden", value = "hidden", width = 66 },
+  }, function()
+    if HL.Minimap and HL.Minimap.GetMedallionMode then
+      return HL.Minimap:GetMedallionMode()
+    end
+    return (HL.db.minimap and HL.db.minimap.medallionMode) or "docked"
+  end, function(v)
+    if HL.Minimap and HL.Minimap.SetMedallionMode then
+      HL.Minimap:SetMedallionMode(v)
+    else
+      HL.db.minimap.medallionMode = v
+    end
+  end)
+
+  y = CreateCheckbox(page, idx, 14, y - 4, "Show Zone & Clock Header", "Single-line integrated header bar flush across the top of the minimap.", function()
+    return HL.db.minimap.showZoneHeader ~= false
+  end, function(v)
+    HL.db.minimap.showZoneHeader = v
+    if HL.Minimap and HL.Minimap.RefreshChrome then
+      HL.Minimap:RefreshChrome()
+    end
+  end)
+
+  CreateCheckbox(page, idx, 252, y + 24, "Show Coordinates", "Shows player coordinates in the integrated minimap footer strip.", function()
+    return HL.db.minimap.showCoords ~= false
+  end, function(v)
+    HL.db.minimap.showCoords = v
+    if HL.Minimap and HL.Minimap.RefreshChrome then
+      HL.Minimap:RefreshChrome()
+    end
+  end)
+
+  y = CreateCheckbox(page, idx, 14, y, "Addon Button Drawer", "Collects third-party minimap buttons into a compact toggle inside the footer dock.", function()
+    return HL.db.minimap.drawerEnabled ~= false
+  end, function(v)
+    HL.db.minimap.drawerEnabled = v
+    if HL.Minimap and HL.Minimap.RefreshChrome then
+      HL.Minimap:RefreshChrome()
     end
   end)
 
