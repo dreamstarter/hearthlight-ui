@@ -2,7 +2,7 @@ package-as: HearthlightUI
 enable-nolib-creation: no
 
 move-folders:
-  HearthlightUI: HearthlightUI
+  HearthlightUI/HearthlightUI: HearthlightUI
 
 ignore:
   - .agents
