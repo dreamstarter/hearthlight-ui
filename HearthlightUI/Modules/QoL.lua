@@ -3,10 +3,21 @@ local _, HL = ...
 local QoL = HL:RegisterModule("QoL", {})
 
 local slotBorders = setmetatable({}, { __mode = "k" })
+local chatBackdrops = setmetatable({}, { __mode = "k" })
 local tooltipBorder = nil
 local tooltipHooked = false
 local bagsHooked = false
 local lastLootTime = 0
+
+local function IsForbiddenSafe(frame)
+  if frame and frame.IsForbidden then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if ok and forbidden then
+      return true
+    end
+  end
+  return false
+end
 
 local function FormatCoins(copper)
   local g = math.floor(copper / 10000)
@@ -53,7 +64,107 @@ local function CreateBorderEdges(parent, inset)
   return edges
 end
 
--- 1. Fading Clean Chat
+-- 1. Fading Clean Chat + Soft Backdrop + Clutter-Free Side Buttons
+local function ApplyChatBackdrop(cf, show)
+  if not cf or IsForbiddenSafe(cf) then
+    return
+  end
+  local existing = chatBackdrops[cf]
+  if not show then
+    if existing and existing.Hide then
+      existing:Hide()
+    end
+    return
+  end
+  if not existing then
+    local bd = CreateFrame("Frame", "HearthlightChatBackdrop_1", cf)
+    bd:SetPoint("TOPLEFT", cf, "TOPLEFT", -6, 6)
+    bd:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", 6, -6)
+    if bd.SetFrameLevel then
+      local lvl = (cf.GetFrameLevel and cf:GetFrameLevel()) or 2
+      bd:SetFrameLevel(math.max(0, lvl - 1))
+    end
+    if bd.EnableMouse then
+      bd:EnableMouse(false)
+    end
+    local bg = bd:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(bd)
+    bg:SetTexture("Interface\\Buttons\\WHITE8x8")
+    bg:SetVertexColor(0.03, 0.03, 0.05, 0.48)
+    bd.bg = bg
+
+    local line = bd:CreateTexture(nil, "BORDER")
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", bd, "TOPLEFT", 0, 0)
+    line:SetPoint("TOPRIGHT", bd, "TOPRIGHT", 0, 0)
+    line:SetTexture("Interface\\Buttons\\WHITE8x8")
+    line:SetVertexColor(0.65, 0.58, 0.44, 0.45)
+    bd.topLine = line
+
+    bd._hlCustomChrome = true
+    if HL.Theme and HL.Theme.RegisterFrame then
+      HL.Theme:RegisterFrame(bd, "panel", function(_, tokens)
+        if tokens and tokens.accent and bd.topLine then
+          bd.topLine:SetVertexColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 0.45)
+        end
+      end)
+    end
+    chatBackdrops[cf] = bd
+    existing = bd
+  end
+  if existing.Show then
+    existing:Show()
+  end
+end
+
+local function SetChatSideButtonsHidden(hidden)
+  local alpha = hidden and 0 or 1
+  local mouse = not hidden
+  local deferred = {}
+
+  local function ApplyOne(frame)
+    if not frame or IsForbiddenSafe(frame) then
+      return
+    end
+    if frame.SetAlpha then
+      pcall(frame.SetAlpha, frame, alpha)
+    end
+    if frame.EnableMouse then
+      deferred[#deferred + 1] = frame
+    end
+  end
+
+  ApplyOne(_G.QuickJoinToastButton)
+  ApplyOne(_G.FriendsMicroButton)
+  ApplyOne(_G.ChatFrameMenuButton)
+  ApplyOne(_G.ChatFrameChannelButton)
+  ApplyOne(_G.ChatFrameToggleVoiceDeafenButton)
+  ApplyOne(_G.ChatFrameToggleVoiceMuteButton)
+  ApplyOne(_G.ChatFrame1ButtonFrameUpButton)
+  ApplyOne(_G.ChatFrame1ButtonFrameDownButton)
+  ApplyOne(_G.ChatFrame1ButtonFrameBottomButton)
+
+  if #deferred > 0 then
+    local run = function()
+      for i = 1, #deferred do
+        local f = deferred[i]
+        if f and not IsForbiddenSafe(f) and f.EnableMouse then
+          pcall(f.EnableMouse, f, mouse)
+        end
+      end
+    end
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("QoL_ChatButtons", run)
+    else
+      run()
+    end
+  end
+end
+
+function QoL:GetChatBackdrop(chatFrame)
+  return chatFrame and chatBackdrops[chatFrame] or nil
+end
+
 function QoL:ApplyChatSettings()
   local cfg = HL.db and HL.db.qol
   if not cfg then
@@ -62,7 +173,7 @@ function QoL:ApplyChatSettings()
   local num = _G.NUM_CHAT_WINDOWS or 10
   for i = 1, num do
     local cf = _G["ChatFrame" .. tostring(i)]
-    if cf then
+    if cf and not IsForbiddenSafe(cf) then
       if cf.SetFading then
         pcall(cf.SetFading, cf, cfg.enabled and cfg.chatFade)
       end
@@ -74,6 +185,9 @@ function QoL:ApplyChatSettings()
       end
     end
   end
+
+  ApplyChatBackdrop(_G.ChatFrame1, cfg.enabled and cfg.chatBackdrop ~= false)
+  SetChatSideButtonsHidden(cfg.enabled and cfg.hideChatButtons ~= false)
 end
 
 -- 2. Biome-Bordered Tooltips

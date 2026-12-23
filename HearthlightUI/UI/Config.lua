@@ -328,6 +328,17 @@ local function BuildDataTravelBagsPage(page, idx)
     end
   end)
 
+  y = CreateToggleGroup(page, idx, 14, y, "DataBar Style:", {
+    { label = "Edge Strip", value = "strip", width = 94 },
+    { label = "Boxed", value = "boxed", width = 76 },
+  }, function() return (HL.db.dataBar and HL.db.dataBar.style) or "strip" end, function(v)
+    HL.db.dataBar = HL.db.dataBar or {}
+    HL.db.dataBar.style = v
+    if HL.DataBar and HL.DataBar.Update then
+      HL.DataBar:Update()
+    end
+  end)
+
   local dbToggles = {
     { k = "gold", label = "Show Gold & Gold/hr" },
     { k = "durability", label = "Show Gear Durability" },
@@ -335,6 +346,7 @@ local function BuildDataTravelBagsPage(page, idx)
     { k = "bagSlots", label = "Show Free Bag Slots" },
     { k = "progress", label = "Show XP / Reputation" },
     { k = "zone", label = "Show Zone & Clock" },
+    { k = "atmosphere", label = "Show Biome & Weather" },
   }
   for i = 1, #dbToggles do
     local item = dbToggles[i]
@@ -348,7 +360,7 @@ local function BuildDataTravelBagsPage(page, idx)
         HL.DataBar:Update()
       end
     end)
-    if (i % 2) == 0 then
+    if (i % 2) == 0 or i == #dbToggles then
       y = y - 24
     end
   end
@@ -370,9 +382,20 @@ local function BuildDataTravelBagsPage(page, idx)
     end
   end)
   resetFlightBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 2)
-  y = y - 34
+end
 
-  y = CreateSectionHeader(page, y, "Unified Bags & Bank")
+local function BuildBagsPage(page, idx)
+  local function bagsCfg()
+    HL.db.bags = HL.db.bags or {}
+    return HL.db.bags
+  end
+  local function bagsRefresh()
+    if HL.Bags and HL.Bags.Refresh then
+      HL.Bags:Refresh()
+    end
+  end
+
+  local y = CreateSectionHeader(page, -10, "Unified Hearthlight Bags")
   local statusFs = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   statusFs:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
   statusFs:SetJustifyH("LEFT")
@@ -390,43 +413,104 @@ local function BuildDataTravelBagsPage(page, idx)
   y = CreateCheckbox(page, idx, 14, y, "Enable Unified Hearthlight Bags", "Automatically yields when Bagnon, AdiBags, Baganator, or similar bag addons are loaded.", function()
     return not (HL.db.bags and HL.db.bags.enabled == false)
   end, function(v)
-    HL.db.bags = HL.db.bags or {}
-    HL.db.bags.enabled = v
+    bagsCfg().enabled = v
     if HL.Bags then
       if HL.Bags.ApplyOwnership then HL.Bags:ApplyOwnership() end
       if HL.Bags.Refresh then HL.Bags:Refresh() end
     end
   end)
 
-  y = CreateToggleGroup(page, idx, 14, y, "Bag View Mode:", {
-    { label = "Category", value = "category", width = 96 },
-    { label = "List", value = "list", width = 96 },
+  y = CreateSectionHeader(page, y - 4, "Layout & Sizing")
+  local modeRowY = y
+  y = CreateToggleGroup(page, idx, 14, y, "Display Mode:", {
+    { label = "Categories", value = "category", width = 90 },
+    { label = "Single Grid", value = "list", width = 92 },
   }, function()
-    return (HL.charDB and HL.charDB.bags and HL.charDB.bags.view) or "category"
+    return (HL.db.bags and HL.db.bags.view) or (HL.charDB and HL.charDB.bags and HL.charDB.bags.view) or "category"
   end, function(v)
     if HL.Bags and HL.Bags.SetView then
       HL.Bags:SetView(v)
+    else
+      bagsCfg().view = v
     end
   end)
 
-  y = CreateToggleGroup(page, idx, 14, y, "Default Sort:", {
-    { label = "Name", value = "name", width = 82 },
-    { label = "Quality", value = "quality", width = 82 },
-    { label = "Item Level", value = "itemlevel", width = 92 },
+  CreateToggleGroup(page, idx, 252, modeRowY, "Sort Order:", {
+    { label = "Quality", value = "quality", width = 66 },
+    { label = "Name", value = "name", width = 56 },
+    { label = "iLvl", value = "itemlevel", width = 52 },
   }, function()
-    return (HL.charDB and HL.charDB.bags and HL.charDB.bags.sort) or "name"
+    return (HL.db.bags and HL.db.bags.sort) or (HL.charDB and HL.charDB.bags and HL.charDB.bags.sort) or "quality"
   end, function(v)
     if HL.Bags and HL.Bags.SetSort then
       HL.Bags:SetSort(v)
+    else
+      bagsCfg().sort = v
     end
   end)
 
-  local toggleBagsBtn = CreateButton(page, 196, 24, "Toggle Unified Bags (/hl bags)", function()
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Slots per Row", 6, 16, 1, function(v)
+    return string.format("%d", v)
+  end, function() return (HL.db.bags and HL.db.bags.columns) or 12 end, function(v)
+    bagsCfg().columns = v
+    bagsRefresh()
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Slot Size", 28, 48, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return (HL.db.bags and HL.db.bags.slotSize) or 36 end, function(v)
+    bagsCfg().slotSize = v
+    bagsRefresh()
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Slot Spacing", 1, 8, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return (HL.db.bags and HL.db.bags.slotSpacing) or 3 end, function(v)
+    bagsCfg().slotSpacing = v
+    bagsRefresh()
+  end)
+
+  y = CreateSectionHeader(page, y - 6, "Items & Indicators")
+  local bagToggles = {
+    { k = "showItemLevel", label = "Item level on equipment", def = true },
+    { k = "qualityBorder", label = "Quality-colored slot borders", def = true },
+    { k = "showJunkCoin", label = "Coin icon on sellable junk", def = true },
+    { k = "highlightNewItems", label = "Glow on new items", def = true },
+    { k = "showSellJunk", label = "Sell junk button at vendors", def = true },
+    { k = "showEmptySlots", label = "Collapsible empty slots", def = true },
+    { k = "showFilterBar", label = "Show quick filter pills", def = false },
+    { k = "showAltCounts", label = "Character item counts & gold", def = true },
+  }
+  for i = 1, #bagToggles do
+    local item = bagToggles[i]
+    local colX = ((i % 2) == 1) and 14 or 252
+    CreateCheckbox(page, idx, colX, y, item.label, nil, function()
+      local v = HL.db.bags and HL.db.bags[item.k]
+      if v == nil then return item.def end
+      return v
+    end, function(v)
+      bagsCfg()[item.k] = v
+      bagsRefresh()
+    end)
+    if (i % 2) == 0 or i == #bagToggles then
+      y = y - 24
+    end
+  end
+
+  local toggleBagsBtn = CreateButton(page, 176, 24, "Toggle Bags (/hl bags)", function()
     if HL.Bags and HL.Bags.Toggle then
       HL.Bags:Toggle()
     end
   end)
-  toggleBagsBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
+  toggleBagsBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 8)
+
+  local resetBagsBtn = CreateButton(page, 168, 24, "Reset Bag Defaults", function()
+    if HL.Bags and HL.Bags.ResetDefaults then
+      HL.Bags:ResetDefaults()
+      RefreshPage(idx)
+    end
+  end)
+  resetBagsBtn:SetPoint("LEFT", toggleBagsBtn, "RIGHT", 10, 0)
 end
 
 local function BuildSkinningPage(page, idx)
@@ -689,6 +773,14 @@ local function BuildUnitsCombatPage(page, idx)
     HL.db.unitFrames.barStyle = v
     if HL.UnitFrames then HL.UnitFrames:RefreshAllStyles() end
     if HL.Theme then HL.Theme:Refresh(true) end
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y, "Text Layout:", {
+    { label = "Modern Centered", value = "modern", width = 124 },
+    { label = "Classic Inline", value = "classic", width = 110 },
+  }, function() return HL.db.unitFrames.textLayout or "modern" end, function(v)
+    HL.db.unitFrames.textLayout = v
+    if HL.UnitFrames then HL.UnitFrames:RefreshAllStyles() end
   end)
 
   local ufToggles = {
@@ -1018,6 +1110,8 @@ local function BuildContextualQoLPage(page, idx)
   y = CreateSectionHeader(page, y, "Chat, Tooltips, Bags & Automations")
   local qolToggles = {
     { k = "chatFade", label = "Clean Fading Chat" },
+    { k = "chatBackdrop", label = "Soft Chat Backdrop" },
+    { k = "hideChatButtons", label = "Hide Chat Side Buttons" },
     { k = "cleanTooltips", label = "Biome-Bordered Tooltips" },
     { k = "bagBorders", label = "Bag Item Rarity Borders" },
     { k = "autoRepair", label = "Auto-Repair at Vendors" },
@@ -1536,7 +1630,8 @@ local CATEGORIES = {
   { title = "Raid Frames", description = "Styled raid grid, missing-buff badges, debuffs & click-casting.", build = BuildRaidFramesPage },
   { title = "Minimap & World", description = "Minimap, world, camera, and immersion controls.", build = BuildMinimapWorldPage },
   { title = "Contextual & QoL", description = "Utility tray, chat, bags, and quality-of-life tools.", build = BuildContextualQoLPage },
-  { title = "Data, Travel & Bags", description = "Telemetry data bar, waypoint tracker, and unified bags.", build = BuildDataTravelBagsPage },
+  { title = "Data & Travel", description = "Telemetry data bar and waypoint/flight tracker.", build = BuildDataTravelBagsPage },
+  { title = "Bags", description = "Single-window inventory grid, categories, item badges & character counts.", build = BuildBagsPage },
   { title = "Blizzard Skins", description = "Opt-in styling for standard Blizzard windows.", build = BuildSkinningPage },
   { title = "Profiles & Compat", description = "Profiles, compatibility, diagnostics, and reset.", build = BuildCompatResetPage },
 }
@@ -1725,10 +1820,10 @@ local function EnsureConfigFrame()
 
   for i = 1, #CATEGORIES do
     local cat = CATEGORIES[i]
-    local tb = CreateButton(sidebar, SIDEBAR_WIDTH - 16, 26, cat.title, function()
+    local tb = CreateButton(sidebar, SIDEBAR_WIDTH - 16, 24, cat.title, function()
       SelectTab(i)
     end)
-    tb:SetPoint("TOP", sidebar, "TOP", 0, -58 - (i - 1) * 30)
+    tb:SetPoint("TOP", sidebar, "TOP", 0, -56 - (i - 1) * 28)
     tabButtons[i] = tb
 
     local page = CreateFrame("Frame", nil, content)
@@ -1836,6 +1931,21 @@ function Config:Show(tabIdx)
   local f = EnsureConfigFrame()
   SelectTab(tabIdx or activeTabIndex or 1)
   f:Show()
+end
+
+function Config:ShowPage(title)
+  if type(title) ~= "string" then
+    return self:Show(activeTabIndex or 1)
+  end
+  local needle = string.lower(title)
+  for i = 1, #CATEGORIES do
+    if string.lower(CATEGORIES[i].title or "") == needle then
+      self:Show(i)
+      return true
+    end
+  end
+  self:Show(activeTabIndex or 1)
+  return false
 end
 
 function Config:RefreshSearch(query)

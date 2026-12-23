@@ -38,6 +38,13 @@ local DEFAULT_NP_SETTINGS = {
 }
 
 local plateOverlays = setmetatable({}, { __mode = "k" })
+local blizzState = {
+  suppressed = setmetatable({}, { __mode = "k" }),
+  hooked = setmetatable({}, { __mode = "k" }),
+  enforcing = false,
+  cufHooked = false,
+  resuppressPending = false,
+}
 local unitToOverlay = {}
 local activeCasters = {}
 local interruptFlashes = {}
@@ -343,7 +350,11 @@ local function EnsurePreviewFrame()
 end
 
 local function IsFrameForbidden(f)
-  return f and f.IsForbidden and f:IsForbidden()
+  if f and f.IsForbidden then
+    local ok, res = pcall(f.IsForbidden, f)
+    return ok and res and true or false
+  end
+  return false
 end
 
 local function ResolvePlateColor(unit)
@@ -979,6 +990,79 @@ local function FlashInterrupted(ov, unit)
   SyncCastDriver()
 end
 
+local function EnforceBlizzZeroAlpha(blizzUF)
+  if not blizzUF or blizzState.enforcing or not blizzState.suppressed[blizzUF] or IsFrameForbidden(blizzUF) or not blizzUF.SetAlpha then
+    return
+  end
+  blizzState.enforcing = true
+  pcall(blizzUF.SetAlpha, blizzUF, 0)
+  blizzState.enforcing = false
+end
+
+local function SuppressBlizzUnitFrame(blizzUF, suppress)
+  if not blizzUF or IsFrameForbidden(blizzUF) then
+    return
+  end
+  local wantSuppress = suppress and true or false
+  blizzState.suppressed[blizzUF] = wantSuppress
+  if wantSuppress and not blizzState.hooked[blizzUF] then
+    blizzState.hooked[blizzUF] = true
+    local hook = rawget(_G, "hooksecurefunc")
+    if type(hook) == "function" then
+      pcall(hook, blizzUF, "SetAlpha", function(self, alpha)
+        if not blizzState.enforcing and blizzState.suppressed[self] then
+          local numAlpha = SafeNumberVal(alpha)
+          if numAlpha == nil or numAlpha > 0 then
+            EnforceBlizzZeroAlpha(self)
+          end
+        end
+      end)
+    end
+    if blizzUF.HookScript then
+      pcall(blizzUF.HookScript, blizzUF, "OnShow", function(self)
+        if blizzState.suppressed[self] then
+          EnforceBlizzZeroAlpha(self)
+        end
+      end)
+    end
+  end
+  if blizzUF.SetAlpha then
+    blizzState.enforcing = true
+    pcall(blizzUF.SetAlpha, blizzUF, wantSuppress and 0 or 1)
+    blizzState.enforcing = false
+  end
+end
+
+local function EnforceAllSuppressedBlizzPlates()
+  for unit, ov in pairs(unitToOverlay) do
+    local plate = nil
+    if _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
+      plate = _G.C_NamePlate.GetNamePlateForUnit(unit)
+    end
+    if not plate and ov and ov.GetParent then
+      plate = ov:GetParent()
+    end
+    if plate and not IsFrameForbidden(plate) and plate.UnitFrame then
+      SuppressBlizzUnitFrame(plate.UnitFrame, true)
+    end
+  end
+end
+
+local function ScheduleBlizzResuppress()
+  EnforceAllSuppressedBlizzPlates()
+  if blizzState.resuppressPending then
+    return
+  end
+  local cTimer = rawget(_G, "C_Timer")
+  if type(cTimer) == "table" and type(cTimer.After) == "function" then
+    blizzState.resuppressPending = true
+    pcall(cTimer.After, 0, function()
+      blizzState.resuppressPending = false
+      EnforceAllSuppressedBlizzPlates()
+    end)
+  end
+end
+
 local function RefreshUnitPlate(unit)
   if not unit then
     return
@@ -1001,8 +1085,8 @@ local function RefreshUnitPlate(unit)
   local blizzUF = plate.UnitFrame
   local blizzSafe = blizzUF and not IsFrameForbidden(blizzUF)
   if not wantCustom then
-    if blizzSafe and blizzUF.SetAlpha then
-      pcall(blizzUF.SetAlpha, blizzUF, 1)
+    if blizzSafe then
+      SuppressBlizzUnitFrame(blizzUF, false)
     end
     if existing then
       existing:Hide()
@@ -1014,8 +1098,8 @@ local function RefreshUnitPlate(unit)
     return
   end
 
-  if blizzSafe and blizzUF.SetAlpha then
-    pcall(blizzUF.SetAlpha, blizzUF, 0)
+  if blizzSafe then
+    SuppressBlizzUnitFrame(blizzUF, true)
   end
 
   local ov = existing or CreatePlateOverlay(plate)
@@ -1079,6 +1163,27 @@ function Nameplates:IsPreviewActive()
 end
 
 function Nameplates:OnInitialize()
+  if not blizzState.cufHooked then
+    local hook = rawget(_G, "hooksecurefunc")
+    if type(hook) == "function" then
+      blizzState.cufHooked = true
+      if type(rawget(_G, "CompactUnitFrame_UpdateAll")) == "function" then
+        pcall(hook, "CompactUnitFrame_UpdateAll", function(frame)
+          if frame and blizzState.suppressed[frame] then
+            EnforceBlizzZeroAlpha(frame)
+          end
+        end)
+      end
+      if type(rawget(_G, "CompactUnitFrame_UpdateAlpha")) == "function" then
+        pcall(hook, "CompactUnitFrame_UpdateAlpha", function(frame)
+          if frame and blizzState.suppressed[frame] then
+            EnforceBlizzZeroAlpha(frame)
+          end
+        end)
+      end
+    end
+  end
+
   if not HL.Events then
     return
   end
@@ -1088,6 +1193,15 @@ function Nameplates:OnInitialize()
   end)
   HL.Events:Register("NAME_PLATE_UNIT_REMOVED", "HL_Nameplates", function(_, unit)
     local ov = unitToOverlay[unit]
+    local plate = nil
+    if ov and ov.GetParent then
+      plate = ov:GetParent()
+    elseif _G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit then
+      plate = _G.C_NamePlate.GetNamePlateForUnit(unit)
+    end
+    if plate and not IsFrameForbidden(plate) and plate.UnitFrame and not IsFrameForbidden(plate.UnitFrame) then
+      blizzState.suppressed[plate.UnitFrame] = false
+    end
     if ov then
       ov._unit = nil
       ov:Hide()
@@ -1102,6 +1216,10 @@ function Nameplates:OnInitialize()
     local ov = unit and unitToOverlay[unit]
     if ov then
       UpdatePlateHealthAndMeta(ov, unit)
+      local plate = ov.GetParent and ov:GetParent()
+      if plate and not IsFrameForbidden(plate) and plate.UnitFrame then
+        EnforceBlizzZeroAlpha(plate.UnitFrame)
+      end
     end
   end
   HL.Events:Register("UNIT_HEALTH", "HL_Nameplates", OnHealthOrThreat)
@@ -1143,7 +1261,26 @@ function Nameplates:OnInitialize()
     for unit, ov in pairs(unitToOverlay) do
       UpdatePlateHealthAndMeta(ov, unit)
     end
+    ScheduleBlizzResuppress()
   end)
+  HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_NameplatesCombat", function()
+    Nameplates:RefreshAll()
+    ScheduleBlizzResuppress()
+  end)
+  HL.Events:Register("PLAYER_REGEN_ENABLED", "HL_NameplatesCombat", function()
+    Nameplates:RefreshAll()
+    ScheduleBlizzResuppress()
+  end)
+  local function OnUnitState(_, unit)
+    if not unit then
+      return
+    end
+    if unitToOverlay[unit] or (_G.C_NamePlate and _G.C_NamePlate.GetNamePlateForUnit and _G.C_NamePlate.GetNamePlateForUnit(unit)) then
+      RefreshUnitPlate(unit)
+    end
+  end
+  HL.Events:Register("UNIT_FACTION", "HL_NameplatesState", OnUnitState)
+  HL.Events:Register("UNIT_FLAGS", "HL_NameplatesState", OnUnitState)
   HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_NameplatesEnter", function()
     Nameplates:RefreshAll()
   end)

@@ -182,28 +182,57 @@ function DataBar:GetTelemetry()
   }
 end
 
+local function StripColorCodes(str)
+  local s = tostring(str or "")
+  s = string.gsub(s, "|c%x%x%x%x%x%x%x%x", "")
+  s = string.gsub(s, "|r", "")
+  return s
+end
+
+local function FormatCap(str)
+  if type(str) ~= "string" or str == "" then
+    return ""
+  end
+  return string.upper(string.sub(str, 1, 1)) .. string.sub(str, 2)
+end
+
 local function BuildText(telemetry)
   local cfg = HL.db and HL.db.dataBar
   local parts = {}
   if cfg and cfg.gold then
-    parts[#parts + 1] = "Gold " .. FormatGold(telemetry.gold) .. " (" .. FormatGoldPerHour(telemetry.goldPerHour) .. ")"
+    parts[#parts + 1] = "|cFFA8A8B2Gold|r |cFFF0C85A" .. FormatGold(telemetry.gold) .. "|r |cFF8A8A94(" .. FormatGoldPerHour(telemetry.goldPerHour) .. ")|r"
   end
   if cfg and cfg.durability and telemetry.durability then
-    parts[#parts + 1] = "Dur " .. tostring(telemetry.durability) .. "%"
+    local d = telemetry.durability
+    local dc = (d >= 70 and "|cFF5EE080") or (d >= 35 and "|cFFF2B84B") or "|cFFE85555"
+    parts[#parts + 1] = "|cFFA8A8B2Dur|r " .. dc .. tostring(d) .. "%|r"
   end
   if cfg and cfg.fps then
-    parts[#parts + 1] = string.format("FPS %d / MS %d", telemetry.fps, telemetry.latency)
+    local ms = telemetry.latency or 0
+    local mc = (ms <= 60 and "|cFF5EE080") or (ms <= 120 and "|cFFF2B84B") or "|cFFE85555"
+    parts[#parts + 1] = string.format("|cFFA8A8B2FPS|r |cFFE8E8F0%d|r |cFF5A5A64/|r %s%dms|r", telemetry.fps, mc, ms)
   end
   if cfg and cfg.bagSlots and telemetry.freeBagSlots then
-    parts[#parts + 1] = "Bags " .. tostring(telemetry.freeBagSlots) .. "/" .. tostring(telemetry.totalBagSlots)
+    local free = telemetry.freeBagSlots
+    local bc = (free <= 6 and "|cFFF2B84B") or "|cFFE8E8F0"
+    parts[#parts + 1] = "|cFFA8A8B2Bags|r " .. bc .. tostring(free) .. "/" .. tostring(telemetry.totalBagSlots) .. "|r"
   end
   if cfg and cfg.progress and telemetry.progressKind then
-    parts[#parts + 1] = telemetry.progressKind .. " " .. tostring(telemetry.progressValue) .. "%"
+    local pc = (telemetry.progressKind == "XP") and "|cFFB488FF" or "|cFF5EE080"
+    parts[#parts + 1] = "|cFFA8A8B2" .. telemetry.progressKind .. "|r " .. pc .. tostring(telemetry.progressValue) .. "%|r"
   end
   if cfg and cfg.zone then
-    parts[#parts + 1] = telemetry.zone .. " " .. telemetry.clock
+    parts[#parts + 1] = "|cFFF0ECE2" .. telemetry.zone .. "|r |cFF9A9AA4" .. telemetry.clock .. "|r"
   end
-  return table.concat(parts, "  |  ")
+  if cfg and cfg.atmosphere and HL.Theme and HL.Theme.GetTokens then
+    local tokens = HL.Theme:GetTokens()
+    if tokens then
+      local label = tokens.biomeName or "Neutral"
+      local w = (tokens.weatherType and tokens.weatherType ~= "clear") and (" · " .. FormatCap(tokens.weatherType)) or ""
+      parts[#parts + 1] = "|cFF88D4F5" .. label .. w .. "|r"
+    end
+  end
+  return table.concat(parts, "  |cFF5A5A64·|r  ")
 end
 
 local function MeasureTextWidth(fontString, contentText)
@@ -223,7 +252,7 @@ local function MeasureTextWidth(fontString, contentText)
       end
     end
   end
-  return (#tostring(contentText or "")) * 6.5
+  return (#StripColorCodes(contentText)) * 6.5
 end
 
 local function ResizeBar(contentText)
@@ -246,6 +275,43 @@ function DataBar:GetWidth()
   return lastWidth or MIN_WIDTH
 end
 
+function DataBar:GetStyle()
+  local cfg = HL.db and HL.db.dataBar
+  return (cfg and cfg.style == "boxed") and "boxed" or "strip"
+end
+
+local function ApplyDataBarTheme(frame, tokens)
+  if not frame then
+    return
+  end
+  local isStrip = (DataBar:GetStyle() == "strip")
+  if isStrip then
+    frame._hlCustomChrome = true
+    if frame.SetBackdrop then
+      pcall(frame.SetBackdrop, frame, nil)
+    end
+    if frame.stripBg and frame.stripBg.Show then
+      frame.stripBg:Show()
+    end
+    if frame.stripLine then
+      if tokens and tokens.accent and frame.stripLine.SetVertexColor then
+        frame.stripLine:SetVertexColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 0.55)
+      end
+      if frame.stripLine.Show then
+        frame.stripLine:Show()
+      end
+    end
+  else
+    frame._hlCustomChrome = false
+    if frame.stripBg and frame.stripBg.Hide then
+      frame.stripBg:Hide()
+    end
+    if frame.stripLine and frame.stripLine.Hide then
+      frame.stripLine:Hide()
+    end
+  end
+end
+
 function DataBar:Update()
   if not barFrame or not barFrame.text then
     return
@@ -255,6 +321,7 @@ function DataBar:Update()
     barFrame:Hide()
     return
   end
+  ApplyDataBarTheme(barFrame, HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil)
   local content = BuildText(self:GetTelemetry())
   if content == "" then
     barFrame:Hide()
@@ -271,9 +338,23 @@ local function EnsureFrame()
   end
   barFrame = HL.CreateBackdropFrame("Frame", "HearthlightDataBar", _G.UIParent)
   barFrame:SetSize(MIN_WIDTH, BAR_HEIGHT)
-  barFrame:SetPoint("TOP", _G.UIParent, "TOP", 0, -18)
+  barFrame:SetPoint("TOP", _G.UIParent, "TOP", 0, -2)
   barFrame:SetFrameStrata("MEDIUM")
   barFrame:EnableMouse(false)
+
+  local stripBg = barFrame:CreateTexture(nil, "BACKGROUND")
+  stripBg:SetAllPoints(barFrame)
+  stripBg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  stripBg:SetVertexColor(0.03, 0.03, 0.05, 0.72)
+  barFrame.stripBg = stripBg
+
+  local stripLine = barFrame:CreateTexture(nil, "BORDER")
+  stripLine:SetHeight(1)
+  stripLine:SetPoint("BOTTOMLEFT", barFrame, "BOTTOMLEFT", 0, 0)
+  stripLine:SetPoint("BOTTOMRIGHT", barFrame, "BOTTOMRIGHT", 0, 0)
+  stripLine:SetTexture("Interface\\Buttons\\WHITE8x8")
+  stripLine:SetVertexColor(0.65, 0.58, 0.44, 0.55)
+  barFrame.stripLine = stripLine
 
   local text = barFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   text:SetPoint("CENTER", barFrame, "CENTER", 0, 0)
@@ -285,15 +366,17 @@ local function EnsureFrame()
   end
   barFrame.text = text
 
+  ApplyDataBarTheme(barFrame, HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil)
+
   if HL.Theme and HL.Theme.RegisterFrame then
-    HL.Theme:RegisterFrame(barFrame, "panel")
+    HL.Theme:RegisterFrame(barFrame, "panel", ApplyDataBarTheme)
   end
   if HL.RegisterMovable then
     HL:RegisterMovable("dataBar", barFrame, "Data Bar", {
       point = "TOP",
       relativePoint = "TOP",
       x = 0,
-      y = -18,
+      y = -2,
     })
   end
   if HL.Fader and HL.Fader.Register then

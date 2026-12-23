@@ -10,17 +10,54 @@ local SUPPORTED_BAG_ADDONS = {
   "ArkInventory",
 }
 
-local COLS = 8
-local ROWS = 7
-local SLOTS_PER_PAGE = COLS * ROWS
-local SLOT_SIZE = 40
-local SLOT_PITCH = 44
-local HEADER_HEIGHT = 20
-local MAX_HEADERS = 20
-local VIEWPORT_TOP = 94
-local FOOTER_HEIGHT = 34
-local MAX_FRAME_HEIGHT = 520
-local MIN_FRAME_HEIGHT = 240
+local CONST = {
+  MAX_SLOTS = 200,
+  MAX_HEADERS = 16,
+  HEADER_HEIGHT = 18,
+  FOOTER_HEIGHT = 28,
+  MIN_FRAME_HEIGHT = 220,
+  MAX_FRAME_HEIGHT = 640,
+  PAD_X = 12,
+  SCROLL_GUTTER = 8,
+  VIEWPORT_TOP_COMPACT = 62,
+  VIEWPORT_TOP_FILTERS = 86,
+}
+
+local DEFAULT_CFG = {
+  enabled = true,
+  view = "category",
+  sort = "quality",
+  columns = 12,
+  slotSize = 36,
+  slotSpacing = 3,
+  showItemLevel = true,
+  qualityBorder = true,
+  showJunkCoin = true,
+  highlightNewItems = true,
+  showSellJunk = true,
+  showEmptySlots = true,
+  showFilterBar = false,
+  showAltCounts = true,
+}
+
+local MACRO_CATEGORIES = {
+  { id = "equipment", label = "Equipment", color = { 0.56, 0.78, 0.96 } },
+  { id = "consumable", label = "Consumables", color = { 0.44, 0.86, 0.54 } },
+  { id = "quest", label = "Quest Items", color = { 0.96, 0.82, 0.34 } },
+  { id = "trade", label = "Trade Goods", color = { 0.42, 0.82, 0.90 } },
+  { id = "recipe", label = "Recipes", color = { 0.76, 0.58, 0.94 } },
+  { id = "junk", label = "Junk", color = { 0.66, 0.62, 0.56 } },
+  { id = "other", label = "Other", color = { 0.78, 0.76, 0.72 } },
+  { id = "empty", label = "Empty Slots", color = { 0.58, 0.58, 0.62 } },
+}
+
+local CATEGORY_BY_ID = {}
+local CATEGORY_ORDER = {}
+for i = 1, #MACRO_CATEGORIES do
+  local c = MACRO_CATEGORIES[i]
+  CATEGORY_BY_ID[c.id] = c
+  CATEGORY_ORDER[c.id] = i
+end
 
 local CATEGORY_FILTERS = {
   { id = "all", label = "All" },
@@ -36,20 +73,46 @@ for i = 1, #CATEGORY_FILTERS do
   VALID_FILTERS[CATEGORY_FILTERS[i].id] = true
 end
 
-local bagFrame = nil
-local itemButtons = {}
-local categoryHeaders = {}
-local activeHeaderLabels = {}
-local yielded = false
-local currentPage = 1
-local totalPages = 1
-local scrollOffset = 0
-local maxScroll = 0
-local lastFrameHeight = 420
-local lastContentHeight = 0
-local blizzBagsHooked = false
-local justOpenedTick = nil
+local state = {
+  frame = nil,
+  itemButtons = {},
+  headers = {},
+  activeHeaderLabels = {},
+  yielded = false,
+  scrollOffset = 0,
+  maxScroll = 0,
+  lastFrameHeight = 420,
+  lastFrameWidth = 480,
+  lastContentHeight = 0,
+  lastViewportTop = CONST.VIEWPORT_TOP_COMPACT,
+  blizzBagsHooked = false,
+  tooltipHooked = false,
+  justOpenedTick = nil,
+}
+
+local bankSkin = {
+  chrome = setmetatable({}, { __mode = "k" }),
+  faded = setmetatable({}, { __mode = "k" }),
+  hooked = setmetatable({}, { __mode = "k" }),
+}
+
 local EnsureFrame
+
+local function ApplyTextShadow(fs)
+  if fs and fs.SetShadowOffset then
+    fs:SetShadowOffset(1, -1)
+    fs:SetShadowColor(0, 0, 0, 0.95)
+  end
+end
+
+local function Clamp(val, lo, hi)
+  if HL.Clamp then
+    return HL.Clamp(val, lo, hi)
+  end
+  if val < lo then return lo end
+  if val > hi then return hi end
+  return val
+end
 
 local function GetNow()
   local fn = rawget(_G, "GetTime")
@@ -67,32 +130,116 @@ local function IsInCombat()
   return type(fn) == "function" and fn() and true or false
 end
 
-local function ClassifyBucket(itemType, itemSubType)
-  local t = type(itemType) == "string" and string.lower(itemType) or ""
-  local st = type(itemSubType) == "string" and string.lower(itemSubType) or ""
-  if t == "armor" or t == "weapon" then
-    return "gear"
-  elseif t == "consumable" then
-    return "consumable"
-  elseif t == "trade goods" or t == "tradeskill" or t == "reagent" or t == "recipe" or t == "gem" or st == "reagent" then
-    return "trade"
-  elseif t == "quest" then
-    return "quest"
+local function IsForbiddenSafe(frame)
+  if frame and frame.IsForbidden then
+    local ok, forbidden = pcall(frame.IsForbidden, frame)
+    if ok and forbidden then
+      return true
+    end
   end
-  return "misc"
+  return false
 end
 
-local function FormatGoldCompact(copper)
-  local value = HL.SafeNumber(copper) or 0
+local function GetBagsConfig()
+  local db = HL.db and HL.db.bags
+  local cdb = HL.charDB and HL.charDB.bags
+  local cfg = {}
+  for k, v in pairs(DEFAULT_CFG) do
+    if db and db[k] ~= nil then
+      cfg[k] = db[k]
+    else
+      cfg[k] = v
+    end
+  end
+  if (not db or db.view == nil) and cdb and cdb.view then
+    cfg.view = cdb.view
+  end
+  if (not db or db.sort == nil) and cdb and cdb.sort then
+    cfg.sort = cdb.sort
+  end
+  cfg.view = (cfg.view == "list") and "list" or "category"
+  if cfg.sort ~= "name" and cfg.sort ~= "itemlevel" then
+    cfg.sort = "quality"
+  end
+  cfg.columns = Clamp(math.floor((tonumber(cfg.columns) or DEFAULT_CFG.columns) + 0.5), 6, 16)
+  cfg.slotSize = Clamp(math.floor((tonumber(cfg.slotSize) or DEFAULT_CFG.slotSize) + 0.5), 28, 48)
+  cfg.slotSpacing = Clamp(math.floor((tonumber(cfg.slotSpacing) or DEFAULT_CFG.slotSpacing) + 0.5), 1, 8)
+  if db and type(db.collapsed) == "table" then
+    cfg.collapsed = db.collapsed
+  else
+    cfg.collapsed = { empty = true }
+  end
+  return cfg
+end
+
+local function IsBagsEnabled()
+  return not (HL.db and HL.db.bags and HL.db.bags.enabled == false)
+end
+
+local function GetPlayerBagMax()
+  local raw = HL.SafeNumber(rawget(_G, "NUM_BAG_SLOTS"))
+  if raw and raw >= 0 and raw <= 5 then
+    return math.floor(raw)
+  end
+  return 4
+end
+
+local function FormatMoneyColored(copper)
+  local value = math.max(0, math.floor(HL.SafeNumber(copper) or 0))
   local gold = math.floor(value / 10000)
   local silver = math.floor((value % 10000) / 100)
   local cents = math.floor(value % 100)
   if gold > 0 then
-    return string.format("%dg %ds", gold, silver)
+    return string.format("|cFFFFD24C%dg|r |cFFD8DCE4%ds|r |cFFE08A54%dc|r", gold, silver, cents)
   elseif silver > 0 then
-    return string.format("%ds %dc", silver, cents)
+    return string.format("|cFFD8DCE4%ds|r |cFFE08A54%dc|r", silver, cents)
   end
-  return string.format("%dc", cents)
+  return string.format("|cFFE08A54%dc|r", cents)
+end
+
+local function GetQualityColor(quality)
+  local qualityColors = rawget(_G, "ITEM_QUALITY_COLORS")
+  local qc = qualityColors and qualityColors[quality]
+  if qc and qc.r and qc.g and qc.b then
+    return qc.r, qc.g, qc.b
+  end
+  if quality == 0 then return 0.62, 0.58, 0.54
+  elseif quality == 2 then return 0.12, 0.88, 0.12
+  elseif quality == 3 then return 0.00, 0.44, 0.87
+  elseif quality == 4 then return 0.64, 0.21, 0.93
+  elseif quality == 5 then return 1.00, 0.50, 0.00
+  end
+  return 0.94, 0.90, 0.82
+end
+
+local function ClassifyMacroCategory(itemType, itemSubType, quality, isQuestItem)
+  local t = type(itemType) == "string" and string.lower(itemType) or ""
+  local st = type(itemSubType) == "string" and string.lower(itemSubType) or ""
+  if isQuestItem or t == "quest" then
+    return "quest"
+  elseif t == "armor" or t == "weapon" then
+    return "equipment"
+  elseif t == "consumable" then
+    return "consumable"
+  elseif t == "recipe" then
+    return "recipe"
+  elseif t == "trade goods" or t == "tradeskill" or t == "reagent" or t == "gem"
+    or t == "item enhancement" or st == "reagent" then
+    return "trade"
+  elseif quality == 0 then
+    return "junk"
+  end
+  return "other"
+end
+
+local function MatchesFilterPill(filterId, bucket)
+  if filterId == "all" then return true end
+  if filterId == "gear" then return bucket == "equipment" end
+  if filterId == "consumable" then return bucket == "consumable" end
+  if filterId == "trade" then return bucket == "trade" or bucket == "recipe" end
+  if filterId == "quest" then return bucket == "quest" end
+  if filterId == "misc" then return bucket == "junk" or bucket == "other" end
+  return true
 end
 
 local function GetBagSlotSummary()
@@ -101,12 +248,9 @@ local function GetBagSlotSummary()
     return 0, 0
   end
   local freeFn = cContainer.GetContainerNumFreeSlots
-  local firstBag, lastBag = 0, 4
-  if HL.charDB and HL.charDB.bags and HL.charDB.bags.bankOpen then
-    lastBag = 11
-  end
+  local lastBag = GetPlayerBagMax()
   local free, total = 0, 0
-  for bag = firstBag, lastBag do
+  for bag = 0, lastBag do
     local okTotal, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
     numSlots = okTotal and HL.SafeNumber(numSlots) or 0
     if numSlots > 0 then
@@ -119,10 +263,6 @@ local function GetBagSlotSummary()
     end
   end
   return free, total
-end
-
-local function SafeNumber(value)
-  return HL.SafeNumber(value)
 end
 
 local function IsAddonLoadedSafe(name)
@@ -182,12 +322,33 @@ local function GetContainerInfo(bag, slot)
   if type(cContainer.GetContainerItemID) == "function" then
     local ok, itemID = pcall(cContainer.GetContainerItemID, bag, slot)
     if ok and itemID then
-      return {
-        itemID = itemID,
-      }
+      return { itemID = itemID }
     end
   end
   return nil
+end
+
+local function IsContainerQuestItem(bag, slot)
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) ~= "table" or type(cContainer.GetContainerItemQuestInfo) ~= "function" then
+    return false
+  end
+  local ok, a, b = pcall(cContainer.GetContainerItemQuestInfo, bag, slot)
+  if not ok then
+    return false
+  end
+  if type(a) == "table" then
+    return (a.isQuestItem == true) or (HL.SafeNumber(a.questID) ~= nil)
+  end
+  return (not HL.IsSecret(a) and a == true) or (HL.SafeNumber(b) ~= nil)
+end
+
+local function IsNewBagItem(bag, slot)
+  local cNew = rawget(_G, "C_NewItems")
+  if type(cNew) ~= "table" or type(cNew.IsNewItem) ~= "function" then
+    return false
+  end
+  return HL.SafeBool(cNew.IsNewItem, bag, slot) == true
 end
 
 local function GetItemDetails(itemID)
@@ -219,332 +380,958 @@ local function ResolveItemIcon(itemID)
   return nil
 end
 
-local function GetBagRange()
-  local cfg = HL.charDB and HL.charDB.bags
-  if cfg and cfg.bankOpen then
-    return 0, 11
-  end
-  return 0, 4
-end
-
-local function SortItems(items)
-  local cfg = HL.charDB and HL.charDB.bags
-  local view = cfg and cfg.view or "category"
-  local sort = cfg and cfg.sort or "name"
+local function SortItems(items, cfg)
+  local view = cfg.view or "category"
+  local sort = cfg.sort or "quality"
   table.sort(items, function(a, b)
-    if view == "category" and a.category ~= b.category then
-      return a.category < b.category
+    if view == "category" and a.categoryId ~= b.categoryId then
+      return (CATEGORY_ORDER[a.categoryId] or 99) < (CATEGORY_ORDER[b.categoryId] or 99)
     end
     if sort == "quality" then
       if a.quality ~= b.quality then
         return a.quality > b.quality
       end
+      if a.itemLevel ~= b.itemLevel then
+        return a.itemLevel > b.itemLevel
+      end
     elseif sort == "itemlevel" then
       if a.itemLevel ~= b.itemLevel then
         return a.itemLevel > b.itemLevel
       end
+      if a.quality ~= b.quality then
+        return a.quality > b.quality
+      end
     end
-    return a.name < b.name
+    if a.name ~= b.name then
+      return a.name < b.name
+    end
+    if a.bag ~= b.bag then
+      return a.bag < b.bag
+    end
+    return a.slot < b.slot
   end)
 end
 
-function Bags:GetItems()
+local function ScanBags(includeEmpty)
   local cContainer = rawget(_G, "C_Container")
   if type(cContainer) ~= "table" or type(cContainer.GetContainerNumSlots) ~= "function" then
-    return {}
+    return {}, {}
   end
-  local cfg = HL.charDB and HL.charDB.bags
-  local query = cfg and cfg.search or ""
-  query = string.lower(tostring(query))
-  local activeFilter = (cfg and cfg.categoryFilter) or "all"
+  local cfg = GetBagsConfig()
+  local cdb = HL.charDB and HL.charDB.bags
+  local query = string.lower(tostring((cdb and cdb.search) or ""))
+  local activeFilter = (cdb and cdb.categoryFilter) or "all"
   if not VALID_FILTERS[activeFilter] then
     activeFilter = "all"
   end
+
   local items = {}
-  local firstBag, lastBag = GetBagRange()
-  for bag = firstBag, lastBag do
+  local emptySlots = {}
+  local lastBag = GetPlayerBagMax()
+  for bag = 0, lastBag do
     local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
-    numSlots = okSlots and SafeNumber(numSlots) or 0
+    numSlots = okSlots and HL.SafeNumber(numSlots) or 0
     for slot = 1, numSlots do
       local info = GetContainerInfo(bag, slot)
       if info and info.itemID then
         local name, quality, itemLevel, itemType, itemSubType = GetItemDetails(info.itemID)
-        name = type(name) == "string" and name or ("Item " .. tostring(info.itemID))
-        quality = SafeNumber(quality or info.quality) or 0
-        itemLevel = SafeNumber(itemLevel or info.itemLevel) or 0
-        local category = tostring(itemSubType or itemType or ("Quality " .. tostring(quality)))
-        local bucket = ClassifyBucket(itemType, itemSubType)
-        local matchesFilter = (activeFilter == "all") or (bucket == activeFilter)
+        name = (type(name) == "string" and not HL.IsSecret(name)) and name or ("Item " .. tostring(info.itemID))
+        quality = HL.SafeNumber(quality) or HL.SafeNumber(info.quality) or 0
+        itemLevel = HL.SafeNumber(itemLevel) or HL.SafeNumber(info.itemLevel) or 0
+        local isQuest = IsContainerQuestItem(bag, slot)
+        local catId = ClassifyMacroCategory(itemType, itemSubType, quality, isQuest)
+        local catDef = CATEGORY_BY_ID[catId] or CATEGORY_BY_ID.other
+        local subCat = tostring(itemSubType or itemType or "")
+        local matchesFilter = MatchesFilterPill(activeFilter, catId)
         local matchesSearch = (query == "")
           or string.find(string.lower(name), query, 1, true)
-          or string.find(string.lower(category), query, 1, true)
+          or string.find(string.lower(catDef.label), query, 1, true)
+          or string.find(string.lower(subCat), query, 1, true)
         if matchesFilter and matchesSearch then
           items[#items + 1] = {
             bag = bag,
             slot = slot,
             itemID = info.itemID,
+            hyperlink = info.hyperlink,
             name = name,
             quality = quality,
             itemLevel = itemLevel,
-            category = category,
-            bucket = bucket,
-            stackCount = SafeNumber(info.stackCount) or 1,
+            categoryId = catId,
+            category = catDef.label,
+            subCategory = subCat,
+            bucket = catId,
+            isQuestItem = isQuest or catId == "quest",
+            hasNoValue = (info.hasNoValue == true),
+            isLocked = (info.isLocked == true),
+            isNew = IsNewBagItem(bag, slot),
+            stackCount = HL.SafeNumber(info.stackCount) or 1,
             icon = info.iconFileID or ResolveItemIcon(info.itemID),
           }
+        end
+      elseif includeEmpty and activeFilter == "all" and query == "" then
+        emptySlots[#emptySlots + 1] = { bag = bag, slot = slot }
+      end
+    end
+  end
+  SortItems(items, cfg)
+  return items, emptySlots
+end
+
+function Bags:GetItems()
+  local items = ScanBags(false)
+  return items
+end
+
+-- Bank frame skinning (weak-keyed, zero custom fields on Blizzard frames)
+local function FadeRegionSafe(bucket, region)
+  if not region or IsForbiddenSafe(region) or bucket.seen[region] then
+    return
+  end
+  if region.SetAlpha and region.GetAlpha then
+    local ok, alpha = pcall(region.GetAlpha, region)
+    local origAlpha = (ok and HL.SafeNumber(alpha)) or 1
+    bucket.seen[region] = true
+    bucket.list[#bucket.list + 1] = { region = region, alpha = origAlpha }
+    pcall(region.SetAlpha, region, 0)
+  end
+end
+
+local function RestoreBankSkin()
+  for _, chrome in pairs(bankSkin.chrome) do
+    if chrome and chrome.Hide then
+      pcall(chrome.Hide, chrome)
+    end
+  end
+  for frame, bucket in pairs(bankSkin.faded) do
+    if bucket and bucket.list then
+      for i = 1, #bucket.list do
+        local entry = bucket.list[i]
+        if entry and entry.region and entry.region.SetAlpha then
+          pcall(entry.region.SetAlpha, entry.region, entry.alpha or 1)
+        end
+      end
+    end
+    bankSkin.faded[frame] = nil
+  end
+end
+
+local function FadeBankDecorRegions(frame, includeDirectTextures)
+  if not frame or IsForbiddenSafe(frame) then
+    return
+  end
+  local bucket = bankSkin.faded[frame]
+  if not bucket then
+    bucket = { list = {}, seen = {} }
+    bankSkin.faded[frame] = bucket
+  end
+  FadeRegionSafe(bucket, frame.NineSlice)
+  FadeRegionSafe(bucket, frame.Bg)
+  FadeRegionSafe(bucket, frame.TitleBg)
+  FadeRegionSafe(bucket, frame.TopTileStreaks)
+  FadeRegionSafe(bucket, frame.PortraitContainer)
+  if frame.Inset then
+    FadeRegionSafe(bucket, frame.Inset.NineSlice)
+    FadeRegionSafe(bucket, frame.Inset.Bg)
+  end
+  if includeDirectTextures then
+    FadeRegionSafe(bucket, rawget(_G, "BankFrameBg"))
+    FadeRegionSafe(bucket, rawget(_G, "BankFrameTitleBg"))
+    FadeRegionSafe(bucket, rawget(_G, "BankPortraitTexture"))
+    FadeRegionSafe(bucket, rawget(_G, "BankFrameTopTileStreaks"))
+    if frame.GetRegions then
+      local regions = { frame:GetRegions() }
+      for i = 1, #regions do
+        local r = regions[i]
+        if r and r.GetObjectType then
+          local ok, objType = pcall(r.GetObjectType, r)
+          if ok and objType == "Texture" then
+            FadeRegionSafe(bucket, r)
+          end
         end
       end
     end
   end
-  SortItems(items)
-  return items
 end
 
-local function ApplyItemButton(button, item)
-  button.item = item
-  if item then
-    if button.icon then
-      if item.icon and button.icon.SetTexture then
-        pcall(button.icon.SetTexture, button.icon, item.icon)
+local function SkinOneBankFrame(frame, includeDirectTextures)
+  if not frame or IsForbiddenSafe(frame) then
+    return
+  end
+  if HL.db and HL.db.skinning and HL.db.skinning.enabled and HL.Skinning and HL.Skinning.Apply then
+    return
+  end
+  local chrome = bankSkin.chrome[frame]
+  if not chrome then
+    chrome = HL.CreateBackdropFrame("Frame", nil, frame)
+    if chrome.SetAllPoints then chrome:SetAllPoints(frame) end
+    if chrome.EnableMouse then chrome:EnableMouse(false) end
+    if chrome.SetFrameLevel then
+      local parentLevel = (frame.GetFrameLevel and frame:GetFrameLevel()) or 1
+      chrome:SetFrameLevel(math.max(0, parentLevel - 1))
+    end
+    bankSkin.chrome[frame] = chrome
+    if HL.Theme and HL.Theme.RegisterFrame then
+      HL.Theme:RegisterFrame(chrome, "panel")
+    end
+  end
+  if chrome.Show then
+    chrome:Show()
+  end
+  FadeBankDecorRegions(frame, includeDirectTextures)
+  if not bankSkin.hooked[frame] and frame.HookScript then
+    bankSkin.hooked[frame] = true
+    pcall(frame.HookScript, frame, "OnShow", function()
+      if IsBagsEnabled() and not state.yielded then
+        SkinOneBankFrame(frame, includeDirectTextures)
       end
-      if button.icon.Show then
-        button.icon:Show()
-      end
-    end
-    if button.levelText then
-      button.levelText:SetText(item.itemLevel > 0 and tostring(item.itemLevel) or "")
-    end
-    if button.countText then
-      button.countText:SetText(item.stackCount > 1 and tostring(item.stackCount) or "")
-    end
-    local qualityColors = rawget(_G, "ITEM_QUALITY_COLORS")
-    local color = qualityColors and qualityColors[item.quality]
-    if button.border and button.border.SetVertexColor then
-      if color then
-        button.border:SetVertexColor(color.r, color.g, color.b, 1)
-      else
-        button.border:SetVertexColor(0.55, 0.55, 0.55, 1)
-      end
-    end
-  else
-    button.item = nil
-    if button.icon then
-      if button.icon.SetTexture then
-        pcall(button.icon.SetTexture, button.icon, nil)
-      end
-      if button.icon.Hide then
-        button.icon:Hide()
-      end
-    end
-    if button.levelText then
-      button.levelText:SetText("")
-    end
-    if button.countText then
-      button.countText:SetText("")
-    end
-    if button.border and button.border.SetVertexColor then
-      button.border:SetVertexColor(0.25, 0.25, 0.25, 0.55)
-    end
+    end)
   end
 end
 
-local function QuickUse(item, mouseButton)
+local function ApplyBankSkin()
+  if state.yielded or not IsBagsEnabled() then
+    RestoreBankSkin()
+    return
+  end
+  SkinOneBankFrame(rawget(_G, "BankFrame"), true)
+  SkinOneBankFrame(rawget(_G, "WarbandBankFrame"), false)
+  FadeBankDecorRegions(rawget(_G, "BankPanel"), false)
+  FadeBankDecorRegions(rawget(_G, "AccountBankPanel"), false)
+  FadeBankDecorRegions(rawget(_G, "ReagentBankFrame"), false)
+  FadeBankDecorRegions(rawget(_G, "BankSlotsFrame"), false)
+end
+
+-- Account-wide character inventory & gold cache
+local function GetCharacterKey()
+  local realm = "Unknown"
+  local name = "Player"
+  local getRealm = rawget(_G, "GetRealmName")
+  if type(getRealm) == "function" then
+    local ok, r = pcall(getRealm)
+    if ok and type(r) == "string" and not HL.IsSecret(r) and r ~= "" then
+      realm = r
+    end
+  end
+  local unitName = rawget(_G, "UnitName")
+  if type(unitName) == "function" then
+    local ok, n = pcall(unitName, "player")
+    if ok and type(n) == "string" and not HL.IsSecret(n) and n ~= "" then
+      name = n
+    end
+  end
+  return realm, name
+end
+
+local function ScanContainerCounts(bagList)
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) ~= "table" or type(cContainer.GetContainerNumSlots) ~= "function" then
+    return nil
+  end
+  local counts = {}
+  for i = 1, #bagList do
+    local bag = bagList[i]
+    local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+    numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+    for slot = 1, numSlots do
+      local info = GetContainerInfo(bag, slot)
+      if info and info.itemID and not HL.IsSecret(info.itemID) then
+        local c = HL.SafeNumber(info.stackCount) or 1
+        counts[info.itemID] = (counts[info.itemID] or 0) + c
+      end
+    end
+  end
+  return counts
+end
+
+function Bags:RecordCharacterSnapshot()
+  local cfg = GetBagsConfig()
+  if cfg.showAltCounts == false then
+    return false
+  end
+  local root = rawget(_G, "HearthlightDB")
+  if type(root) ~= "table" then
+    if type(HL.db) == "table" then
+      root = HL.db
+    else
+      return false
+    end
+  end
+  local realm, name = GetCharacterKey()
+  root.bagsCache = root.bagsCache or {}
+  root.bagsCache[realm] = root.bagsCache[realm] or {}
+  local entry = root.bagsCache[realm][name] or {}
+
+  local getMoney = rawget(_G, "GetMoney")
+  if type(getMoney) == "function" then
+    local ok, copper = pcall(getMoney)
+    if ok then
+      entry.gold = HL.SafeNumber(copper) or entry.gold or 0
+    end
+  end
+  local unitClass = rawget(_G, "UnitClass")
+  if type(unitClass) == "function" then
+    local ok, _, classFile = pcall(unitClass, "player")
+    if ok and type(classFile) == "string" and not HL.IsSecret(classFile) then
+      entry.classFile = classFile
+    end
+  end
+
+  local bagList = {}
+  local lastBag = GetPlayerBagMax()
+  for b = 0, lastBag do
+    bagList[#bagList + 1] = b
+  end
+  local bagCounts = ScanContainerCounts(bagList)
+  if bagCounts then
+    entry.bags = bagCounts
+  end
+
+  local bankFrame = rawget(_G, "BankFrame")
+  local bankOpen = (HL.charDB and HL.charDB.bags and HL.charDB.bags.bankOpen)
+    or (bankFrame and not IsForbiddenSafe(bankFrame) and bankFrame.IsShown and HL.SafeBool(bankFrame.IsShown, bankFrame) == true)
+  if bankOpen then
+    local bankList = { -1, 5, 6, 7, 8, 9, 10, 11 }
+    local bankCounts = ScanContainerCounts(bankList)
+    if bankCounts then
+      entry.bank = bankCounts
+    end
+  end
+
+  root.bagsCache[realm][name] = entry
+  return true
+end
+
+function Bags:GetAltCounts(itemID)
+  itemID = HL.SafeNumber(itemID)
+  if not itemID then
+    return {}, 0
+  end
+  local root = rawget(_G, "HearthlightDB")
+  if type(root) ~= "table" then
+    root = HL.db
+  end
+  local realm = GetCharacterKey()
+  local realmCache = root and root.bagsCache and root.bagsCache[realm]
+  if type(realmCache) ~= "table" then
+    return {}, 0
+  end
+  local rows = {}
+  local grandTotal = 0
+  for charName, entry in pairs(realmCache) do
+    local b = (entry.bags and HL.SafeNumber(entry.bags[itemID])) or 0
+    local bk = (entry.bank and HL.SafeNumber(entry.bank[itemID])) or 0
+    local total = b + bk
+    if total > 0 then
+      rows[#rows + 1] = { name = charName, bags = b, bank = bk, total = total }
+      grandTotal = grandTotal + total
+    end
+  end
+  table.sort(rows, function(a, b)
+    if a.total ~= b.total then
+      return a.total > b.total
+    end
+    return a.name < b.name
+  end)
+  return rows, grandTotal
+end
+
+local function AppendAltCountsToTooltip(tooltip, itemID)
+  if not tooltip or IsForbiddenSafe(tooltip) or not IsBagsEnabled() or state.yielded then
+    return
+  end
+  local cfg = GetBagsConfig()
+  if cfg.showAltCounts == false then
+    return
+  end
+  local rows, grandTotal = Bags:GetAltCounts(itemID)
+  if #rows == 0 or not tooltip.AddDoubleLine then
+    return
+  end
+  if tooltip.AddLine then
+    tooltip:AddLine(" ")
+  end
+  for i = 1, #rows do
+    local r = rows[i]
+    local detail = (r.bank > 0) and string.format("%d (%d bag, %d bank)", r.total, r.bags, r.bank) or tostring(r.total)
+    pcall(tooltip.AddDoubleLine, tooltip, r.name, detail, 0.85, 0.78, 0.62, 0.96, 0.94, 0.88)
+  end
+  if #rows > 1 then
+    pcall(tooltip.AddDoubleLine, tooltip, "Total", tostring(grandTotal), 0.94, 0.76, 0.36, 1, 1, 1)
+  end
+end
+
+local function HookItemTooltips()
+  if state.tooltipHooked then
+    return
+  end
+  local tdp = rawget(_G, "TooltipDataProcessor")
+  local enum = rawget(_G, "Enum")
+  if type(tdp) == "table" and type(tdp.AddTooltipPostCall) == "function"
+    and type(enum) == "table" and type(enum.TooltipDataType) == "table"
+    and enum.TooltipDataType.Item ~= nil then
+    state.tooltipHooked = true
+    pcall(tdp.AddTooltipPostCall, enum.TooltipDataType.Item, function(tooltip, data)
+      if type(data) == "table" and data.id then
+        AppendAltCountsToTooltip(tooltip, data.id)
+      end
+    end)
+    return
+  end
+  local gt = rawget(_G, "GameTooltip")
+  if gt and not IsForbiddenSafe(gt) and gt.HookScript then
+    state.tooltipHooked = true
+    pcall(gt.HookScript, gt, "OnTooltipSetItem", function(tooltip)
+      if tooltip and tooltip.GetItem then
+        local ok, _, link = pcall(tooltip.GetItem, tooltip)
+        if ok and type(link) == "string" and not HL.IsSecret(link) then
+          local id = tonumber(string.match(link, "item:(%d+)"))
+          if id then
+            AppendAltCountsToTooltip(tooltip, id)
+          end
+        end
+      end
+    end)
+  end
+end
+
+-- Click, Drag, Bank Context & Sell Junk
+local function HasCursorItem()
+  local getCursorInfo = rawget(_G, "GetCursorInfo")
+  if type(getCursorInfo) == "function" then
+    local ok, infoType = pcall(getCursorInfo)
+    if ok and not HL.IsSecret(infoType) and infoType ~= nil then
+      return true
+    end
+    if ok then
+      return false
+    end
+  end
+  local cursorHasItem = rawget(_G, "CursorHasItem")
+  if type(cursorHasItem) == "function" then
+    return HL.SafeBool(cursorHasItem) == true
+  end
+  return false
+end
+
+local function GetActiveBankContext()
+  local bf = rawget(_G, "BankFrame")
+  local bankShown = false
+  if bf and not IsForbiddenSafe(bf) and bf.IsShown then
+    bankShown = HL.SafeBool(bf.IsShown, bf) == true
+  end
+  if not bankShown then
+    return false, nil, false
+  end
+  local bankType = nil
+  if bf.GetActiveBankType then
+    local ok, bt = pcall(bf.GetActiveBankType, bf)
+    if ok then
+      bankType = HL.SafeNumber(bt)
+    end
+  end
+  if bankType == nil then
+    local enum = rawget(_G, "Enum")
+    if type(enum) == "table" and type(enum.BankType) == "table" then
+      bankType = HL.SafeNumber(enum.BankType.Character)
+    end
+  end
+  local isReagentOpen = false
+  local rbf = rawget(_G, "ReagentBankFrame")
+  if rbf and not IsForbiddenSafe(rbf) and rbf.IsShown then
+    isReagentOpen = HL.SafeBool(rbf.IsShown, rbf) == true
+  end
+  return true, bankType, isReagentOpen
+end
+
+local function DropCursorIntoFirstFreeBagSlot()
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) == "table"
+    and type(cContainer.GetContainerNumSlots) == "function"
+    and type(cContainer.PickupContainerItem) == "function" then
+    local lastBag = GetPlayerBagMax()
+    for bag = 0, lastBag do
+      local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+      numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+      for slot = 1, numSlots do
+        local info = GetContainerInfo(bag, slot)
+        if not info or not info.itemID then
+          pcall(cContainer.PickupContainerItem, bag, slot)
+          return true
+        end
+      end
+    end
+  end
+  local putInBackpack = rawget(_G, "PutItemInBackpack")
+  if type(putInBackpack) == "function" then
+    pcall(putInBackpack)
+    return true
+  end
+  return false
+end
+
+local function IsMerchantShown()
+  local mf = rawget(_G, "MerchantFrame")
+  return mf and not IsForbiddenSafe(mf) and mf.IsShown and HL.SafeBool(mf.IsShown, mf) == true or false
+end
+
+local function HasSellableJunk()
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) ~= "table" or type(cContainer.GetContainerNumSlots) ~= "function" then
+    return false
+  end
+  local lastBag = GetPlayerBagMax()
+  for bag = 0, lastBag do
+    local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+    numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+    for slot = 1, numSlots do
+      local info = GetContainerInfo(bag, slot)
+      if info and info.itemID and not info.isLocked and not info.hasNoValue then
+        local _, quality = GetItemDetails(info.itemID)
+        local q = HL.SafeNumber(quality) or HL.SafeNumber(info.quality)
+        if q == 0 then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+function Bags:SellJunk()
+  if IsInCombat() or not IsMerchantShown() then
+    return 0
+  end
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) ~= "table" or type(cContainer.GetContainerNumSlots) ~= "function"
+    or type(cContainer.UseContainerItem) ~= "function" then
+    return 0
+  end
+  local sold = 0
+  local lastBag = GetPlayerBagMax()
+  for bag = 0, lastBag do
+    local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+    numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+    for slot = 1, numSlots do
+      local info = GetContainerInfo(bag, slot)
+      if info and info.itemID and not info.isLocked and not info.hasNoValue then
+        local _, quality = GetItemDetails(info.itemID)
+        local q = HL.SafeNumber(quality) or HL.SafeNumber(info.quality)
+        if q == 0 then
+          local ok = pcall(cContainer.UseContainerItem, bag, slot)
+          if ok then
+            sold = sold + 1
+          end
+        end
+      end
+    end
+  end
+  if sold > 0 and HL.Print then
+    HL.Print(string.format("Sold %d junk item%s.", sold, sold == 1 and "" or "s"))
+  end
+  return sold
+end
+
+local function QuickUse(button, mouseButton)
+  local item = button and button.item
+  local emptySlot = button and button.emptySlot
+  local cContainer = rawget(_G, "C_Container")
+  if mouseButton ~= "RightButton" and HasCursorItem() then
+    if type(cContainer) == "table" and type(cContainer.PickupContainerItem) == "function" then
+      if item then
+        pcall(cContainer.PickupContainerItem, item.bag, item.slot)
+        return
+      elseif emptySlot then
+        pcall(cContainer.PickupContainerItem, emptySlot.bag, emptySlot.slot)
+        return
+      end
+    end
+    DropCursorIntoFirstFreeBagSlot()
+    return
+  end
   if not item then
     return
   end
-  local cContainer = rawget(_G, "C_Container")
-  local shiftDown = rawget(_G, "IsShiftKeyDown")
-  local shift = type(shiftDown) == "function" and shiftDown() or false
-  if mouseButton == "RightButton" or shift then
-    if type(cContainer) == "table" and type(cContainer.PickupContainerItem) == "function" then
-      pcall(cContainer.PickupContainerItem, item.bag, item.slot)
+  if mouseButton == "RightButton" then
+    if IsInCombat() then
+      return
     end
-  elseif type(cContainer) == "table" and type(cContainer.UseContainerItem) == "function" then
-    pcall(cContainer.UseContainerItem, item.bag, item.slot)
+    if type(cContainer) == "table" and type(cContainer.UseContainerItem) == "function" then
+      local bankShown, bankType, isReagentOpen = GetActiveBankContext()
+      if bankShown and bankType ~= nil then
+        pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, bankType, isReagentOpen)
+      elseif bankShown then
+        pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, nil, isReagentOpen)
+      else
+        pcall(cContainer.UseContainerItem, item.bag, item.slot)
+      end
+    end
+    return
+  end
+
+  local shiftDown = rawget(_G, "IsShiftKeyDown")
+  local ctrlDown = rawget(_G, "IsControlKeyDown")
+  local shift = type(shiftDown) == "function" and shiftDown() and true or false
+  local ctrl = type(ctrlDown) == "function" and ctrlDown() and true or false
+  if shift or ctrl then
+    local link = item.hyperlink
+    if not link and type(cContainer) == "table" and type(cContainer.GetContainerItemLink) == "function" then
+      local ok, res = pcall(cContainer.GetContainerItemLink, item.bag, item.slot)
+      if ok and not HL.IsSecret(res) then
+        link = res
+      end
+    end
+    if shift then
+      local insertLink = rawget(_G, "ChatEdit_InsertLink")
+      if link and type(insertLink) == "function" then
+        local ok, handled = pcall(insertLink, link)
+        if ok and handled then return end
+      end
+      local handleModified = rawget(_G, "HandleModifiedItemClick")
+      if link and type(handleModified) == "function" then
+        local ok, handled = pcall(handleModified, link)
+        if ok and handled then return end
+      end
+      local splitFrame = rawget(_G, "StackSplitFrame")
+      if (item.stackCount or 1) > 1 and splitFrame and splitFrame.OpenStackSplitFrame then
+        pcall(splitFrame.OpenStackSplitFrame, splitFrame, item.stackCount, nil, "BOTTOMRIGHT", "TOPRIGHT")
+      end
+      return
+    end
+    if ctrl then
+      local dressUp = rawget(_G, "DressUpItemLink")
+      if link and type(dressUp) == "function" then
+        local ok, handled = pcall(dressUp, link)
+        if ok and handled ~= false then return end
+      end
+      local handleModified = rawget(_G, "HandleModifiedItemClick")
+      if link and type(handleModified) == "function" then
+        pcall(handleModified, link)
+      end
+      return
+    end
+  end
+
+  if type(cContainer) == "table" and type(cContainer.PickupContainerItem) == "function" then
+    pcall(cContainer.PickupContainerItem, item.bag, item.slot)
   end
 end
 
-local function CreateSlotBorder(button)
+-- Slot & header UI primitives
+local function CreateFourEdges(button, thickness, inset)
+  local ins = inset or 0
   local edges = {}
   local top = button:CreateTexture(nil, "OVERLAY")
   top:SetTexture("Interface\\Buttons\\WHITE8x8")
-  top:SetHeight(1)
-  top:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
-  top:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+  top:SetHeight(thickness)
+  top:SetPoint("TOPLEFT", button, "TOPLEFT", ins, -ins)
+  top:SetPoint("TOPRIGHT", button, "TOPRIGHT", -ins, -ins)
   edges[1] = top
 
   local bottom = button:CreateTexture(nil, "OVERLAY")
   bottom:SetTexture("Interface\\Buttons\\WHITE8x8")
-  bottom:SetHeight(1)
-  bottom:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
-  bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
+  bottom:SetHeight(thickness)
+  bottom:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", ins, ins)
+  bottom:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -ins, ins)
   edges[2] = bottom
 
   local left = button:CreateTexture(nil, "OVERLAY")
   left:SetTexture("Interface\\Buttons\\WHITE8x8")
-  left:SetWidth(1)
-  left:SetPoint("TOPLEFT", button, "TOPLEFT", 0, -1)
-  left:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 1)
+  left:SetWidth(thickness)
+  left:SetPoint("TOPLEFT", button, "TOPLEFT", ins, -(ins + thickness))
+  left:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", ins, ins + thickness)
   edges[3] = left
 
   local right = button:CreateTexture(nil, "OVERLAY")
   right:SetTexture("Interface\\Buttons\\WHITE8x8")
-  right:SetWidth(1)
-  right:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, -1)
-  right:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 1)
+  right:SetWidth(thickness)
+  right:SetPoint("TOPRIGHT", button, "TOPRIGHT", -ins, -(ins + thickness))
+  right:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -ins, ins + thickness)
   edges[4] = right
 
   return {
     edges = edges,
     SetVertexColor = function(self, r, g, b, a)
-      for i = 1, #self.edges do
+      for i = 1, 4 do
         local edge = self.edges[i]
         if edge and edge.SetVertexColor then
           edge:SetVertexColor(r, g, b, a)
         end
       end
     end,
+    SetShown = function(self, shown)
+      for i = 1, 4 do
+        local edge = self.edges[i]
+        if edge then
+          if shown then edge:Show() else edge:Hide() end
+        end
+      end
+    end,
   }
 end
 
-local function EnsureItemButtons()
-  if not bagFrame then
-    return
+local function ApplyItemButton(button, item, emptySlot, cfg)
+  button.item = item
+  button.emptySlot = emptySlot
+  if button.SetSize then
+    button:SetSize(cfg.slotSize, cfg.slotSize)
   end
-  local parent = bagFrame.scrollChild or bagFrame
-  for i = 1, SLOTS_PER_PAGE do
-    if not itemButtons[i] then
-      local button = HL.CreateBackdropFrame("Button", "HearthlightBagSlot" .. tostring(i), parent)
-      button:SetSize(SLOT_SIZE, SLOT_SIZE)
-      local col = (i - 1) % COLS
-      local row = math.floor((i - 1) / COLS)
-      button:SetPoint("TOPLEFT", parent, "TOPLEFT", 4 + col * SLOT_PITCH, -4 - row * SLOT_PITCH)
-      button:EnableMouse(true)
-      if button.RegisterForClicks then
-        button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  if item then
+    if button.icon then
+      if item.icon and button.icon.SetTexture then
+        pcall(button.icon.SetTexture, button.icon, item.icon)
       end
-
-      local icon = button:CreateTexture(nil, "ARTWORK")
-      icon:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
-      icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
-      if icon.SetTexCoord then
-        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-      end
-      button.icon = icon
-
-      button.border = CreateSlotBorder(button)
-
-      local countText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-      countText:SetPoint("TOPRIGHT", button, "TOPRIGHT", -2, -2)
-      button.countText = countText
-
-      local levelText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-      levelText:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
-      button.levelText = levelText
-
-      button:SetScript("OnClick", function(self, mouseButton)
-        QuickUse(self.item, mouseButton)
-      end)
-      button:SetScript("OnEnter", function(self)
-        local tooltip = rawget(_G, "GameTooltip")
-        if self.item and tooltip and tooltip.SetOwner then
-          tooltip:SetOwner(self, "ANCHOR_RIGHT")
-          if tooltip.SetBagItem then
-            pcall(tooltip.SetBagItem, tooltip, self.item.bag, self.item.slot)
-          end
-          if tooltip.Show then
-            tooltip:Show()
-          end
+      button.icon:Show()
+    end
+    local showLevel = (cfg.showItemLevel ~= false) and (item.bucket == "equipment") and ((item.itemLevel or 0) > 1)
+    if button.levelText then
+      if showLevel then
+        local qr, qg, qb = GetQualityColor(item.quality)
+        button.levelText:SetText(tostring(item.itemLevel))
+        if button.levelText.SetTextColor then
+          button.levelText:SetTextColor(qr, qg, qb, 1)
         end
-      end)
-      button:SetScript("OnLeave", function()
-        local tooltip = rawget(_G, "GameTooltip")
-        if tooltip and tooltip.Hide then
-          tooltip:Hide()
-        end
-      end)
-      itemButtons[i] = button
-      if HL.Theme and HL.Theme.RegisterFrame then
-        HL.Theme:RegisterFrame(button, "button")
+      else
+        button.levelText:SetText("")
       end
+    end
+    if button.countText then
+      button.countText:SetText((item.stackCount or 1) > 1 and tostring(item.stackCount) or "")
+    end
+    if button.junkIcon then
+      if cfg.showJunkCoin ~= false and item.quality == 0 and not item.hasNoValue then
+        button.junkIcon:Show()
+      else
+        button.junkIcon:Hide()
+      end
+    end
+    if button.newGlow then
+      button.newGlow:SetShown(cfg.highlightNewItems ~= false and item.isNew == true)
+    end
+    if button.border then
+      if cfg.qualityBorder ~= false then
+        if item.isQuestItem then
+          button.border:SetVertexColor(0.96, 0.80, 0.28, 0.96)
+        elseif item.quality >= 2 then
+          local qr, qg, qb = GetQualityColor(item.quality)
+          button.border:SetVertexColor(qr, qg, qb, 0.98)
+        elseif item.quality == 0 then
+          button.border:SetVertexColor(0.56, 0.46, 0.36, 0.82)
+        else
+          button.border:SetVertexColor(0.36, 0.36, 0.40, 0.85)
+        end
+      else
+        button.border:SetVertexColor(0.28, 0.28, 0.32, 0.82)
+      end
+    end
+  else
+    if button.icon then
+      if button.icon.SetTexture then pcall(button.icon.SetTexture, button.icon, nil) end
+      button.icon:Hide()
+    end
+    if button.levelText then button.levelText:SetText("") end
+    if button.countText then button.countText:SetText("") end
+    if button.junkIcon then button.junkIcon:Hide() end
+    if button.newGlow then button.newGlow:SetShown(false) end
+    if button.border then
+      button.border:SetVertexColor(0.18, 0.18, 0.22, 0.55)
     end
   end
 end
 
-local function IsBagsEnabled()
-  return not (HL.db and HL.db.bags and HL.db.bags.enabled == false)
+local function EnsureSlotButton(index)
+  if state.itemButtons[index] then
+    return state.itemButtons[index]
+  end
+  local parent = state.frame and (state.frame.scrollChild or state.frame)
+  if not parent then
+    return nil
+  end
+  local button = CreateFrame("Button", "HearthlightBagSlot" .. tostring(index), parent)
+  button:SetSize(DEFAULT_CFG.slotSize, DEFAULT_CFG.slotSize)
+  button:EnableMouse(true)
+  if button.RegisterForClicks then
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  end
+  if button.RegisterForDrag then
+    button:RegisterForDrag("LeftButton")
+  end
+
+  local slotBg = button:CreateTexture(nil, "BACKGROUND")
+  slotBg:SetAllPoints(button)
+  slotBg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  slotBg:SetVertexColor(0.04, 0.04, 0.06, 0.78)
+  button.slotBg = slotBg
+
+  local icon = button:CreateTexture(nil, "ARTWORK")
+  icon:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
+  icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+  if icon.SetTexCoord then icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+  button.icon = icon
+
+  local hover = button:CreateTexture(nil, "HIGHLIGHT")
+  hover:SetPoint("TOPLEFT", button, "TOPLEFT", 1, -1)
+  hover:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
+  hover:SetTexture("Interface\\Buttons\\WHITE8x8")
+  hover:SetVertexColor(1, 1, 1, 0.14)
+  hover:Hide()
+  button.hoverTex = hover
+
+  button.border = CreateFourEdges(button, 1, 0)
+  button.newGlow = CreateFourEdges(button, 2, 1)
+  button.newGlow:SetVertexColor(1.0, 0.86, 0.36, 0.90)
+  button.newGlow:SetShown(false)
+
+  local levelText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  levelText:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
+  ApplyTextShadow(levelText)
+  button.levelText = levelText
+
+  local countText = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  countText:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+  ApplyTextShadow(countText)
+  button.countText = countText
+
+  local junkIcon = button:CreateTexture(nil, "OVERLAY")
+  junkIcon:SetSize(11, 11)
+  junkIcon:SetPoint("TOPRIGHT", button, "TOPRIGHT", -2, -2)
+  junkIcon:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+  junkIcon:Hide()
+  button.junkIcon = junkIcon
+
+  button:SetScript("OnClick", function(self, mouseButton)
+    QuickUse(self, mouseButton)
+  end)
+  button:SetScript("OnDragStart", function(self)
+    local cContainer = rawget(_G, "C_Container")
+    if self.item and type(cContainer) == "table" and type(cContainer.PickupContainerItem) == "function" then
+      pcall(cContainer.PickupContainerItem, self.item.bag, self.item.slot)
+    end
+  end)
+  button:SetScript("OnReceiveDrag", function(self)
+    local cContainer = rawget(_G, "C_Container")
+    if type(cContainer) == "table" and type(cContainer.PickupContainerItem) == "function" then
+      if self.item then
+        pcall(cContainer.PickupContainerItem, self.item.bag, self.item.slot)
+        return
+      elseif self.emptySlot then
+        pcall(cContainer.PickupContainerItem, self.emptySlot.bag, self.emptySlot.slot)
+        return
+      end
+    end
+    if HasCursorItem() then
+      DropCursorIntoFirstFreeBagSlot()
+    end
+  end)
+  button:SetScript("OnEnter", function(self)
+    if self.hoverTex then self.hoverTex:Show() end
+    if self.item then
+      local tooltip = rawget(_G, "GameTooltip")
+      if tooltip and tooltip.SetOwner then
+        tooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if tooltip.SetBagItem then
+          pcall(tooltip.SetBagItem, tooltip, self.item.bag, self.item.slot)
+        end
+        if tooltip.Show then tooltip:Show() end
+      end
+      if self.item.isNew then
+        local cNew = rawget(_G, "C_NewItems")
+        if type(cNew) == "table" and type(cNew.RemoveNewItem) == "function" then
+          pcall(cNew.RemoveNewItem, self.item.bag, self.item.slot)
+        end
+        self.item.isNew = false
+        if self.newGlow then self.newGlow:SetShown(false) end
+      end
+      local showSell = rawget(_G, "ShowContainerSellCursor")
+      if IsMerchantShown() and type(showSell) == "function" then
+        pcall(showSell, self.item.bag, self.item.slot)
+      end
+    end
+  end)
+  button:SetScript("OnLeave", function(self)
+    if self.hoverTex then self.hoverTex:Hide() end
+    local tooltip = rawget(_G, "GameTooltip")
+    if tooltip and tooltip.Hide then tooltip:Hide() end
+    local resetCursor = rawget(_G, "ResetCursor")
+    if type(resetCursor) == "function" then
+      pcall(resetCursor)
+    end
+  end)
+
+  state.itemButtons[index] = button
+  return button
 end
 
-local function EnsureCategoryHeaders()
-  if not bagFrame then
-    return
+local function EnsureCategoryHeader(index)
+  if state.headers[index] then
+    return state.headers[index]
   end
-  local parent = bagFrame.scrollChild or bagFrame
-  for i = 1, MAX_HEADERS do
-    if not categoryHeaders[i] then
-      local hdr = CreateFrame("Frame", nil, parent)
-      hdr:SetSize(352, HEADER_HEIGHT)
-      hdr:Hide()
+  local parent = state.frame and (state.frame.scrollChild or state.frame)
+  if not parent then
+    return nil
+  end
+  local hdr = CreateFrame("Button", nil, parent)
+  hdr:SetSize(360, CONST.HEADER_HEIGHT)
+  hdr:EnableMouse(true)
+  hdr:Hide()
 
-      local text = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-      text:SetPoint("LEFT", hdr, "LEFT", 0, 1)
-      if text.SetJustifyH then
-        text:SetJustifyH("LEFT")
-      end
-      hdr.text = text
+  local text = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  text:SetPoint("LEFT", hdr, "LEFT", 0, 1)
+  if text.SetJustifyH then text:SetJustifyH("LEFT") end
+  ApplyTextShadow(text)
+  hdr.text = text
 
-      local line = hdr:CreateTexture(nil, "OVERLAY")
-      line:SetHeight(1)
-      line:SetTexture("Interface\\Buttons\\WHITE8x8")
-      line:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", 0, 2)
-      line:SetPoint("BOTTOMRIGHT", hdr, "BOTTOMRIGHT", 0, 2)
-      hdr.line = line
+  local line = hdr:CreateTexture(nil, "OVERLAY")
+  line:SetHeight(1)
+  line:SetTexture("Interface\\Buttons\\WHITE8x8")
+  line:SetPoint("BOTTOMLEFT", hdr, "BOTTOMLEFT", 0, 2)
+  line:SetPoint("BOTTOMRIGHT", hdr, "BOTTOMRIGHT", 0, 2)
+  hdr.line = line
 
-      categoryHeaders[i] = hdr
+  hdr:SetScript("OnClick", function(self)
+    if self.catId then
+      Bags:ToggleCategory(self.catId)
     end
-  end
+  end)
+
+  state.headers[index] = hdr
+  return hdr
 end
 
 local function ApplyThemeAccents(tokens)
-  if not bagFrame then
+  local f = state.frame
+  if not f then
     return
   end
   local accent = (tokens and tokens.accent) or { 0.85, 0.66, 0.34, 1 }
   local textPrimary = (tokens and tokens.textPrimary) or { 0.94, 0.90, 0.82, 1 }
   local textMuted = (tokens and tokens.textMuted) or { 0.68, 0.66, 0.60, 1 }
 
-  if bagFrame.title and bagFrame.title.SetTextColor then
-    bagFrame.title:SetTextColor(accent[1], accent[2], accent[3], 1)
+  if f.title and f.title.SetTextColor then
+    f.title:SetTextColor(accent[1], accent[2], accent[3], 1)
   end
-  if bagFrame.slotSummary and bagFrame.slotSummary.SetTextColor then
-    bagFrame.slotSummary:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 1)
+  if f.headerLine and f.headerLine.SetVertexColor then
+    f.headerLine:SetVertexColor(accent[1], accent[2], accent[3], 0.32)
   end
-  if bagFrame.goldText and bagFrame.goldText.SetTextColor then
-    bagFrame.goldText:SetTextColor(accent[1], accent[2], accent[3], 1)
+  if f.footerLine and f.footerLine.SetVertexColor then
+    f.footerLine:SetVertexColor(accent[1], accent[2], accent[3], 0.28)
   end
-  if bagFrame.pageText and bagFrame.pageText.SetTextColor then
-    bagFrame.pageText:SetTextColor(textPrimary[1], textPrimary[2], textPrimary[3], 1)
+  if f.searchPlaceholder and f.searchPlaceholder.SetTextColor then
+    f.searchPlaceholder:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 0.85)
   end
-  if bagFrame.searchPlaceholder and bagFrame.searchPlaceholder.SetTextColor then
-    bagFrame.searchPlaceholder:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 0.85)
+  if f.scrollThumb and f.scrollThumb.SetVertexColor then
+    f.scrollThumb:SetVertexColor(accent[1], accent[2], accent[3], 0.72)
   end
-  if bagFrame.scrollThumb and bagFrame.scrollThumb.SetVertexColor then
-    bagFrame.scrollThumb:SetVertexColor(accent[1], accent[2], accent[3], 0.65)
-  end
-  for i = 1, MAX_HEADERS do
-    local hdr = categoryHeaders[i]
-    if hdr then
-      if hdr.text and hdr.text.SetTextColor then
-        hdr.text:SetTextColor(accent[1], accent[2], accent[3], 1)
-      end
-      if hdr.line and hdr.line.SetVertexColor then
-        hdr.line:SetVertexColor(accent[1], accent[2], accent[3], 0.35)
-      end
+  if f.junkBtn and f.junkBtn.text and f.junkBtn.text.SetTextColor then
+    if IsMerchantShown() and HasSellableJunk() then
+      f.junkBtn.text:SetTextColor(accent[1], accent[2], accent[3], 1)
+    else
+      f.junkBtn.text:SetTextColor(textMuted[1], textMuted[2], textMuted[3], 0.75)
     end
   end
-  if bagFrame.filterButtons then
+  if f.filterButtons then
     local activeFilter = (HL.charDB and HL.charDB.bags and HL.charDB.bags.categoryFilter) or "all"
-    for i = 1, #bagFrame.filterButtons do
-      local fb = bagFrame.filterButtons[i]
+    for i = 1, #f.filterButtons do
+      local fb = f.filterButtons[i]
       if fb.text and fb.text.SetTextColor then
         if fb.filterId == activeFilter then
           fb.text:SetTextColor(accent[1], accent[2], accent[3], 1)
@@ -554,24 +1341,28 @@ local function ApplyThemeAccents(tokens)
       end
     end
   end
+  if f.searchText and f.searchText.SetTextColor then
+    f.searchText:SetTextColor(textPrimary[1], textPrimary[2], textPrimary[3], 1)
+  end
 end
 
 local function UpdateScrollThumb(viewportH, contentH)
-  local thumb = bagFrame and bagFrame.scrollThumb
+  local f = state.frame
+  local thumb = f and f.scrollThumb
   if not thumb then
     return
   end
-  if maxScroll <= 0 or viewportH <= 0 or contentH <= 0 then
+  if state.maxScroll <= 0 or viewportH <= 0 or contentH <= 0 then
     thumb:Hide()
     return
   end
   local thumbH = math.max(24, math.floor((viewportH / contentH) * viewportH))
   local travel = math.max(0, viewportH - thumbH)
-  local ratio = (maxScroll > 0) and (scrollOffset / maxScroll) or 0
+  local ratio = (state.maxScroll > 0) and (state.scrollOffset / state.maxScroll) or 0
   local topOffset = math.floor(travel * ratio)
   thumb:SetHeight(thumbH)
   if thumb.ClearAllPoints then thumb:ClearAllPoints() end
-  thumb:SetPoint("TOPRIGHT", bagFrame.scrollFrame, "TOPRIGHT", -1, -topOffset)
+  thumb:SetPoint("TOPRIGHT", f.scrollFrame, "TOPRIGHT", -1, -topOffset)
   thumb:Show()
 end
 
@@ -579,211 +1370,324 @@ function Bags:SetScroll(offset)
   local target = tonumber(offset) or 0
   if target < 0 then
     target = 0
-  elseif target > maxScroll then
-    target = maxScroll
+  elseif target > state.maxScroll then
+    target = state.maxScroll
   end
-  scrollOffset = target
-  if bagFrame and bagFrame.scrollFrame and bagFrame.scrollFrame.SetVerticalScroll then
-    pcall(bagFrame.scrollFrame.SetVerticalScroll, bagFrame.scrollFrame, scrollOffset)
+  state.scrollOffset = target
+  local f = state.frame
+  if f and f.scrollFrame and f.scrollFrame.SetVerticalScroll then
+    pcall(f.scrollFrame.SetVerticalScroll, f.scrollFrame, state.scrollOffset)
   end
-  local viewportH = math.max(1, lastFrameHeight - VIEWPORT_TOP - FOOTER_HEIGHT)
-  UpdateScrollThumb(viewportH, lastContentHeight)
+  local viewportH = math.max(1, state.lastFrameHeight - state.lastViewportTop - CONST.FOOTER_HEIGHT)
+  UpdateScrollThumb(viewportH, state.lastContentHeight)
 end
 
 function Bags:ScrollBy(delta)
-  self:SetScroll(scrollOffset + (tonumber(delta) or 0))
+  self:SetScroll(state.scrollOffset + (tonumber(delta) or 0))
 end
 
 function Bags:GetScrollMetrics()
   return {
-    frameHeight = lastFrameHeight,
-    contentHeight = lastContentHeight,
-    maxScroll = maxScroll,
-    scrollOffset = scrollOffset,
+    frameHeight = state.lastFrameHeight,
+    frameWidth = state.lastFrameWidth,
+    contentHeight = state.lastContentHeight,
+    maxScroll = state.maxScroll,
+    scrollOffset = state.scrollOffset,
   }
 end
 
-local function LayoutSlotsAndHeaders(items, offset)
-  EnsureItemButtons()
-  EnsureCategoryHeaders()
-  activeHeaderLabels = {}
-  local scrollParent = bagFrame.scrollChild or bagFrame
+local function IsCollapsed(cfg, catId)
+  return (cfg.collapsed and cfg.collapsed[catId] == true) or false
+end
 
-  for i = 1, MAX_HEADERS do
-    if categoryHeaders[i] then
-      categoryHeaders[i]:Hide()
-    end
+local function LayoutToolbar(frameW, gridW, cfg)
+  local f = state.frame
+  if not f then
+    return
   end
-
-  local view = (HL.charDB and HL.charDB.bags and HL.charDB.bags.view) or "category"
-  local pageCount = 0
-  for i = 1, SLOTS_PER_PAGE do
-    if items[offset + i] then
-      pageCount = pageCount + 1
-    end
-  end
-
-  if bagFrame.emptyText then
-    if pageCount == 0 then
-      bagFrame.emptyText:Show()
+  local junkShown = (cfg.showSellJunk ~= false)
+  local rightEdge = -CONST.PAD_X
+  if f.junkBtn then
+    if junkShown then
+      f.junkBtn:ClearAllPoints()
+      f.junkBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
+      f.junkBtn:Show()
+      rightEdge = rightEdge - 36 - 4
     else
-      bagFrame.emptyText:Hide()
+      f.junkBtn:Hide()
     end
   end
+  if f.sortBtn then
+    f.sortBtn:ClearAllPoints()
+    f.sortBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
+    rightEdge = rightEdge - 36 - 4
+  end
+  if f.viewBtn then
+    f.viewBtn:ClearAllPoints()
+    f.viewBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
+    rightEdge = rightEdge - 36 - 4
+  end
+  if f.optBtn then
+    f.optBtn:ClearAllPoints()
+    f.optBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", rightEdge, -34)
+    rightEdge = rightEdge - 30 - 4
+  end
+  if f.searchText then
+    local usedRight = math.abs(rightEdge)
+    local searchW = math.max(96, frameW - CONST.PAD_X - usedRight - 2)
+    f.searchText:SetWidth(searchW)
+  end
 
-  local cursorY = 4
-  if view == "list" then
-    local rowsUsed = 0
-    for i = 1, SLOTS_PER_PAGE do
-      local btn = itemButtons[i]
-      local item = items[offset + i]
-      ApplyItemButton(btn, item)
-      if item then
-        local col = (i - 1) % COLS
-        local row = math.floor((i - 1) / COLS)
-        if btn.ClearAllPoints then btn:ClearAllPoints() end
-        btn:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", 4 + col * SLOT_PITCH, -cursorY - row * SLOT_PITCH)
-        btn:Show()
-        rowsUsed = row + 1
+  local showFilters = (cfg.showFilterBar == true)
+  if f.filterButtons then
+    local pillCount = #f.filterButtons
+    local pillGap = 4
+    local pillW = math.max(36, math.floor((gridW + CONST.SCROLL_GUTTER - pillGap * (pillCount - 1)) / pillCount))
+    for i = 1, pillCount do
+      local fb = f.filterButtons[i]
+      if showFilters then
+        fb:SetSize(pillW, 18)
+        fb:ClearAllPoints()
+        fb:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X + (i - 1) * (pillW + pillGap), -60)
+        fb:Show()
       else
-        btn:Hide()
+        fb:Hide()
       end
     end
-    cursorY = cursorY + math.max(1, rowsUsed) * SLOT_PITCH
-  else
-    local catCounts = {}
-    for i = 1, pageCount do
-      local cat = items[offset + i].category
-      catCounts[cat] = (catCounts[cat] or 0) + 1
+  end
+
+  local viewportTop = showFilters and CONST.VIEWPORT_TOP_FILTERS or CONST.VIEWPORT_TOP_COMPACT
+  state.lastViewportTop = viewportTop
+  if f.scrollFrame then
+    f.scrollFrame:ClearAllPoints()
+    f.scrollFrame:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X, -viewportTop)
+    f.scrollFrame:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -CONST.PAD_X, CONST.FOOTER_HEIGHT)
+  end
+end
+
+local function LayoutContent(items, emptySlots, cfg)
+  local f = state.frame
+  local cols = cfg.columns
+  local slotSize = cfg.slotSize
+  local spacing = cfg.slotSpacing
+  local pitch = slotSize + spacing
+  local gridW = cols * slotSize + (cols - 1) * spacing
+  local frameW = gridW + (CONST.PAD_X * 2) + CONST.SCROLL_GUTTER
+
+  state.lastFrameWidth = frameW
+  f:SetWidth(frameW)
+  LayoutToolbar(frameW, gridW, cfg)
+
+  for i = 1, #state.headers do
+    state.headers[i]:Hide()
+  end
+  for i = 1, #state.itemButtons do
+    state.itemButtons[i]:Hide()
+  end
+  state.activeHeaderLabels = {}
+
+  local scrollParent = f.scrollChild or f
+  if scrollParent.SetWidth then
+    scrollParent:SetWidth(gridW)
+  end
+
+  local showEmpty = (cfg.showEmptySlots ~= false) and (#emptySlots > 0)
+  if f.emptyText then
+    if #items == 0 and not showEmpty then
+      f.emptyText:Show()
+    else
+      f.emptyText:Hide()
     end
-    local lastCat = nil
+  end
+
+  local cursorY = 2
+  local slotIdx = 0
+  local hdrIdx = 0
+
+  if cfg.view == "list" then
     local col = 0
-    local hdrIdx = 0
-    for i = 1, SLOTS_PER_PAGE do
-      local btn = itemButtons[i]
-      local item = items[offset + i]
-      ApplyItemButton(btn, item)
-      if item then
-        if item.category ~= lastCat then
-          if col > 0 then
-            cursorY = cursorY + SLOT_PITCH
-            col = 0
-          end
-          hdrIdx = hdrIdx + 1
-          local label = item.category .. " (" .. tostring(catCounts[item.category] or 1) .. ")"
-          activeHeaderLabels[#activeHeaderLabels + 1] = label
-          local hdr = categoryHeaders[hdrIdx]
-          if hdr then
-            if hdr.ClearAllPoints then hdr:ClearAllPoints() end
-            hdr:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", 4, -cursorY)
-            hdr.text:SetText(label)
-            hdr:Show()
-          end
-          cursorY = cursorY + HEADER_HEIGHT
-          lastCat = item.category
-        end
-        if btn.ClearAllPoints then btn:ClearAllPoints() end
-        btn:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", 4 + col * SLOT_PITCH, -cursorY)
+    for i = 1, #items do
+      if slotIdx >= CONST.MAX_SLOTS then break end
+      slotIdx = slotIdx + 1
+      local btn = EnsureSlotButton(slotIdx)
+      ApplyItemButton(btn, items[i], nil, cfg)
+      btn:ClearAllPoints()
+      btn:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", col * pitch, -cursorY)
+      btn:Show()
+      col = col + 1
+      if col >= cols then
+        col = 0
+        cursorY = cursorY + pitch
+      end
+    end
+    if showEmpty then
+      for i = 1, #emptySlots do
+        if slotIdx >= CONST.MAX_SLOTS then break end
+        slotIdx = slotIdx + 1
+        local btn = EnsureSlotButton(slotIdx)
+        ApplyItemButton(btn, nil, emptySlots[i], cfg)
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", col * pitch, -cursorY)
         btn:Show()
         col = col + 1
-        if col >= COLS then
+        if col >= cols then
           col = 0
-          cursorY = cursorY + SLOT_PITCH
+          cursorY = cursorY + pitch
         end
-      else
-        btn:Hide()
       end
     end
     if col > 0 then
-      cursorY = cursorY + SLOT_PITCH
+      cursorY = cursorY + pitch
     end
-    if pageCount == 0 then
-      cursorY = 4 + SLOT_PITCH
+  else
+    -- Group items by macro-category preserving canonical order
+    local groups = {}
+    for i = 1, #items do
+      local it = items[i]
+      local list = groups[it.categoryId]
+      if not list then
+        list = {}
+        groups[it.categoryId] = list
+      end
+      list[#list + 1] = it
+    end
+    if showEmpty then
+      groups.empty = emptySlots
+    end
+
+    for ci = 1, #MACRO_CATEGORIES do
+      local cat = MACRO_CATEGORIES[ci]
+      local list = groups[cat.id]
+      if list and #list > 0 then
+        hdrIdx = hdrIdx + 1
+        local collapsed = IsCollapsed(cfg, cat.id)
+        local caret = collapsed and "> " or "v "
+        local label = cat.label .. " (" .. tostring(#list) .. ")"
+        state.activeHeaderLabels[#state.activeHeaderLabels + 1] = label
+
+        local hdr = EnsureCategoryHeader(hdrIdx)
+        hdr.catId = cat.id
+        hdr:SetSize(gridW, CONST.HEADER_HEIGHT)
+        hdr:ClearAllPoints()
+        hdr:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", 0, -cursorY)
+        hdr.text:SetText(caret .. cat.label .. "  |cFF9E9B92" .. tostring(#list) .. "|r")
+        local c = cat.color
+        if hdr.text.SetTextColor then hdr.text:SetTextColor(c[1], c[2], c[3], 1) end
+        if hdr.line and hdr.line.SetVertexColor then hdr.line:SetVertexColor(c[1], c[2], c[3], 0.34) end
+        hdr:Show()
+        cursorY = cursorY + CONST.HEADER_HEIGHT + 2
+
+        if not collapsed then
+          local col = 0
+          for j = 1, #list do
+            if slotIdx >= CONST.MAX_SLOTS then break end
+            slotIdx = slotIdx + 1
+            local btn = EnsureSlotButton(slotIdx)
+            if cat.id == "empty" then
+              ApplyItemButton(btn, nil, list[j], cfg)
+            else
+              ApplyItemButton(btn, list[j], nil, cfg)
+            end
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", scrollParent, "TOPLEFT", col * pitch, -cursorY)
+            btn:Show()
+            col = col + 1
+            if col >= cols then
+              col = 0
+              cursorY = cursorY + pitch
+            end
+          end
+          if col > 0 then
+            cursorY = cursorY + pitch
+          end
+          cursorY = cursorY + 4
+        end
+      end
     end
   end
 
-  local contentH = math.max(SLOT_PITCH, cursorY + 4)
-  local frameH = HL.Clamp(VIEWPORT_TOP + contentH + FOOTER_HEIGHT, MIN_FRAME_HEIGHT, MAX_FRAME_HEIGHT)
-  local viewportH = math.max(1, frameH - VIEWPORT_TOP - FOOTER_HEIGHT)
-  lastContentHeight = contentH
-  lastFrameHeight = frameH
-  maxScroll = math.max(0, contentH - viewportH)
+  local contentH = math.max(pitch, cursorY + 2)
+  local frameH = Clamp(state.lastViewportTop + contentH + CONST.FOOTER_HEIGHT, CONST.MIN_FRAME_HEIGHT, CONST.MAX_FRAME_HEIGHT)
+  local viewportH = math.max(1, frameH - state.lastViewportTop - CONST.FOOTER_HEIGHT)
+  state.lastContentHeight = contentH
+  state.lastFrameHeight = frameH
+  state.maxScroll = math.max(0, contentH - viewportH)
 
-  if bagFrame.scrollChild and bagFrame.scrollChild.SetHeight then
-    bagFrame.scrollChild:SetHeight(contentH)
-  end
-  if bagFrame.SetHeight then
-    bagFrame:SetHeight(frameH)
-  end
-  Bags:SetScroll(scrollOffset)
+  if scrollParent.SetHeight then scrollParent:SetHeight(contentH) end
+  if f.SetHeight then f:SetHeight(frameH) end
+  Bags:SetScroll(state.scrollOffset)
 end
 
 function Bags:Refresh()
   EnsureFrame()
-  if yielded or not IsBagsEnabled() then
-    bagFrame:Hide()
+  local f = state.frame
+  if state.yielded or not IsBagsEnabled() then
+    f:Hide()
     return
   end
-  local items = self:GetItems()
-  totalPages = math.max(1, math.ceil(#items / SLOTS_PER_PAGE))
-  if currentPage > totalPages then
-    currentPage = totalPages
-  elseif currentPage < 1 then
-    currentPage = 1
-  end
-  local offset = (currentPage - 1) * SLOTS_PER_PAGE
-  LayoutSlotsAndHeaders(items, offset)
+  local cfg = GetBagsConfig()
+  local items, emptySlots = ScanBags(cfg.showEmptySlots ~= false)
+  LayoutContent(items, emptySlots, cfg)
 
   local targetQuery = (HL.charDB and HL.charDB.bags and HL.charDB.bags.search) or ""
-  if bagFrame.searchText then
-    if (not bagFrame.searchText.GetText) or (bagFrame.searchText:GetText() ~= targetQuery) then
-      bagFrame.searchText:SetText(targetQuery)
-    end
+  if f.searchText and ((not f.searchText.GetText) or (f.searchText:GetText() ~= targetQuery)) then
+    f.searchText:SetText(targetQuery)
   end
-  if bagFrame.searchPlaceholder then
-    if targetQuery == "" then
-      bagFrame.searchPlaceholder:Show()
-    else
-      bagFrame.searchPlaceholder:Hide()
-    end
+  if f.searchPlaceholder then
+    if targetQuery == "" then f.searchPlaceholder:Show() else f.searchPlaceholder:Hide() end
   end
-  if bagFrame.searchClearBtn then
-    if targetQuery == "" then
-      bagFrame.searchClearBtn:Hide()
-    else
-      bagFrame.searchClearBtn:Show()
-    end
+  if f.searchClearBtn then
+    if targetQuery == "" then f.searchClearBtn:Hide() else f.searchClearBtn:Show() end
   end
-  if bagFrame.title then
+  if f.title then
     local bankOpen = HL.charDB and HL.charDB.bags and HL.charDB.bags.bankOpen
-    bagFrame.title:SetText(bankOpen and "Hearthlight Bags & Bank" or "Hearthlight Bags")
+    f.title:SetText(bankOpen and "Hearthlight Bags  ·  Bank" or "Hearthlight Bags")
   end
-  if bagFrame.viewText then
-    bagFrame.viewText:SetText(HL.charDB.bags.view == "list" and "List" or "Category")
+  if f.viewText then
+    f.viewText:SetText(cfg.view == "list" and "Grid" or "Cat")
   end
-  if bagFrame.sortText then
-    local sortVal = HL.charDB.bags.sort or "name"
-    bagFrame.sortText:SetText(sortVal == "itemlevel" and "iLvl" or (sortVal == "quality" and "Quality" or "Name"))
-  end
-  if bagFrame.pageText then
-    bagFrame.pageText:SetText(string.format("%d/%d", currentPage, totalPages))
-  end
-  if bagFrame.slotSummary then
+  if f.slotSummary then
     local free, total = GetBagSlotSummary()
-    bagFrame.slotSummary:SetText(string.format("%d/%d free", free, total))
+    local hex = (free == 0) and "|cFFF25C54" or (free <= 5 and "|cFFF2B84B" or "|cFFA8A49B")
+    f.slotSummary:SetText(string.format("%sFree: %d / %d|r", hex, free, total))
   end
-  if bagFrame.goldText then
+  if f.goldText then
     local getMoney = rawget(_G, "GetMoney")
-    local copper = type(getMoney) == "function" and (select(2, pcall(getMoney))) or 0
-    bagFrame.goldText:SetText(FormatGoldCompact(copper))
+    local copper = 0
+    if type(getMoney) == "function" then
+      local ok, val = pcall(getMoney)
+      if ok then copper = HL.SafeNumber(val) or 0 end
+    end
+    f.goldText:SetText(FormatMoneyColored(copper))
   end
 
   local tokens = HL.Theme and HL.Theme.GetTokens and HL.Theme:GetTokens() or nil
   ApplyThemeAccents(tokens)
 end
 
+-- Public API
 function Bags:GetCategoryHeaders()
-  return activeHeaderLabels
+  return state.activeHeaderLabels
+end
+
+function Bags:IsCategoryCollapsed(catId)
+  local cfg = GetBagsConfig()
+  return IsCollapsed(cfg, catId)
+end
+
+function Bags:ToggleCategory(catId)
+  if type(catId) ~= "string" or not CATEGORY_BY_ID[catId] then
+    return false
+  end
+  HL.db = HL.db or {}
+  HL.db.bags = HL.db.bags or {}
+  if type(HL.db.bags.collapsed) ~= "table" then
+    HL.db.bags.collapsed = { empty = true }
+  end
+  local nextVal = not (HL.db.bags.collapsed[catId] == true)
+  HL.db.bags.collapsed[catId] = nextVal
+  self:Refresh()
+  return nextVal
 end
 
 function Bags:SetCategoryFilter(filterId)
@@ -794,50 +1698,29 @@ function Bags:SetCategoryFilter(filterId)
     target = "all"
   end
   HL.charDB.bags.categoryFilter = target
-  currentPage = 1
-  scrollOffset = 0
+  state.scrollOffset = 0
   self:Refresh()
 end
 
-function Bags:GetPage()
-  return currentPage
-end
-
-function Bags:GetTotalPages()
-  return totalPages
-end
-
-function Bags:SetPage(page)
-  local target = tonumber(page) or 1
-  if target < 1 then
-    target = 1
-  elseif target > totalPages then
-    target = totalPages
-  end
-  currentPage = target
-  scrollOffset = 0
-  self:Refresh()
-end
-
-function Bags:NextPage()
-  self:SetPage(currentPage + 1)
-end
-
-function Bags:PrevPage()
-  self:SetPage(currentPage - 1)
-end
+function Bags:GetPage() return 1 end
+function Bags:GetTotalPages() return 1 end
+function Bags:SetPage() self:Refresh() end
+function Bags:NextPage() end
+function Bags:PrevPage() end
 
 function Bags:GetSlotButtons()
-  EnsureItemButtons()
-  return itemButtons
+  return state.itemButtons
 end
 
 function Bags:SetView(view)
+  local target = (view == "list") and "list" or "category"
+  HL.db = HL.db or {}
+  HL.db.bags = HL.db.bags or {}
+  HL.db.bags.view = target
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
-  HL.charDB.bags.view = view == "list" and "list" or "category"
-  currentPage = 1
-  scrollOffset = 0
+  HL.charDB.bags.view = target
+  state.scrollOffset = 0
   self:Refresh()
 end
 
@@ -845,21 +1728,36 @@ function Bags:SetSearch(query)
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
   HL.charDB.bags.search = tostring(query or "")
-  currentPage = 1
-  scrollOffset = 0
+  state.scrollOffset = 0
   self:Refresh()
 end
 
 function Bags:SetSort(sort)
+  local target = (sort == "name" or sort == "itemlevel") and sort or "quality"
+  HL.db = HL.db or {}
+  HL.db.bags = HL.db.bags or {}
+  HL.db.bags.sort = target
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
-  if sort == "quality" or sort == "itemlevel" then
-    HL.charDB.bags.sort = sort
-  else
-    HL.charDB.bags.sort = "name"
+  HL.charDB.bags.sort = target
+  state.scrollOffset = 0
+  self:Refresh()
+end
+
+function Bags:ResetDefaults()
+  HL.db = HL.db or {}
+  HL.db.bags = {}
+  for k, v in pairs(DEFAULT_CFG) do
+    HL.db.bags[k] = v
   end
-  currentPage = 1
-  scrollOffset = 0
+  HL.db.bags.collapsed = { empty = true }
+  HL.charDB = HL.charDB or {}
+  HL.charDB.bags = HL.charDB.bags or {}
+  HL.charDB.bags.view = DEFAULT_CFG.view
+  HL.charDB.bags.sort = DEFAULT_CFG.sort
+  HL.charDB.bags.search = ""
+  HL.charDB.bags.categoryFilter = "all"
+  state.scrollOffset = 0
   self:Refresh()
 end
 
@@ -867,46 +1765,64 @@ function Bags:SetBankOpen(open)
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
   HL.charDB.bags.bankOpen = open and true or false
-  currentPage = 1
-  scrollOffset = 0
+  if open then
+    ApplyBankSkin()
+  end
+  state.scrollOffset = 0
   self:Refresh()
 end
 
+function Bags:ApplyBankSkin()
+  ApplyBankSkin()
+end
+
+function Bags:RestoreBankSkin()
+  RestoreBankSkin()
+end
+
 function Bags:ApplyOwnership()
-  yielded = IsThirdPartyBagAddonLoaded()
-  if (yielded or not IsBagsEnabled()) and bagFrame then
-    bagFrame:Hide()
+  state.yielded = IsThirdPartyBagAddonLoaded()
+  if state.yielded or not IsBagsEnabled() then
+    if state.frame then
+      state.frame:Hide()
+    end
+    RestoreBankSkin()
+  else
+    ApplyBankSkin()
   end
-  return not yielded
+  return not state.yielded
 end
 
 function Bags:IsYielded()
-  return yielded
+  return state.yielded
 end
 
 function Bags:Open()
-  if yielded or not IsBagsEnabled() then
+  if state.yielded or not IsBagsEnabled() then
     return false
   end
   EnsureFrame()
-  bagFrame:Show()
+  state.frame:Show()
+  if state.frame.SetAlpha then
+    state.frame:SetAlpha(1)
+  end
   self:Refresh()
   return true
 end
 
 function Bags:Close()
-  if bagFrame then
-    bagFrame:Hide()
+  if state.frame then
+    state.frame:Hide()
   end
 end
 
 function Bags:Toggle()
-  if yielded or not IsBagsEnabled() then
+  if state.yielded or not IsBagsEnabled() then
     return false
   end
   EnsureFrame()
-  if bagFrame:IsShown() then
-    bagFrame:Hide()
+  if state.frame:IsShown() then
+    state.frame:Hide()
   else
     self:Open()
   end
@@ -930,88 +1846,104 @@ local function HideBlizzardBagsSafe()
 end
 
 local function HookBlizzardBags()
-  if blizzBagsHooked then
+  if state.blizzBagsHooked then
     return
   end
   local hook = rawget(_G, "hooksecurefunc")
   if type(hook) ~= "function" then
     return
   end
-  blizzBagsHooked = true
+  state.blizzBagsHooked = true
 
   local function HandleOpen()
-    if not IsBagsEnabled() or yielded or IsInCombat() then
-      return
-    end
+    if not IsBagsEnabled() or state.yielded or IsInCombat() then return end
     HideBlizzardBagsSafe()
-    if not bagFrame or not bagFrame:IsShown() then
-      justOpenedTick = GetNow()
+    if not state.frame or not state.frame:IsShown() then
+      state.justOpenedTick = GetNow()
       Bags:Open()
     end
   end
-
   local function HandleToggle()
-    if not IsBagsEnabled() or yielded or IsInCombat() then
-      return
-    end
+    if not IsBagsEnabled() or state.yielded or IsInCombat() then return end
     HideBlizzardBagsSafe()
     local now = GetNow()
-    if justOpenedTick and justOpenedTick == now then
-      justOpenedTick = nil
+    if state.justOpenedTick and state.justOpenedTick == now then
+      state.justOpenedTick = nil
       return
     end
     Bags:Toggle()
   end
-
   local function HandleClose()
-    if not IsBagsEnabled() or yielded then
-      return
-    end
-    justOpenedTick = nil
+    if not IsBagsEnabled() or state.yielded then return end
+    state.justOpenedTick = nil
     Bags:Close()
   end
 
-  if type(rawget(_G, "OpenAllBags")) == "function" then
-    pcall(hook, "OpenAllBags", HandleOpen)
+  if type(rawget(_G, "OpenAllBags")) == "function" then pcall(hook, "OpenAllBags", HandleOpen) end
+  if type(rawget(_G, "OpenBackpack")) == "function" then pcall(hook, "OpenBackpack", HandleOpen) end
+  if type(rawget(_G, "ToggleAllBags")) == "function" then pcall(hook, "ToggleAllBags", HandleToggle) end
+  if type(rawget(_G, "ToggleBackpack")) == "function" then pcall(hook, "ToggleBackpack", HandleToggle) end
+  if type(rawget(_G, "CloseAllBags")) == "function" then pcall(hook, "CloseAllBags", HandleClose) end
+  if type(rawget(_G, "CloseBackpack")) == "function" then pcall(hook, "CloseBackpack", HandleClose) end
+end
+
+local function MakeToolbarButton(parent, name, width, label, tipText, onClick)
+  local btn = HL.CreateBackdropFrame("Button", name, parent)
+  btn:SetSize(width, 22)
+  btn:EnableMouse(true)
+  local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+  fs:SetText(label)
+  ApplyTextShadow(fs)
+  btn.text = fs
+  btn:SetScript("OnClick", onClick)
+  if tipText then
+    btn:SetScript("OnEnter", function(self)
+      local tooltip = rawget(_G, "GameTooltip")
+      if tooltip and tooltip.SetOwner then
+        tooltip:SetOwner(self, "ANCHOR_TOP")
+        if tooltip.SetText then tooltip:SetText(tipText) end
+        if tooltip.Show then tooltip:Show() end
+      end
+    end)
+    btn:SetScript("OnLeave", function()
+      local tooltip = rawget(_G, "GameTooltip")
+      if tooltip and tooltip.Hide then tooltip:Hide() end
+    end)
   end
-  if type(rawget(_G, "OpenBackpack")) == "function" then
-    pcall(hook, "OpenBackpack", HandleOpen)
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(btn, "button")
   end
-  if type(rawget(_G, "ToggleAllBags")) == "function" then
-    pcall(hook, "ToggleAllBags", HandleToggle)
-  end
-  if type(rawget(_G, "ToggleBackpack")) == "function" then
-    pcall(hook, "ToggleBackpack", HandleToggle)
-  end
-  if type(rawget(_G, "CloseAllBags")) == "function" then
-    pcall(hook, "CloseAllBags", HandleClose)
-  end
-  if type(rawget(_G, "CloseBackpack")) == "function" then
-    pcall(hook, "CloseBackpack", HandleClose)
-  end
+  return btn
 end
 
 function EnsureFrame()
-  if bagFrame then
-    return bagFrame
+  if state.frame then
+    return state.frame
   end
-  bagFrame = HL.CreateBackdropFrame("Frame", "HearthlightBagsFrame", _G.UIParent)
-  bagFrame:SetSize(396, 420)
-  bagFrame:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 0)
-  bagFrame:SetFrameStrata("DIALOG")
-  bagFrame:EnableMouse(true)
-  if bagFrame.SetMovable then bagFrame:SetMovable(true) end
-  if bagFrame.SetClampedToScreen then bagFrame:SetClampedToScreen(true) end
-  if bagFrame.RegisterForDrag then bagFrame:RegisterForDrag("LeftButton") end
-  bagFrame:SetScript("OnDragStart", function(self)
-    if not IsInCombat() and self.StartMoving then
+  local f = HL.CreateBackdropFrame("Frame", "HearthlightBagsFrame", _G.UIParent)
+  f:SetSize(480, 420)
+  f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 0)
+  f:SetFrameStrata("DIALOG")
+  f:EnableMouse(true)
+  if f.SetMovable then f:SetMovable(true) end
+  if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+  if f.RegisterForDrag then f:RegisterForDrag("LeftButton") end
+  f:SetScript("OnDragStart", function(self)
+    if not IsInCombat() and not HasCursorItem() and self.StartMoving then
       self:StartMoving()
     end
   end)
-  bagFrame:SetScript("OnDragStop", function(self)
-    if self.StopMovingOrSizing then
-      self:StopMovingOrSizing()
+  f:SetScript("OnReceiveDrag", function()
+    if HasCursorItem() then DropCursorIntoFirstFreeBagSlot() end
+  end)
+  f:SetScript("OnMouseUp", function(_, mouseButton)
+    if mouseButton == "LeftButton" and HasCursorItem() then
+      DropCursorIntoFirstFreeBagSlot()
     end
+  end)
+  f:SetScript("OnDragStop", function(self)
+    if self.StopMovingOrSizing then self:StopMovingOrSizing() end
     if self.GetPoint and HL.db then
       local point, _, relPoint, x, y = self:GetPoint()
       if point then
@@ -1029,76 +1961,42 @@ function EnsureFrame()
   if type(special) == "table" then
     special[#special + 1] = "HearthlightBagsFrame"
   end
-  bagFrame:Hide()
+  f:Hide()
+  state.frame = f
 
-  local title = bagFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  title:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16, -15)
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(f, "panel", function(_, tokens)
+      ApplyThemeAccents(tokens)
+    end)
+  end
+
+  -- Row 1: Header
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X, -9)
   title:SetText("Hearthlight Bags")
-  bagFrame.title = title
+  ApplyTextShadow(title)
+  f.title = title
 
-  local closeBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsCloseButton", bagFrame)
-  closeBtn:SetSize(22, 22)
-  closeBtn:SetPoint("TOPRIGHT", bagFrame, "TOPRIGHT", -12, -12)
-  closeBtn:SetScript("OnClick", function()
+  local closeBtn = MakeToolbarButton(f, "HearthlightBagsCloseButton", 20, "X", "Close Bags", function()
     Bags:Close()
   end)
-  local closeText = closeBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  closeText:SetPoint("CENTER", closeBtn, "CENTER", 0, 0)
-  closeText:SetText("X")
-  closeBtn.text = closeText
+  closeBtn:SetSize(20, 20)
+  closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -7)
 
-  local viewBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsViewButton", bagFrame)
-  viewBtn:SetSize(64, 22)
-  viewBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
-  viewBtn:SetScript("OnClick", function()
-    local current = HL.charDB.bags.view
-    Bags:SetView(current == "list" and "category" or "list")
-  end)
-  local viewText = viewBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  viewText:SetPoint("CENTER", viewBtn, "CENTER", 0, 0)
-  bagFrame.viewText = viewText
-  viewBtn.text = viewText
+  local headerLine = f:CreateTexture(nil, "OVERLAY")
+  headerLine:SetHeight(1)
+  headerLine:SetTexture("Interface\\Buttons\\WHITE8x8")
+  headerLine:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X, -29)
+  headerLine:SetPoint("TOPRIGHT", f, "TOPRIGHT", -CONST.PAD_X, -29)
+  f.headerLine = headerLine
 
-  local sortBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsSortButton", bagFrame)
-  sortBtn:SetSize(56, 22)
-  sortBtn:SetPoint("RIGHT", viewBtn, "LEFT", -4, 0)
-  sortBtn:SetScript("OnClick", function()
-    local current = HL.charDB.bags.sort
-    local nextSort = current == "name" and "quality" or (current == "quality" and "itemlevel" or "name")
-    Bags:SetSort(nextSort)
-  end)
-  local sortText = sortBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  sortText:SetPoint("CENTER", sortBtn, "CENTER", 0, 0)
-  bagFrame.sortText = sortText
-  sortBtn.text = sortText
-
-  local cleanBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsCleanButton", bagFrame)
-  cleanBtn:SetSize(48, 22)
-  cleanBtn:SetPoint("RIGHT", sortBtn, "LEFT", -4, 0)
-  cleanBtn:SetScript("OnClick", function()
-    local cContainer = rawget(_G, "C_Container")
-    if type(cContainer) == "table" and type(cContainer.SortBags) == "function" then
-      pcall(cContainer.SortBags)
-    end
-    Bags:Refresh()
-  end)
-  local cleanText = cleanBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  cleanText:SetPoint("CENTER", cleanBtn, "CENTER", 0, 0)
-  cleanText:SetText("Clean")
-  cleanBtn.text = cleanText
-
-  local search = HL.CreateBackdropFrame("EditBox", "HearthlightBagsSearch", bagFrame)
-  search:SetSize(356, 22)
-  search:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16, -40)
-  if search.SetFontObject then
-    search:SetFontObject("ChatFontNormal")
-  end
-  if search.SetTextInsets then
-    search:SetTextInsets(8, 22, 0, 0)
-  end
-  if search.SetAutoFocus then
-    search:SetAutoFocus(false)
-  end
+  -- Row 2: Search + compact toolbar
+  local search = HL.CreateBackdropFrame("EditBox", "HearthlightBagsSearch", f)
+  search:SetSize(260, 22)
+  search:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X, -34)
+  if search.SetFontObject then search:SetFontObject("ChatFontNormal") end
+  if search.SetTextInsets then search:SetTextInsets(8, 22, 0, 0) end
+  if search.SetAutoFocus then search:SetAutoFocus(false) end
   search:SetScript("OnTextChanged", function(self)
     local text = (self.GetText and self:GetText()) or ""
     if HL.charDB and HL.charDB.bags and HL.charDB.bags.search == text then
@@ -1107,152 +2005,213 @@ function EnsureFrame()
     Bags:SetSearch(text)
   end)
   search:SetScript("OnEscapePressed", function(self)
-    if self.ClearFocus then
-      self:ClearFocus()
-    end
+    if self.ClearFocus then self:ClearFocus() end
   end)
   search:SetScript("OnEnterPressed", function(self)
-    if self.ClearFocus then
-      self:ClearFocus()
-    end
+    if self.ClearFocus then self:ClearFocus() end
   end)
-  bagFrame.searchText = search
+  f.searchText = search
 
   local placeholder = search:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   placeholder:SetPoint("LEFT", search, "LEFT", 8, 0)
   placeholder:SetText("Search items or categories...")
-  bagFrame.searchPlaceholder = placeholder
+  f.searchPlaceholder = placeholder
 
   local clearBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsSearchClear", search)
   clearBtn:SetSize(18, 18)
   clearBtn:SetPoint("RIGHT", search, "RIGHT", -2, 0)
-  clearBtn:SetScript("OnClick", function()
-    Bags:SetSearch("")
-  end)
+  clearBtn:SetScript("OnClick", function() Bags:SetSearch("") end)
   local clearText = clearBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   clearText:SetPoint("CENTER", clearBtn, "CENTER", 0, 0)
   clearText:SetText("x")
   clearBtn:Hide()
-  bagFrame.searchClearBtn = clearBtn
+  f.searchClearBtn = clearBtn
 
-  if HL.Theme and HL.Theme.RegisterFrame then
-    HL.Theme:RegisterFrame(bagFrame, "panel", function(_, tokens)
-      ApplyThemeAccents(tokens)
-    end)
-  end
+  f.optBtn = MakeToolbarButton(f, "HearthlightBagsOptButton", 30, "Opt", "Bag Settings", function()
+    if HL.Config and HL.Config.ShowPage then
+      HL.Config:ShowPage("Bags")
+    elseif HL.Config and HL.Config.Show then
+      HL.Config:Show()
+    end
+  end)
+  f.viewBtn = MakeToolbarButton(f, "HearthlightBagsViewButton", 36, "Cat", "Toggle Categories / Single Grid", function()
+    local cfg = GetBagsConfig()
+    Bags:SetView(cfg.view == "list" and "category" or "list")
+  end)
+  f.viewText = f.viewBtn.text
 
-  bagFrame.filterButtons = {}
-  local filterWidth = 56
+  f.sortBtn = MakeToolbarButton(f, "HearthlightBagsSortButton", 36, "Sort", "Sort Bags", function()
+    local cContainer = rawget(_G, "C_Container")
+    if type(cContainer) == "table" and type(cContainer.SortBags) == "function" then
+      pcall(cContainer.SortBags)
+    end
+    Bags:Refresh()
+  end)
+
+  f.junkBtn = MakeToolbarButton(f, "HearthlightBagsJunkButton", 36, "Junk", "Sell All Junk (at Vendor)", function()
+    Bags:SellJunk()
+  end)
+
+  -- Optional Row 3: Quick filter pills
+  f.filterButtons = {}
   for i = 1, #CATEGORY_FILTERS do
     local filter = CATEGORY_FILTERS[i]
-    local fb = HL.CreateBackdropFrame("Button", "HearthlightBagsFilter" .. filter.label, bagFrame)
-    fb:SetSize(filterWidth, 20)
-    fb:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 16 + (i - 1) * 60, -68)
-    fb.filterId = filter.id
-    local ft = fb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    ft:SetPoint("CENTER", fb, "CENTER", 0, 0)
-    ft:SetText(filter.label)
-    fb.text = ft
-    fb:SetScript("OnClick", function()
+    local fb = MakeToolbarButton(f, "HearthlightBagsFilter" .. filter.label, 52, filter.label, nil, function()
       Bags:SetCategoryFilter(filter.id)
     end)
-    bagFrame.filterButtons[i] = fb
-    if HL.Theme and HL.Theme.RegisterFrame then
-      HL.Theme:RegisterFrame(fb, "button")
-    end
+    fb.filterId = filter.id
+    fb:Hide()
+    f.filterButtons[i] = fb
   end
 
-  local scrollFrame = CreateFrame("ScrollFrame", "HearthlightBagsScrollFrame", bagFrame)
-  scrollFrame:SetPoint("TOPLEFT", bagFrame, "TOPLEFT", 12, -VIEWPORT_TOP)
-  scrollFrame:SetPoint("BOTTOMRIGHT", bagFrame, "BOTTOMRIGHT", -12, FOOTER_HEIGHT)
-  if scrollFrame.SetClipsChildren then
-    scrollFrame:SetClipsChildren(true)
-  end
-  if scrollFrame.EnableMouseWheel then
-    scrollFrame:EnableMouseWheel(true)
-  end
+  -- Scrollable item viewport
+  local scrollFrame = CreateFrame("ScrollFrame", "HearthlightBagsScrollFrame", f)
+  scrollFrame:SetPoint("TOPLEFT", f, "TOPLEFT", CONST.PAD_X, -CONST.VIEWPORT_TOP_COMPACT)
+  scrollFrame:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -CONST.PAD_X, CONST.FOOTER_HEIGHT)
+  if scrollFrame.SetClipsChildren then scrollFrame:SetClipsChildren(true) end
+  if scrollFrame.EnableMouse then scrollFrame:EnableMouse(true) end
+  if scrollFrame.EnableMouseWheel then scrollFrame:EnableMouseWheel(true) end
+  scrollFrame:SetScript("OnReceiveDrag", function()
+    if HasCursorItem() then DropCursorIntoFirstFreeBagSlot() end
+  end)
+  scrollFrame:SetScript("OnMouseUp", function(_, mouseButton)
+    if mouseButton == "LeftButton" and HasCursorItem() then
+      DropCursorIntoFirstFreeBagSlot()
+    end
+  end)
   scrollFrame:SetScript("OnMouseWheel", function(_, delta)
-    Bags:ScrollBy(-(tonumber(delta) or 0) * 36)
+    Bags:ScrollBy(-(tonumber(delta) or 0) * 40)
   end)
 
   local scrollChild = CreateFrame("Frame", "HearthlightBagsScrollChild", scrollFrame)
-  scrollChild:SetSize(360, 200)
-  if scrollFrame.SetScrollChild then
-    scrollFrame:SetScrollChild(scrollChild)
-  end
+  scrollChild:SetSize(440, 200)
+  if scrollFrame.SetScrollChild then scrollFrame:SetScrollChild(scrollChild) end
 
   local scrollThumb = scrollFrame:CreateTexture(nil, "OVERLAY")
-  scrollThumb:SetWidth(4)
+  scrollThumb:SetWidth(3)
   scrollThumb:SetHeight(40)
   scrollThumb:SetTexture("Interface\\Buttons\\WHITE8x8")
   scrollThumb:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", -1, 0)
   scrollThumb:Hide()
 
-  bagFrame.scrollFrame = scrollFrame
-  bagFrame.scrollChild = scrollChild
-  bagFrame.scrollThumb = scrollThumb
+  f.scrollFrame = scrollFrame
+  f.scrollChild = scrollChild
+  f.scrollThumb = scrollThumb
 
   local emptyText = scrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   emptyText:SetPoint("TOP", scrollChild, "TOP", 0, -16)
   emptyText:SetText("No matching items")
   emptyText:Hide()
-  bagFrame.emptyText = emptyText
+  f.emptyText = emptyText
 
-  local slotSummary = bagFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  slotSummary:SetPoint("BOTTOMLEFT", bagFrame, "BOTTOMLEFT", 16, 12)
-  slotSummary:SetText("0/0 free")
-  bagFrame.slotSummary = slotSummary
+  -- Footer: Free slots (per-bag tooltip) + Colored Gold (realm alts tooltip)
+  local footerLine = f:CreateTexture(nil, "OVERLAY")
+  footerLine:SetHeight(1)
+  footerLine:SetTexture("Interface\\Buttons\\WHITE8x8")
+  footerLine:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", CONST.PAD_X, CONST.FOOTER_HEIGHT)
+  footerLine:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -CONST.PAD_X, CONST.FOOTER_HEIGHT)
+  f.footerLine = footerLine
 
-  local goldText = bagFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  goldText:SetPoint("LEFT", slotSummary, "RIGHT", 14, 0)
-  goldText:SetText("0c")
-  bagFrame.goldText = goldText
-
-  local nextBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsNextButton", bagFrame)
-  nextBtn:SetSize(24, 20)
-  nextBtn:SetPoint("BOTTOMRIGHT", bagFrame, "BOTTOMRIGHT", -16, 10)
-  nextBtn:SetScript("OnClick", function()
-    Bags:NextPage()
+  local freeBtn = CreateFrame("Button", nil, f)
+  freeBtn:SetSize(120, 20)
+  freeBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", CONST.PAD_X, 4)
+  freeBtn:EnableMouse(true)
+  local slotSummary = freeBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  slotSummary:SetPoint("LEFT", freeBtn, "LEFT", 0, 0)
+  slotSummary:SetText("Free: 0 / 0")
+  ApplyTextShadow(slotSummary)
+  f.slotSummary = slotSummary
+  freeBtn:SetScript("OnEnter", function(self)
+    local tooltip = rawget(_G, "GameTooltip")
+    local cContainer = rawget(_G, "C_Container")
+    if not tooltip or not tooltip.SetOwner or type(cContainer) ~= "table" then return end
+    tooltip:SetOwner(self, "ANCHOR_TOP")
+    if tooltip.SetText then tooltip:SetText("Bag Space") end
+    local lastBag = GetPlayerBagMax()
+    for bag = 0, lastBag do
+      local okN, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+      numSlots = okN and HL.SafeNumber(numSlots) or 0
+      if numSlots > 0 then
+        local freeSlots = 0
+        if type(cContainer.GetContainerNumFreeSlots) == "function" then
+          local okF, nf = pcall(cContainer.GetContainerNumFreeSlots, bag)
+          freeSlots = okF and HL.SafeNumber(nf) or 0
+        end
+        local bagName = (bag == 0) and "Backpack" or ("Bag " .. tostring(bag))
+        if type(cContainer.GetBagName) == "function" then
+          local okB, bn = pcall(cContainer.GetBagName, bag)
+          if okB and type(bn) == "string" and not HL.IsSecret(bn) and bn ~= "" then
+            bagName = bn
+          end
+        end
+        if tooltip.AddDoubleLine then
+          pcall(tooltip.AddDoubleLine, tooltip, bagName, string.format("%d / %d free", freeSlots, numSlots), 0.9, 0.88, 0.82, 0.72, 0.92, 0.72)
+        end
+      end
+    end
+    if tooltip.Show then tooltip:Show() end
   end)
-  local nextText = nextBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  nextText:SetPoint("CENTER", nextBtn, "CENTER", 0, 0)
-  nextText:SetText(">")
-  nextBtn.text = nextText
-
-  local pageText = bagFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  pageText:SetPoint("RIGHT", nextBtn, "LEFT", -8, 0)
-  if pageText.SetJustifyH then
-    pageText:SetJustifyH("CENTER")
-  end
-  pageText:SetText("1/1")
-  bagFrame.pageText = pageText
-
-  local prevBtn = HL.CreateBackdropFrame("Button", "HearthlightBagsPrevButton", bagFrame)
-  prevBtn:SetSize(24, 20)
-  prevBtn:SetPoint("RIGHT", pageText, "LEFT", -8, 0)
-  prevBtn:SetScript("OnClick", function()
-    Bags:PrevPage()
+  freeBtn:SetScript("OnLeave", function()
+    local tooltip = rawget(_G, "GameTooltip")
+    if tooltip and tooltip.Hide then tooltip:Hide() end
   end)
-  local prevText = prevBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  prevText:SetPoint("CENTER", prevBtn, "CENTER", 0, 0)
-  prevText:SetText("<")
-  prevBtn.text = prevText
+
+  local goldBtn = CreateFrame("Button", nil, f)
+  goldBtn:SetSize(140, 20)
+  goldBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -CONST.PAD_X, 4)
+  goldBtn:EnableMouse(true)
+  local goldText = goldBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  goldText:SetPoint("RIGHT", goldBtn, "RIGHT", 0, 0)
+  goldText:SetText(FormatMoneyColored(0))
+  ApplyTextShadow(goldText)
+  f.goldText = goldText
+  goldBtn:SetScript("OnEnter", function(self)
+    local cfg = GetBagsConfig()
+    if cfg.showAltCounts == false then return end
+    local tooltip = rawget(_G, "GameTooltip")
+    if not tooltip or not tooltip.SetOwner then return end
+    local root = rawget(_G, "HearthlightDB")
+    if type(root) ~= "table" then root = HL.db end
+    local realm = GetCharacterKey()
+    local realmCache = root and root.bagsCache and root.bagsCache[realm]
+    if type(realmCache) ~= "table" then return end
+    tooltip:SetOwner(self, "ANCHOR_TOP")
+    if tooltip.SetText then tooltip:SetText("Realm Gold  ·  " .. realm) end
+    local names = {}
+    local total = 0
+    for charName, entry in pairs(realmCache) do
+      if type(entry) == "table" and entry.gold then
+        names[#names + 1] = charName
+        total = total + (HL.SafeNumber(entry.gold) or 0)
+      end
+    end
+    table.sort(names)
+    for i = 1, #names do
+      local cn = names[i]
+      if tooltip.AddDoubleLine then
+        pcall(tooltip.AddDoubleLine, tooltip, cn, FormatMoneyColored(realmCache[cn].gold), 0.92, 0.90, 0.84, 1, 1, 1)
+      end
+    end
+    if #names > 1 and tooltip.AddDoubleLine then
+      if tooltip.AddLine then tooltip:AddLine(" ") end
+      pcall(tooltip.AddDoubleLine, tooltip, "Realm Total", FormatMoneyColored(total), 0.94, 0.76, 0.36, 1, 1, 1)
+    end
+    if tooltip.Show then tooltip:Show() end
+  end)
+  goldBtn:SetScript("OnLeave", function()
+    local tooltip = rawget(_G, "GameTooltip")
+    if tooltip and tooltip.Hide then tooltip:Hide() end
+  end)
 
   if HL.Theme and HL.Theme.RegisterFrame then
-    HL.Theme:RegisterFrame(closeBtn, "button")
-    HL.Theme:RegisterFrame(viewBtn, "button")
-    HL.Theme:RegisterFrame(sortBtn, "button")
-    HL.Theme:RegisterFrame(cleanBtn, "button")
-    HL.Theme:RegisterFrame(prevBtn, "button")
-    HL.Theme:RegisterFrame(nextBtn, "button")
-    HL.Theme:RegisterFrame(search, "panel", function(f, tokens)
-      if tokens and tokens.textPrimary and f.SetTextColor then
-        f:SetTextColor(tokens.textPrimary[1], tokens.textPrimary[2], tokens.textPrimary[3], 1)
+    HL.Theme:RegisterFrame(search, "panel", function(s, tokens)
+      if tokens and tokens.textPrimary and s.SetTextColor then
+        s:SetTextColor(tokens.textPrimary[1], tokens.textPrimary[2], tokens.textPrimary[3], 1)
       end
     end)
   end
   if HL.RegisterMovable then
-    HL:RegisterMovable("bags", bagFrame, "Bags", {
+    HL:RegisterMovable("bags", f, "Bags", {
       point = "CENTER",
       relativePoint = "CENTER",
       x = 0,
@@ -1260,52 +2219,82 @@ function EnsureFrame()
     })
   end
   if HL.Fader and HL.Fader.Register then
-    HL.Fader:Register("bags", bagFrame, { defaultFade = false })
+    HL.Fader:Register("bags", f, { defaultFade = false, ignoreDialogue = true })
   end
-  return bagFrame
+  return f
 end
 
 function Bags:OnInitialize()
   HL.charDB = HL.charDB or {}
   HL.charDB.bags = HL.charDB.bags or {}
-  HL.charDB.bags.view = HL.charDB.bags.view or "category"
+  HL.charDB.bags.view = HL.charDB.bags.view or DEFAULT_CFG.view
   HL.charDB.bags.categoryFilter = HL.charDB.bags.categoryFilter or "all"
   HL.charDB.bags.search = HL.charDB.bags.search or ""
-  HL.charDB.bags.sort = HL.charDB.bags.sort or "name"
+  HL.charDB.bags.sort = HL.charDB.bags.sort or DEFAULT_CFG.sort
   HL.charDB.bags.bankOpen = HL.charDB.bags.bankOpen or false
   EnsureFrame()
   HookBlizzardBags()
+  HookItemTooltips()
   if HL.Events then
     HL.Events:Register("ADDON_LOADED", "HL_Bags", function()
       Bags:ApplyOwnership()
       HookBlizzardBags()
     end)
+    HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Bags", function()
+      Bags:RecordCharacterSnapshot()
+    end)
     HL.Events:Register("BAG_UPDATE", "HL_Bags", function()
       Bags:Refresh()
     end)
+    HL.Events:Register("BAG_UPDATE_DELAYED", "HL_Bags", function()
+      Bags:RecordCharacterSnapshot()
+      Bags:Refresh()
+    end)
     HL.Events:Register("PLAYER_MONEY", "HL_Bags", function()
-      if bagFrame and bagFrame:IsShown() then
+      Bags:RecordCharacterSnapshot()
+      if state.frame and state.frame:IsShown() then
         Bags:Refresh()
       end
     end)
     HL.Events:Register("PLAYERBANKSLOTS_CHANGED", "HL_Bags", function()
+      Bags:RecordCharacterSnapshot()
       Bags:Refresh()
+    end)
+    HL.Events:Register("MERCHANT_SHOW", "HL_Bags", function()
+      if IsBagsEnabled() and not state.yielded and not IsInCombat() then
+        HideBlizzardBagsSafe()
+        state.justOpenedTick = GetNow()
+        Bags:Open()
+      end
+    end)
+    HL.Events:Register("MERCHANT_CLOSED", "HL_Bags", function()
+      if IsBagsEnabled() and not state.yielded then
+        Bags:Close()
+      end
     end)
     HL.Events:Register("BANKFRAME_OPENED", "HL_Bags", function()
       Bags:SetBankOpen(true)
-      if IsBagsEnabled() and not yielded and not IsInCombat() then
+      Bags:RecordCharacterSnapshot()
+      ApplyBankSkin()
+      if IsBagsEnabled() and not state.yielded and not IsInCombat() then
         HideBlizzardBagsSafe()
+        state.justOpenedTick = GetNow()
         Bags:Open()
       end
     end)
     HL.Events:Register("BANKFRAME_CLOSED", "HL_Bags", function()
       Bags:SetBankOpen(false)
+      if IsBagsEnabled() and not state.yielded then
+        Bags:Close()
+      end
     end)
   end
 end
 
 function Bags:OnEnable()
   self:ApplyOwnership()
+  ApplyBankSkin()
+  self:RecordCharacterSnapshot()
   self:Refresh()
 end
 

@@ -190,4 +190,54 @@ describe("DataBar", function()
     assert.is_not_nil(createdFrame)
     assert.is_false(createdFrame:IsShown())
   end)
+
+  it("supports edge-strip vs boxed styles, semantic color codes, and optional atmosphere segment", function()
+    local createdFrame
+    local baseCreateFrame = _G.CreateFrame
+    _G.CreateFrame = function(_, name, ...)
+      local f = baseCreateFrame(_, name, ...)
+      if name == "HearthlightDataBar" then
+        createdFrame = f
+      end
+      return f
+    end
+
+    _G.GetMoney = function() return 100000 end
+    _G.GetInventoryItemDurability = function(slot) return slot == 1 and 90 or nil, slot == 1 and 100 or nil end
+    _G.GetFramerate = function() return 60 end
+    _G.GetNetStats = function() return 10, 20 end
+    _G.UnitXP = function() return 50 end
+    _G.UnitXPMax = function() return 100 end
+    HL.Theme = {
+      RegisterFrame = function() end,
+      GetTokens = function()
+        return {
+          biomeName = "Alpine / Snow",
+          weatherType = "snow",
+          accent = { 0.62, 0.84, 0.98, 1 },
+        }
+      end,
+    }
+    HL.db.dataBar.style = "strip"
+    HL.db.dataBar.atmosphere = true
+
+    DataBar:OnInitialize()
+    DataBar:Update()
+    assert.are.equal("strip", DataBar:GetStyle())
+    assert.is_true(createdFrame.stripBg:IsShown())
+    assert.is_true(createdFrame.stripLine:IsShown())
+    assert.is_true(createdFrame._hlCustomChrome)
+    local txt = createdFrame.text:GetText()
+    assert.is_true(string.find(txt, "|cFFF0C85A", 1, true) ~= nil) -- Gold semantic color
+    assert.is_true(string.find(txt, "|cFFB488FF", 1, true) ~= nil) -- XP semantic color
+    assert.is_true(string.find(txt, "Alpine / Snow", 1, true) ~= nil)
+    assert.is_true(string.find(txt, "Snow", 1, true) ~= nil)
+
+    HL.db.dataBar.style = "boxed"
+    DataBar:Update()
+    assert.are.equal("boxed", DataBar:GetStyle())
+    assert.is_false(createdFrame.stripBg:IsShown())
+    assert.is_false(createdFrame.stripLine:IsShown())
+    assert.is_false(createdFrame._hlCustomChrome)
+  end)
 end)

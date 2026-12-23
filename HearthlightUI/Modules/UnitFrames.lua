@@ -890,8 +890,62 @@ local function UpdatePartyRange()
   end
 end
 
+local function ApplyTextLayout(frame)
+  if not frame or not frame.hpBar or not frame.nameText or not frame.hpText then
+    return
+  end
+  local cfg = HL.db and HL.db.unitFrames
+  local mode = (cfg and cfg.textLayout) or "modern"
+  local useModern = (not frame.compact) and (mode == "modern")
+
+  frame.nameText:ClearAllPoints()
+  frame.hpText:ClearAllPoints()
+  if useModern then
+    frame.nameText:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 2, 3)
+    frame.nameText:SetPoint("RIGHT", frame, "RIGHT", -2, 0)
+    frame.nameText:SetJustifyH("LEFT")
+    frame.hpText:SetPoint("CENTER", frame.hpBar, "CENTER", 0, 0)
+    frame.hpText:SetJustifyH("CENTER")
+    if frame.powerText and frame.powerBar then
+      frame.powerText:ClearAllPoints()
+      frame.powerText:SetPoint("CENTER", frame.powerBar, "CENTER", 0, 0)
+      frame.powerText:SetJustifyH("CENTER")
+    end
+  else
+    frame.nameText:SetPoint("LEFT", frame.hpBar, "LEFT", 4, 0)
+    frame.nameText:SetPoint("RIGHT", frame.hpBar, "RIGHT", -56, 0)
+    frame.nameText:SetJustifyH("LEFT")
+    frame.hpText:SetPoint("RIGHT", frame.hpBar, "RIGHT", -4, 0)
+    frame.hpText:SetJustifyH("RIGHT")
+    if frame.powerText and frame.powerBar then
+      frame.powerText:ClearAllPoints()
+      frame.powerText:SetPoint("RIGHT", frame.powerBar, "RIGHT", -4, 0)
+      frame.powerText:SetJustifyH("RIGHT")
+    end
+  end
+  frame._textLayout = useModern and "modern" or "classic"
+end
+
 local function ApplyThemeToUnitFrame(bgFrame, tokens)
   local frame = bgFrame._hlUnitFrame or bgFrame
+  local isMinimal = tokens and tokens.style == "minimal"
+  local pad = isMinimal and 2 or 5
+  local powerH = frame._powerHeight or 8
+
+  if frame.hpBar and frame.content then
+    frame.hpBar:ClearAllPoints()
+    frame.hpBar:SetPoint("TOPLEFT", frame.content, "TOPLEFT", pad, -pad)
+    frame.hpBar:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", -pad, -pad)
+    frame.hpBar:SetPoint("BOTTOM", frame.content, "BOTTOM", 0, pad + powerH + (isMinimal and 1 or 2))
+  end
+  if frame.powerBar and frame.content then
+    frame.powerBar:ClearAllPoints()
+    frame.powerBar:SetPoint("BOTTOMLEFT", frame.content, "BOTTOMLEFT", pad, pad)
+    frame.powerBar:SetPoint("BOTTOMRIGHT", frame.content, "BOTTOMRIGHT", -pad, pad)
+    frame.powerBar:SetHeight(powerH)
+  end
+  frame._barPadding = pad
+
   local barTex = HL.Theme:GetBarTexture(HL.db and HL.db.unitFrames and HL.db.unitFrames.barStyle)
   if frame.hpBar then
     frame.hpBar:SetStatusBarTexture(barTex)
@@ -908,24 +962,30 @@ local function ApplyThemeToUnitFrame(bgFrame, tokens)
     frame.nameText:SetTextColor(tp[1], tp[2], tp[3], 1)
   end
   if frame.hpText then
-    local tp = tokens.textPrimary
-    frame.hpText:SetTextColor(tp[1], tp[2], tp[3], 1)
+    frame.hpText:SetTextColor(0.96, 0.96, 0.98, 1)
   end
   if frame.powerText then
-    local tm = tokens.textMuted
-    frame.powerText:SetTextColor(tm[1], tm[2], tm[3], 1)
+    frame.powerText:SetTextColor(0.92, 0.94, 0.98, 1)
   end
 
-  -- Highlight elite/rare/boss borders cleanly when present
-  if frame.unit and UnitExists(frame.unit) and UnitClassification and bgFrame.SetBackdropBorderColor and tokens.style == "fantasy" then
+  ApplyTextLayout(frame)
+
+  -- Highlight elite/rare/boss borders cleanly when present; sleek dark hairline in Minimal mode
+  local specialBorder = false
+  if frame.unit and UnitExists and UnitExists(frame.unit) and UnitClassification and bgFrame.SetBackdropBorderColor then
     local classif = UnitClassification(frame.unit)
     if classif and not HL.IsSecret(classif) then
       if classif == "worldboss" or classif == "rareelite" or classif == "elite" then
         bgFrame:SetBackdropBorderColor(0.96, 0.78, 0.30, 1)
+        specialBorder = true
       elseif classif == "rare" then
         bgFrame:SetBackdropBorderColor(0.76, 0.80, 0.88, 1)
+        specialBorder = true
       end
     end
+  end
+  if not specialBorder and isMinimal and bgFrame.SetBackdropBorderColor then
+    bgFrame:SetBackdropBorderColor(0.05, 0.05, 0.07, 0.96)
   end
 end
 
@@ -973,6 +1033,7 @@ local function CreateUnitFrame(opts)
   btn.content = content
 
   local powerH = opts.powerHeight or 8
+  btn._powerHeight = powerH
   local pad = 5
 
   local hpBar = CreateFrame("StatusBar", nil, content)
@@ -1016,6 +1077,14 @@ local function CreateUnitFrame(opts)
   sheen:SetVertexColor(1, 1, 1, 0.14)
   btn.sheenTex = sheen
 
+  local innerShadow = hpBar:CreateTexture(nil, "OVERLAY")
+  innerShadow:SetPoint("BOTTOMLEFT", hpBar, "BOTTOMLEFT", 0, 0)
+  innerShadow:SetPoint("BOTTOMRIGHT", hpBar, "BOTTOMRIGHT", 0, 0)
+  innerShadow:SetHeight(4)
+  innerShadow:SetTexture("Interface\\Buttons\\WHITE8x8")
+  innerShadow:SetVertexColor(0, 0, 0, 0.22)
+  btn.shadowTex = innerShadow
+
   local powerBar = CreateFrame("StatusBar", nil, content)
   powerBar:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", pad, pad)
   powerBar:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -pad, pad)
@@ -1052,6 +1121,8 @@ local function CreateUnitFrame(opts)
     pFS:SetShadowColor(0, 0, 0, 0.95)
     btn.powerText = pFS
   end
+
+  ApplyTextLayout(btn)
 
   local threatGlow = btn:CreateTexture(nil, "OVERLAY")
   threatGlow:SetPoint("TOPLEFT", btn, "TOPLEFT", -2, 2)
@@ -1178,11 +1249,16 @@ end
 function UnitFrames:RefreshAllStyles()
   for i = 1, #allFramesList do
     local f = allFramesList[i]
+    ApplyTextLayout(f)
     UpdateUnitFrame(f)
     if HL.Theme and HL.Theme:GetTokens() and f.bgFrame then
       ApplyThemeToUnitFrame(f.bgFrame, HL.Theme:GetTokens())
     end
   end
+end
+
+function UnitFrames:GetUnitFrame(unit)
+  return unit and unitFrames[unit] or nil
 end
 
 function UnitFrames:RefreshUnit(unit)
@@ -1224,9 +1300,9 @@ function UnitFrames:OnEnable()
   local player = CreateUnitFrame({
     unit = "player",
     globalName = "HearthlightUF_Player",
-    width = 220,
-    height = 48,
-    powerHeight = 9,
+    width = 224,
+    height = 50,
+    powerHeight = 11,
     maxBuffs = 8,
     maxDebuffs = 8,
     debuffsBelow = true,
@@ -1234,9 +1310,9 @@ function UnitFrames:OnEnable()
   local target = CreateUnitFrame({
     unit = "target",
     globalName = "HearthlightUF_Target",
-    width = 220,
-    height = 48,
-    powerHeight = 9,
+    width = 224,
+    height = 50,
+    powerHeight = 11,
     maxBuffs = 12,
     maxDebuffs = 12,
     debuffsBelow = true,

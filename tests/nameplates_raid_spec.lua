@@ -340,4 +340,126 @@ describe("Nameplates and RaidFrames", function()
     RaidFrames:RefreshButton(1)
     assert.is_false(btn.missingBuffBadge:IsShown())
   end)
+
+  it("keeps Blizzard nameplate UnitFrame suppressed across combat, target, SetAlpha, OnShow, and CompactUnitFrame updates", function()
+    local plate = wow.frame()
+    local blizzUF = wow.frame()
+    blizzUF.unit = "nameplate1"
+    plate.UnitFrame = blizzUF
+
+    local hookCalls = {}
+    local timerQueue = {}
+    local blizzKeys = {}
+    for k in pairs(blizzUF) do
+      blizzKeys[k] = true
+    end
+
+    _G.hooksecurefunc = function(target, name, fn)
+      if type(target) == "table" and type(name) == "string" then
+        local orig = target[name]
+        hookCalls[name] = fn
+        target[name] = function(self, ...)
+          local res = orig(self, ...)
+          fn(self, ...)
+          return res
+        end
+      elseif type(target) == "string" and type(name) == "function" then
+        local orig = _G[target]
+        _G[target] = function(...)
+          local res = orig(...)
+          name(...)
+          return res
+        end
+      end
+    end
+    _G.CompactUnitFrame_UpdateAll = function(frame)
+      frame:SetAlpha(1)
+    end
+    _G.CompactUnitFrame_UpdateAlpha = function(frame)
+      frame:SetAlpha(1)
+    end
+    _G.C_Timer = {
+      After = function(_, fn)
+        timerQueue[#timerQueue + 1] = fn
+      end,
+    }
+    _G.C_NamePlate = {
+      GetNamePlateForUnit = function(u) return u == "nameplate1" and plate or nil end,
+      GetNamePlates = function() return { plate } end,
+    }
+    _G.UnitExists = function(u) return u == "nameplate1" or u == "target" end
+    _G.UnitHealth = function() return 80 end
+    _G.UnitHealthMax = function() return 100 end
+    _G.UnitName = function() return "Ice Thistle Yeti" end
+    _G.UnitIsFriend = function() return false end
+    _G.UnitCanAttack = function() return true end
+    _G.UnitIsUnit = function() return true end
+    _G.UnitAffectingCombat = function() return true end
+    _G.UnitThreatSituation = function() return 3 end
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/Nameplates.lua"))
+    chunk("HearthlightUI", HL)
+    local Nameplates = HL.Nameplates
+    Nameplates:OnInitialize()
+
+    HL.Fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- Direct SetAlpha(1) from Blizzard is immediately re-zeroed without recursion
+    blizzUF:SetAlpha(1)
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- Secret alpha value is also safely re-zeroed
+    blizzUF:SetAlpha("__SECRET__")
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- OnShow hook re-zeroes alpha
+    local onShow = blizzUF:GetScript("OnShow")
+    assert.is_function(onShow)
+    onShow(blizzUF)
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- CompactUnitFrame updates re-zero alpha
+    _G.CompactUnitFrame_UpdateAll(blizzUF)
+    assert.are.equal(0, blizzUF:GetAlpha())
+    _G.CompactUnitFrame_UpdateAlpha(blizzUF)
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- Combat start and target change keep alpha 0 and flush coalesced C_Timer callback
+    HL.Fire("PLAYER_REGEN_DISABLED")
+    HL.Fire("PLAYER_TARGET_CHANGED")
+    assert.are.equal(0, blizzUF:GetAlpha())
+    for i = 1, #timerQueue do
+      timerQueue[i]()
+    end
+    assert.are.equal(0, blizzUF:GetAlpha())
+
+    -- Disabling nameplates restores alpha 1 and stops re-zeroing
+    HL.db.nameplates.enabled = false
+    Nameplates:RefreshAll()
+    assert.are.equal(1, blizzUF:GetAlpha())
+    blizzUF:SetAlpha(1)
+    assert.are.equal(1, blizzUF:GetAlpha())
+
+    -- Re-enabling suppresses again, and NAME_PLATE_UNIT_REMOVED clears suppression for reuse
+    HL.db.nameplates.enabled = true
+    HL.Fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    assert.are.equal(0, blizzUF:GetAlpha())
+    HL.Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+    blizzUF:SetAlpha(1)
+    assert.are.equal(1, blizzUF:GetAlpha())
+
+    -- Confirm no custom non-hook fields leaked onto blizzUF (only SetAlpha wrapped by stub)
+    for k in pairs(blizzUF) do
+      assert.is_true(blizzKeys[k], "unexpected field written on plate.UnitFrame: " .. tostring(k))
+    end
+
+    -- Cleanup globals
+    _G.hooksecurefunc = nil
+    _G.CompactUnitFrame_UpdateAll = nil
+    _G.CompactUnitFrame_UpdateAlpha = nil
+    _G.C_Timer = nil
+    _G.UnitThreatSituation = nil
+    _G.UnitAffectingCombat = nil
+  end)
 end)

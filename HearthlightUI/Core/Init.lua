@@ -73,6 +73,7 @@ local DEFAULTS_DB = {
     enabled = true,
     monochrome = false,
     barStyle = "textured",
+    textLayout = "modern",
     smoothBars = true,
     trailingLoss = true,
     healPrediction = true,
@@ -168,6 +169,8 @@ local DEFAULTS_DB = {
     enabled = true,
     chatFade = true,
     chatFadeSeconds = 25,
+    chatBackdrop = true,
+    hideChatButtons = true,
     cleanTooltips = true,
     bagBorders = true,
     autoRepair = true,
@@ -237,12 +240,14 @@ local DEFAULTS_DB = {
   },
   dataBar = {
     enabled = true,
+    style = "strip",
     gold = true,
     durability = true,
     fps = true,
     bagSlots = true,
     progress = true,
     zone = true,
+    atmosphere = false,
   },
   travel = {
     enabled = true,
@@ -250,6 +255,22 @@ local DEFAULTS_DB = {
   },
   bags = {
     enabled = true,
+    view = "category",
+    sort = "quality",
+    columns = 12,
+    slotSize = 36,
+    slotSpacing = 3,
+    showItemLevel = true,
+    qualityBorder = true,
+    showJunkCoin = true,
+    highlightNewItems = true,
+    showSellJunk = true,
+    showEmptySlots = true,
+    showFilterBar = false,
+    showAltCounts = true,
+    collapsed = {
+      empty = true,
+    },
   },
   debugPill = {
     shown = false,
@@ -270,7 +291,7 @@ local DEFAULTS_CHAR_DB = {
   bags = {
     view = "category",
     search = "",
-    sort = "name",
+    sort = "quality",
     bankOpen = false,
   },
 }
