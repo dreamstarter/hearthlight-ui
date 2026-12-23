@@ -64,7 +64,7 @@ flowchart LR
 | Tier | Tool / Command | Scope | When Run |
 | :--- | :--- | :--- | :--- |
 | **1. Static & TOC** | `luacheck HearthlightUI --no-color -q` + TOC path check | Lua 5.1 syntax, global leaks, missing/stale `.toc` entries | Every edit & CI |
-| **2. Headless Unit** | `busted --lua=lua5.1 tests` | Pure logic: `Biomes`, `ThemeEngine` lerp/clamp, `Fader` predicates, `Events` throttle | Every PR & CI |
+| **2. Headless Unit** | `busted --lua=lua tests` | Pure logic across `24` spec files (`138` checks) | Every PR & CI |
 | **3. In-Game Torture** | `/hl probe`, `/hl test ...`, `/console taintLog 1` | Combat/mount lockdown, stance paging, `IsIndoors()`, Polestar/Questie overlap | Pre-release & milestone gates |
 
 Run the repository guardrails with:
@@ -78,7 +78,7 @@ The guardrails compile every runtime Lua file with Lua 5.1, enforce the 200-loca
 Run one spec with:
 
 ```powershell
-busted --lua=lua5.1 --output=plainTerminal tests/fader_spec.lua
+busted --lua=lua --output=plainTerminal tests/fader_spec.lua
 ```
 
 Run the guardrail tests with:
@@ -94,7 +94,8 @@ python .tools/tests/test_guardrails.py
 1. **Pull Requests & `main` Pushes (`.github/workflows/ci.yml`):**
    * Installs Lua 5.1, `luacheck`, and `busted`.
    * Runs `luacheck`, repository guardrails/TOC integrity, guardrail unit tests, and `busted` unit tests.
-   * Runs `BigWigsMods/packager@v2` in dry-run mode (`ARGS: "-d -z"`) to verify `.pkgmeta` excludes all non-addon files.
+   * Runs `BigWigsMods/packager@v2` in dry-run mode (`ARGS: "-d -z"`) to verify `.pkgmeta` (`move-folders: HearthlightUI/HearthlightUI: HearthlightUI`) excludes all non-addon files.
+   * Check CI runs from CLI with `gh run list --repo dreamstarter/hearthlight-ui --limit 5` and `gh run watch <run_id> --repo dreamstarter/hearthlight-ui --exit-status`.
 2. **Tag Releases (`.github/workflows/release.yml`):**
    * Re-runs the CI gate job first; if green, executes `BigWigsMods/packager@v2` with `CF_API_KEY` and `GITHUB_TOKEN`.
    * Publishes the zipped addon to **CurseForge** and creates a matching **GitHub Release** with auto-generated notes.

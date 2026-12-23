@@ -11,10 +11,11 @@ description: Use when setting up or operating the Git workflow, GitHub Actions C
 
 ## 2. Pre-PR & CI Gate
 Every PR and push to `main` must pass:
-1. `luacheck HearthlightUI --no-color -q`
-2. TOC file-list integrity check
-3. `busted --lua=lua5.1 tests`
-4. `BigWigsMods/packager@v2` dry-run (`ARGS: "-d -z"`) to confirm `.pkgmeta` produces a clean addon archive with zero dev/CI files leaked.
+1. `luacheck HearthlightUI --no-color -q` (0 warnings / 0 errors)
+2. `python .tools/guardrails.py` (Lua 5.1 compile, 200-local/60-upvalue limits, TOC integrity, deprecated API & raw combat-queue check)
+3. `python .tools/tests/test_guardrails.py`
+4. `busted --lua=lua --output=plainTerminal tests` (`leafo/gh-actions-lua@v10` exposes `lua`, not `lua5.1`)
+5. `BigWigsMods/packager@v2` dry-run (`ARGS: "-d -z"`) with `.pkgmeta` `move-folders: HearthlightUI/HearthlightUI: HearthlightUI` to confirm a clean archive with zero dev/CI files leaked.
 
 ## 3. Release Tagging Convention
 - **Alpha:** `v1.0.0-alpha.1` (auto-tagged Alpha on CurseForge)

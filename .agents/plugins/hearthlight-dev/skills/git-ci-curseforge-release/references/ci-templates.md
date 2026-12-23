@@ -21,7 +21,7 @@ ignore:
   - docs
   - tests
 ```
-> Note: If the repo root itself is not nested and `HearthlightUI/` is a subfolder inside the repo, `move-folders: HearthlightUI: HearthlightUI` (or `HearthlightUI/<subdir>`) depends on repo name—verify with `BigWigsMods/packager` `-d -z` dry-run in CI and inspect the generated zip tree.
+> Verified with `BigWigsMods/packager@v2` (`-d -z` dry-run): because the repository is copied into `.release/<package-as>/`, nested addon folders require `<package-as>/<subdir>: <subdir>`.
 
 ## `.github/workflows/ci.yml`
 ```yaml
@@ -48,16 +48,16 @@ jobs:
       - name: Lint Lua 5.1
         run: luacheck HearthlightUI --no-color -q
 
-      - name: Verify TOC File List
-        run: |
-          grep -E '^[^#[:space:]].+\.lua$' HearthlightUI/HearthlightUI.toc | tr -d '\r' | while read -r f; do
-            test -f "HearthlightUI/$f" || { echo "Missing in TOC: $f"; exit 1; }
-          done
+      - name: Run repository guardrails
+        run: python .tools/guardrails.py
 
-      - name: Run Unit Tests
-        run: busted --lua=lua5.1 --output=plainTerminal tests
+      - name: Run guardrail tests
+        run: python .tools/tests/test_guardrails.py
 
-      - name: Packager Dry-Run
+      - name: Run unit tests
+        run: busted --lua=lua --output=plainTerminal tests
+
+      - name: Packager dry-run
         uses: BigWigsMods/packager@v2
         env:
           ARGS: "-d -z"

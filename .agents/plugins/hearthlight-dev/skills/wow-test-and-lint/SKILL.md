@@ -31,15 +31,16 @@ Select-String -Path 'HearthlightUI\HearthlightUI.toc' -Pattern '^[^#\s].+\.lua$'
 ```
 
 ## 3. Headless Unit Tests (`busted`)
-Target pure-logic modules (`Biomes`, `ThemeEngine` composition & lerp convergence, `Fader` state predicates, `Events` throttling, `ContextualTray` conditions):
+Target pure-logic modules across the `24` spec files in `tests/`:
 ```powershell
-busted --lua=lua5.1 --output=plainTerminal tests
+busted --lua=lua --output=plainTerminal tests
 ```
 
 Run one spec with:
 ```powershell
-busted --lua=lua5.1 --output=plainTerminal tests/fader_spec.lua
+busted --lua=lua --output=plainTerminal tests/fader_spec.lua
 ```
+- **Global mock hygiene:** Always clear any `_G.*` Blizzard frame/API mocks in a `CleanupGlobals()` helper at the start/end of specs so mocks never leak across files.
 - Only read [wow-api-stubs.md](./references/wow-api-stubs.md) when creating or updating `.luacheckrc` or `tests/mocks/wow_api.lua`.
 
 ## 4. In-Game Verification Gate
