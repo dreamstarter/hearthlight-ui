@@ -790,6 +790,16 @@ local function BuildActionBarsCooldownsPage(page, idx)
     if HL.ActionBars then HL.ActionBars:RefreshStyles() end
   end)
 
+  y = CreateToggleGroup(page, idx, 14, y - 2, "Button Shape:", {
+    { label = "Square", value = "square", width = 74 },
+    { label = "Rounded", value = "rounded", width = 78 },
+    { label = "Circle", value = "circle", width = 70 },
+    { label = "Hex", value = "hex", width = 60 },
+  }, function() return (HL.db.actionBars and HL.db.actionBars.buttonShape) or "square" end, function(v)
+    HL.db.actionBars.buttonShape = v
+    if HL.ActionBars then HL.ActionBars:RefreshStyles() end
+  end)
+
   local kbBtn = CreateButton(page, 190, 24, "Start Hover-to-Keybind (/hl kb)", function()
     if HL.ActionBars then
       configFrame:Hide()
@@ -851,15 +861,17 @@ end
 
 local function BuildMinimapWorldPage(page, idx)
   local y = CreateSectionHeader(page, -10, "Minimap & World Atmosphere")
-  local shapeRowY = y
   y = CreateToggleGroup(page, idx, 14, y, "Minimap Shape:", {
-    { label = "Round", value = "round", width = 88 },
-    { label = "Square", value = "square", width = 88 },
+    { label = "Round", value = "round", width = 66 },
+    { label = "Square", value = "square", width = 68 },
+    { label = "Diamond", value = "diamond", width = 74 },
+    { label = "Hex", value = "hex", width = 56 },
+    { label = "Shield", value = "shield", width = 64 },
   }, function() return HL.db.minimap.shape end, function(v)
     if HL.Minimap then HL.Minimap:SetShape(v) end
   end)
 
-  CreateSlider(page, idx, 252, shapeRowY, 210, "Minimap Scale", 0.60, 1.80, 0.05, function(v)
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Minimap Scale", 0.60, 1.80, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return (HL.db.minimap and HL.db.minimap.scale) or 1.0 end, function(v)
     if HL.Minimap and HL.Minimap.SetScale then

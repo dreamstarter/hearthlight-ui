@@ -264,4 +264,73 @@ describe("ActionBars and Cooldowns preview", function()
     -- Zero custom fields added to Blizzard button
     assert.are.equal(baseKeys, countKeys(btn))
   end)
+
+  it("applies square, rounded, circle, and hex button shapes cleanly without mutating Blizzard button", function()
+    local btn = wow.frame()
+    local icon = wow.frame()
+    local addedMasks = 0
+    local removedMasks = 0
+    function btn:CreateMaskTexture()
+      return wow.frame()
+    end
+    function icon:AddMaskTexture()
+      addedMasks = addedMasks + 1
+    end
+    function icon:RemoveMaskTexture()
+      removedMasks = removedMasks + 1
+    end
+    btn.icon = icon
+    _G.ActionButton1 = btn
+
+    local function countKeys(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+    local baseKeys = countKeys(btn)
+
+    HL.Media = {
+      maskRounded = "hl_mask_rounded.tga",
+      minimapMask = "hl_minimap_mask.tga",
+      medallionRing = "hl_medallion_ring.tga",
+      maskHex = "hl_mask_hex.tga",
+      ringHex = "hl_ring_hex.tga",
+    }
+    HL.db.actionBars.buttonShape = "rounded"
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:RefreshStyles()
+
+    local state = ActionBars:GetButtonState(btn)
+    assert.is_not_nil(state)
+    assert.are.equal("rounded", state.buttonShape)
+    assert.are.equal(1, addedMasks)
+    assert.are.equal("hl_mask_rounded.tga", state.mask:GetTexture())
+    assert.is_false(state.edges[1]:IsShown())
+
+    HL.db.actionBars.buttonShape = "hex"
+    ActionBars:RefreshStyles()
+    assert.are.equal("hex", state.buttonShape)
+    assert.are.equal("hl_mask_hex.tga", state.mask:GetTexture())
+    assert.is_not_nil(state.shapeRing)
+    assert.are.equal("hl_ring_hex.tga", state.shapeRing:GetTexture())
+    assert.is_true(state.shapeRing:IsShown())
+
+    HL.db.actionBars.buttonShape = "circle"
+    ActionBars:RefreshStyles()
+    assert.are.equal("circle", state.buttonShape)
+    assert.are.equal("hl_minimap_mask.tga", state.mask:GetTexture())
+    assert.are.equal("hl_medallion_ring.tga", state.shapeRing:GetTexture())
+
+    HL.db.actionBars.buttonShape = "square"
+    ActionBars:RefreshStyles()
+    assert.are.equal("square", state.buttonShape)
+    assert.are.equal(1, removedMasks)
+    assert.is_false(state.shapeRing:IsShown())
+    assert.is_true(state.edges[1]:IsShown())
+
+    assert.are.equal(baseKeys, countKeys(btn))
+  end)
 end)

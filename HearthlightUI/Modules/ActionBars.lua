@@ -22,6 +22,25 @@ local XP_REP_MIN_HEIGHT = 6
 local XP_REP_MAX_HEIGHT = 32
 local XP_REP_DEFAULT_HEIGHT = 14
 
+local VALID_BUTTON_SHAPES = {
+  square = true,
+  rounded = true,
+  circle = true,
+  hex = true,
+}
+
+local function GetButtonShapeAssets(shape)
+  local media = HL.Media or {}
+  if shape == "rounded" then
+    return media.maskRounded, nil
+  elseif shape == "circle" then
+    return media.minimapMask, media.medallionRing
+  elseif shape == "hex" then
+    return media.maskHex, media.ringHex
+  end
+  return nil, nil
+end
+
 local styledButtons = setmetatable({}, { __mode = "k" })
 local hookedHoverButtons = setmetatable({}, { __mode = "k" })
 local buttonToBindCmd = setmetatable({}, { __mode = "k" })
@@ -72,6 +91,84 @@ local function IsForbiddenSafe(frame)
     end
   end
   return false
+end
+
+local function ApplyButtonShape(btn, state)
+  if not btn or not state or IsForbiddenSafe(btn) then
+    return
+  end
+  local cfg = HL.db and HL.db.actionBars
+  local rawShape = cfg and cfg.buttonShape
+  local shape = (rawShape and VALID_BUTTON_SHAPES[rawShape]) and rawShape or "square"
+  local maskTex, ringTex = GetButtonShapeAssets(shape)
+  local icon = state.icon or btn.icon
+
+  if shape == "square" then
+    if state.mask and state.maskApplied and icon and icon.RemoveMaskTexture then
+      pcall(icon.RemoveMaskTexture, icon, state.mask)
+      state.maskApplied = false
+    end
+    if state.shapeRing and state.shapeRing.Hide then
+      state.shapeRing:Hide()
+    end
+    if state.edges then
+      for i = 1, 4 do
+        if state.edges[i] and state.edges[i].Show then
+          state.edges[i]:Show()
+        end
+      end
+    end
+  else
+    if maskTex and icon and btn.CreateMaskTexture and icon.AddMaskTexture then
+      if not state.mask then
+        local m = btn:CreateMaskTexture()
+        if m and m.SetAllPoints then
+          m:SetAllPoints(icon)
+        end
+        state.mask = m
+      end
+      if state.mask and state.mask.SetTexture then
+        pcall(state.mask.SetTexture, state.mask, maskTex)
+      end
+      if state.mask and not state.maskApplied then
+        pcall(icon.AddMaskTexture, icon, state.mask)
+        state.maskApplied = true
+      end
+    end
+    if state.edges then
+      for i = 1, 4 do
+        if state.edges[i] and state.edges[i].Hide then
+          state.edges[i]:Hide()
+        end
+      end
+    end
+    if ringTex and state.overlay and state.overlay.CreateTexture then
+      if not state.shapeRing then
+        local ring = state.overlay:CreateTexture(nil, "OVERLAY")
+        if ring.SetPoint then
+          ring:SetPoint("TOPLEFT", state.overlay, "TOPLEFT", -3, 3)
+          ring:SetPoint("BOTTOMRIGHT", state.overlay, "BOTTOMRIGHT", 3, -3)
+        end
+        state.shapeRing = ring
+      end
+      if state.shapeRing.SetTexture then
+        pcall(state.shapeRing.SetTexture, state.shapeRing, ringTex)
+      end
+      local tokens = (HL.Theme and HL.Theme.GetTokens) and HL.Theme:GetTokens() or nil
+      if tokens and state.shapeRing.SetVertexColor then
+        local c = (tokens.style == "fantasy") and tokens.border or tokens.accent
+        if c then
+          state.shapeRing:SetVertexColor(c[1], c[2], c[3], 0.95)
+        end
+      end
+      if state.shapeRing.Show then
+        state.shapeRing:Show()
+      end
+    elseif state.shapeRing and state.shapeRing.Hide then
+      state.shapeRing:Hide()
+    end
+  end
+  state.buttonShape = shape
 end
 
 local function ClampNumber(val, minV, maxV, fallback)
@@ -337,9 +434,14 @@ local function StyleActionButton(btn, btnName, barId, bindCmd)
         for i = 1, 4 do
           edges[i]:SetVertexColor(c[1], c[2], c[3], 0.92)
         end
+        if state and state.shapeRing and state.shapeRing.SetVertexColor then
+          state.shapeRing:SetVertexColor(c[1], c[2], c[3], 0.95)
+        end
       end)
     end
   end
+
+  ApplyButtonShape(btn, state)
 
   local hotkey = btn.HotKey or _G[btnName .. "HotKey"]
   if hotkey then
@@ -760,6 +862,13 @@ function ActionBars:GetStyledHudChrome(frame)
     return nil
   end
   return styledHudChrome[frame]
+end
+
+function ActionBars:GetButtonState(btn)
+  if not btn then
+    return nil
+  end
+  return styledButtons[btn]
 end
 
 local function IsSecretSafe(val)

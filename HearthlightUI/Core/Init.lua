@@ -2,7 +2,7 @@ local addonName, HL = ...
 _G.HearthlightUI = HL
 
 HL.addonName = addonName
-HL.version = "0.6.0-phase6a"
+HL.version = "1.2.0-rc1"
 HL.unpack = table.unpack or unpack
 
 HL.Media = {
@@ -18,6 +18,13 @@ HL.Media = {
   frostEdge = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_frost_edge.tga",
   minimapRing = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_minimap_ring.tga",
   minimapMask = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_minimap_mask.tga",
+  maskRounded = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_mask_rounded.tga",
+  maskDiamond = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_mask_diamond.tga",
+  maskHex = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_mask_hex.tga",
+  maskShield = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_mask_shield.tga",
+  ringDiamond = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_ring_diamond.tga",
+  ringHex = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_ring_hex.tga",
+  ringShield = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_ring_shield.tga",
   medallionRing = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_medallion_ring.tga",
   bannerOrnament = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_banner_ornament.tga",
   fxStreak = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_streak.tga",
@@ -143,6 +150,7 @@ local DEFAULTS_DB = {
     fadeMicroAndBags = true,
     skinHudBars = true,
     rangeManaTint = true,
+    buttonShape = "square",
     xpRepWidth = 560,
     xpRepHeight = 14,
   },
@@ -452,7 +460,7 @@ local function PrintHelp()
   HL.Print("  /hl fade [on|off|toggle] - Toggle dynamic HUD fader")
   HL.Print("  /hl mono - Toggle Monochrome / Dark Bar mode on unit frames")
   HL.Print("  /hl alert [hp|mana|aggro] - Preview center combat alert")
-  HL.Print("  /hl minimap [round|square] - Switch minimap shape")
+  HL.Print("  /hl minimap [round|square|diamond|hex|shield] - Switch minimap shape")
   HL.Print("  /hl banner - Preview biome zone title banner")
   HL.Print("  /hl camera [on|off] - Toggle situational ActionCam immersion camera")
   HL.Print("  /hl sheathe [on|off] - Toggle idle auto-sheathe")

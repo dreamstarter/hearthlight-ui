@@ -47,6 +47,29 @@ local WEATHER_ICONS = {
 local SIM_CYCLE = { "clear", "rain", "snow", "sandstorm", "blight", "night" }
 local simCycleIdx = 1
 
+local VALID_SHAPES = {
+  round = true,
+  square = true,
+  diamond = true,
+  hex = true,
+  shield = true,
+}
+local SHAPE_ORDER = { "round", "square", "diamond", "hex", "shield" }
+
+local function GetShapeAssets(shape)
+  local media = HL.Media or {}
+  if shape == "diamond" then
+    return media.maskDiamond or "Textures\\MinimapMask", media.ringDiamond or media.minimapRing
+  elseif shape == "hex" then
+    return media.maskHex or "Textures\\MinimapMask", media.ringHex or media.minimapRing
+  elseif shape == "shield" then
+    return media.maskShield or "Textures\\MinimapMask", media.ringShield or media.minimapRing
+  elseif shape == "square" then
+    return "Interface\\Buttons\\WHITE8x8", nil
+  end
+  return media.minimapMask or "Textures\\MinimapMask", media.minimapRing or "Interface\\Minimap\\MiniMap-TrackingBorder"
+end
+
 local minimapAnchor = nil
 local minimapChrome = nil
 local roundRingTex = nil
@@ -162,17 +185,22 @@ local function ApplyChromeTheme(frame, tokens)
     return
   end
   local cfg = HL.db and HL.db.minimap
-  local shape = (cfg and cfg.shape) or "round"
+  local rawShape = cfg and cfg.shape
+  local shape = (rawShape and VALID_SHAPES[rawShape]) and rawShape or "round"
   local accent = tokens.accent or { 0.85, 0.72, 0.44, 1 }
   local border = tokens.border or { 0.65, 0.52, 0.30, 1 }
   local tp = tokens.textPrimary or { 0.96, 0.92, 0.84, 1 }
 
+  local _, ringTex = GetShapeAssets(shape)
   if roundRingTex then
-    if shape == "round" then
+    if shape == "square" then
+      roundRingTex:Hide()
+    else
+      if ringTex and roundRingTex.SetTexture then
+        roundRingTex:SetTexture(ringTex)
+      end
       roundRingTex:SetVertexColor(border[1], border[2], border[3], 0.95)
       roundRingTex:Show()
-    else
-      roundRingTex:Hide()
     end
   end
 
@@ -237,7 +265,8 @@ function MinimapMod:ApplyShape()
     return
   end
 
-  local shape = (cfg.shape == "square") and "square" or "round"
+  local shape = (cfg.shape and VALID_SHAPES[cfg.shape]) and cfg.shape or "round"
+  local maskTex, ringTex = GetShapeAssets(shape)
   local size = cfg.size or DEFAULT_SIZE
   local scale = self:GetScale()
   local scaledSize = math.floor(size * scale + 0.5)
@@ -254,22 +283,33 @@ function MinimapMod:ApplyShape()
       minimapAnchor:SetSize(scaledSize, scaledSize)
     end
     if mm.SetMaskTexture then
-      if shape == "round" then
-        local mask = (HL.Media and HL.Media.minimapMask) or "Textures\\MinimapMask"
-        local ok = pcall(mm.SetMaskTexture, mm, mask)
-        if not ok then
-          pcall(mm.SetMaskTexture, mm, "Textures\\MinimapMask")
-        end
-      else
-        pcall(mm.SetMaskTexture, mm, "Interface\\Buttons\\WHITE8x8")
+      local ok = pcall(mm.SetMaskTexture, mm, maskTex)
+      if not ok and shape ~= "square" then
+        pcall(mm.SetMaskTexture, mm, "Textures\\MinimapMask")
       end
     end
   end)
 
-  if HL.Theme and HL.Theme.GetTokens then
-    local tokens = HL.Theme:GetTokens()
-    if tokens and minimapChrome then
-      ApplyChromeTheme(minimapChrome, tokens)
+  local tokens = (HL.Theme and HL.Theme.GetTokens) and HL.Theme:GetTokens() or nil
+  if tokens and minimapChrome then
+    ApplyChromeTheme(minimapChrome, tokens)
+  else
+    if roundRingTex then
+      if shape == "square" then
+        roundRingTex:Hide()
+      else
+        if ringTex and roundRingTex.SetTexture then
+          roundRingTex:SetTexture(ringTex)
+        end
+        roundRingTex:Show()
+      end
+    end
+    if squareBg then
+      if shape == "square" then
+        squareBg:Show()
+      else
+        squareBg:Hide()
+      end
     end
   end
 end
@@ -280,8 +320,16 @@ function MinimapMod:SetShape(shape)
     return
   end
   local target = shape and string.lower(shape) or nil
-  if target ~= "round" and target ~= "square" then
-    target = (cfg.shape == "round") and "square" or "round"
+  if not target or not VALID_SHAPES[target] then
+    local cur = (cfg.shape and VALID_SHAPES[cfg.shape]) and cfg.shape or "round"
+    local nextIdx = 1
+    for i = 1, #SHAPE_ORDER do
+      if SHAPE_ORDER[i] == cur then
+        nextIdx = (i % #SHAPE_ORDER) + 1
+        break
+      end
+    end
+    target = SHAPE_ORDER[nextIdx]
   end
   cfg.shape = target
   self:ApplyShape()

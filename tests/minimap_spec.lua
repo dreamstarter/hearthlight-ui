@@ -118,4 +118,49 @@ describe("Minimap scale", function()
     assert.are.equal(0.8, mm:GetScale())
     assert.are.equal(125, _G.HearthlightMinimapAnchor:GetWidth())
   end)
+
+  it("supports all 5 minimap shape masks and cycles when SetShape has no argument", function()
+    HL.Media = {
+      minimapMask = "hl_minimap_mask.tga",
+      minimapRing = "hl_minimap_ring.tga",
+      maskDiamond = "hl_mask_diamond.tga",
+      maskHex = "hl_mask_hex.tga",
+      maskShield = "hl_mask_shield.tga",
+      ringDiamond = "hl_ring_diamond.tga",
+      ringHex = "hl_ring_hex.tga",
+      ringShield = "hl_ring_shield.tga",
+    }
+    local appliedMask = nil
+    local mm = wow.frame()
+    function mm:SetMaskTexture(tex)
+      appliedMask = tex
+    end
+    _G.Minimap = mm
+    _G.MinimapCluster = wow.frame()
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/Minimap.lua"))
+    chunk("HearthlightUI", HL)
+    local MinimapMod = HL.Minimap
+    MinimapMod:OnInitialize()
+
+    MinimapMod:SetShape("diamond")
+    assert.are.equal("diamond", HL.db.minimap.shape)
+    assert.are.equal("hl_mask_diamond.tga", appliedMask)
+
+    MinimapMod:SetShape("hex")
+    assert.are.equal("hex", HL.db.minimap.shape)
+    assert.are.equal("hl_mask_hex.tga", appliedMask)
+
+    MinimapMod:SetShape("shield")
+    assert.are.equal("shield", HL.db.minimap.shape)
+    assert.are.equal("hl_mask_shield.tga", appliedMask)
+
+    MinimapMod:SetShape() -- cycles shield -> round
+    assert.are.equal("round", HL.db.minimap.shape)
+    assert.are.equal("hl_minimap_mask.tga", appliedMask)
+
+    MinimapMod:SetShape() -- cycles round -> square
+    assert.are.equal("square", HL.db.minimap.shape)
+    assert.are.equal("Interface\\Buttons\\WHITE8x8", appliedMask)
+  end)
 end)
