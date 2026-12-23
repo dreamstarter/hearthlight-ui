@@ -30,6 +30,7 @@ local hookedStatusContainers = setmetatable({}, { __mode = "k" })
 local registeredBars = {}
 local statusManagerHooked = false
 local applyingXpRepSize = false
+local tintTickerActive = false
 
 local MICRO_BUTTON_NAMES = {
   "CharacterMicroButton",
@@ -297,10 +298,10 @@ local function StyleActionButton(btn, btnName, barId, bindCmd)
   local state = styledButtons[btn]
   if not state then
     local ov, edges = CreateEdgeBorderOverlay(btn)
-    state = { overlay = ov, edges = edges }
+    local icon = btn.icon or _G[btnName .. "Icon"]
+    state = { overlay = ov, edges = edges, icon = icon, lastTint = "normal" }
     styledButtons[btn] = state
 
-    local icon = btn.icon or _G[btnName .. "Icon"]
     if icon and icon.SetTexCoord then
       pcall(icon.SetTexCoord, icon, 0.08, 0.92, 0.08, 0.92)
     end
@@ -761,6 +762,102 @@ function ActionBars:GetStyledHudChrome(frame)
   return styledHudChrome[frame]
 end
 
+local function IsSecretSafe(val)
+  if HL.IsSecret then
+    return HL.IsSecret(val)
+  end
+  return false
+end
+
+local function UpdateSingleButtonTint(btn, state)
+  if not btn or not state or IsForbiddenSafe(btn) then
+    return
+  end
+  if btn.IsShown then
+    local okS, shown = pcall(btn.IsShown, btn)
+    if okS and not shown then
+      return
+    end
+  end
+  local icon = state.icon or btn.icon
+  if not icon or not icon.SetVertexColor then
+    return
+  end
+
+  local cfg = HL.db and HL.db.actionBars
+  local enabled = cfg and cfg.enabled and cfg.rangeManaTint ~= false
+  local slot
+  if enabled then
+    if btn.action ~= nil then
+      slot = SafeDimValue(btn.action)
+    elseif btn.GetAttribute then
+      local okA, attr = pcall(btn.GetAttribute, btn, "action")
+      if okA then
+        slot = SafeDimValue(attr)
+      end
+    end
+  end
+
+  local nextTint = "normal"
+  local r, g, b = 1.0, 1.0, 1.0
+  if enabled and slot and slot > 0 then
+    local inRangeVal
+    if _G.IsActionInRange then
+      local okR, rawInRange = pcall(_G.IsActionInRange, slot)
+      if okR and not IsSecretSafe(rawInRange) then
+        inRangeVal = rawInRange
+      end
+    end
+    local usableVal, oomVal
+    if _G.IsUsableAction then
+      local okU, rawUsable, rawOom = pcall(_G.IsUsableAction, slot)
+      if okU then
+        if not IsSecretSafe(rawUsable) then usableVal = rawUsable end
+        if not IsSecretSafe(rawOom) then oomVal = rawOom end
+      end
+    end
+
+    if inRangeVal == false then
+      nextTint = "oor"
+      r, g, b = 0.88, 0.24, 0.24
+    elseif oomVal == true then
+      nextTint = "oom"
+      r, g, b = 0.34, 0.52, 0.96
+    elseif usableVal == false then
+      nextTint = "unusable"
+      r, g, b = 0.42, 0.42, 0.42
+    end
+  end
+
+  if state.lastTint ~= nextTint then
+    state.lastTint = nextTint
+    pcall(icon.SetVertexColor, icon, r, g, b, 1)
+  end
+end
+
+function ActionBars:UpdateButtonTints()
+  for btn, state in pairs(styledButtons) do
+    UpdateSingleButtonTint(btn, state)
+  end
+end
+
+local function SyncTintTicker()
+  if not HL.Events then
+    return
+  end
+  local cfg = HL.db and HL.db.actionBars
+  local want = cfg and cfg.enabled and cfg.rangeManaTint ~= false
+  if want and not tintTickerActive then
+    tintTickerActive = true
+    HL.Events:RegisterThrottle("HL_ActionBarTint", 0.2, function()
+      ActionBars:UpdateButtonTints()
+    end)
+  elseif not want and tintTickerActive then
+    tintTickerActive = false
+    HL.Events:UnregisterThrottle("HL_ActionBarTint")
+  end
+end
+
 function ActionBars:RefreshStyles()
   local cfg = HL.db and HL.db.actionBars
   if not cfg then
@@ -780,6 +877,8 @@ function ActionBars:RefreshStyles()
   end
 
   StyleHudBars()
+  SyncTintTicker()
+  self:UpdateButtonTints()
 
   if HL.Fader and HL.Fader.SetElementFade then
     local fadeBars = cfg.enabled and cfg.fadeOutOfCombat
@@ -1157,6 +1256,17 @@ function ActionBars:OnInitialize()
     end)
     HL.Events:Register("UPDATE_FACTION", "HL_ActionBarsHud", function()
       StyleHudBars()
+    end)
+    HL.Events:Register("ACTIONBAR_UPDATE_USABLE", "HL_ActionBarsTint", function()
+      ActionBars:UpdateButtonTints()
+    end)
+    HL.Events:Register("PLAYER_TARGET_CHANGED", "HL_ActionBarsTint", function()
+      ActionBars:UpdateButtonTints()
+    end)
+    HL.Events:Register("UNIT_POWER_UPDATE", "HL_ActionBarsTint", function(_, unit)
+      if unit == "player" then
+        ActionBars:UpdateButtonTints()
+      end
     end)
   end
   if not statusManagerHooked and _G.hooksecurefunc and _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.UpdateBarsShown) == "function" then

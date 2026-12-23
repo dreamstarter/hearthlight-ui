@@ -783,6 +783,13 @@ local function BuildActionBarsCooldownsPage(page, idx)
     if HL.ActionBars then HL.ActionBars:RefreshStyles() end
   end)
 
+  y = CreateCheckbox(page, idx, 14, y, "Out-of-Range & Out-of-Mana Tint", "Tints out-of-range slots crimson, out-of-mana blue, and unusable slots gray.", function()
+    return HL.db.actionBars.rangeManaTint ~= false
+  end, function(v)
+    HL.db.actionBars.rangeManaTint = v
+    if HL.ActionBars then HL.ActionBars:RefreshStyles() end
+  end)
+
   local kbBtn = CreateButton(page, 190, 24, "Start Hover-to-Keybind (/hl kb)", function()
     if HL.ActionBars then
       configFrame:Hide()
@@ -958,58 +965,138 @@ local function BuildContextualQoLPage(page, idx)
   end
 end
 
-local function BuildNameplatesRaidPage(page, idx)
-  local y = CreateSectionHeader(page, -10, "Biome-Accented Nameplates")
-  y = CreateCheckbox(page, idx, 14, y, "Enable Custom Nameplates", nil, function()
-    return HL.db.nameplates.enabled
-  end, function(v)
-    HL.db.nameplates.enabled = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
+local function BuildNameplatesPage(page, idx)
+  local function npRefresh()
+    if HL.Nameplates and HL.Nameplates.RefreshAll then
+      HL.Nameplates:RefreshAll()
+    end
+  end
+
+  local y = CreateSectionHeader(page, -10, "Immersive Nameplates")
+  local styleRowY = y
+  y = CreateToggleGroup(page, idx, 14, y, "Plate Style:", {
+    { label = "Clean", value = "clean", width = 70 },
+    { label = "Classic", value = "classic", width = 74 },
+    { label = "Compact", value = "compact", width = 78 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.style) or "clean" end, function(v)
+    HL.db.nameplates.style = v
+    npRefresh()
   end)
 
-  CreateCheckbox(page, idx, 252, y + 24, "Show Friendly Nameplates", nil, function()
-    return HL.db.nameplates.showFriendly
-  end, function(v)
-    HL.db.nameplates.showFriendly = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
+  CreateToggleGroup(page, idx, 268, styleRowY, "Health Text:", {
+    { label = "None", value = "none", width = 58 },
+    { label = "%", value = "percent", width = 44 },
+    { label = "Cur", value = "current", width = 52 },
+    { label = "Both", value = "both", width = 56 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.showHealthText) or "percent" end, function(v)
+    HL.db.nameplates.showHealthText = v
+    npRefresh()
   end)
 
-  y = CreateCheckbox(page, idx, 14, y, "Show Nameplate Cast Bars", nil, function()
-    return HL.db.nameplates.showCastBar
-  end, function(v)
-    HL.db.nameplates.showCastBar = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
-  end)
+  local npToggles = {
+    { k = "enabled", label = "Enable Custom Nameplates", def = true },
+    { k = "showFriendly", label = "Show Friendly Nameplates", def = false },
+    { k = "friendlyNameOnly", label = "Friendly Name-Only Mode", def = true },
+    { k = "targetIndicator", label = "Target Arrows & Highlight", def = true },
+    { k = "threatColors", label = "Threat Health Coloring", def = true },
+    { k = "executeHighlight", label = "Execute Phase Highlight", def = true },
+    { k = "showLevel", label = "Show Unit Level", def = true },
+    { k = "showClassification", label = "Show Elite / Boss Badges", def = true },
+    { k = "showRaidMarker", label = "Show Raid Markers", def = true },
+    { k = "showCastBar", label = "Show Nameplate Cast Bars", def = true },
+    { k = "showDebuffs", label = "Show Player Debuffs", def = true },
+  }
+  for i = 1, #npToggles do
+    local item = npToggles[i]
+    local colX = ((i % 2) == 1) and 14 or 252
+    CreateCheckbox(page, idx, colX, y, item.label, nil, function()
+      local v = HL.db.nameplates and HL.db.nameplates[item.k]
+      if v == nil then return item.def end
+      return v
+    end, function(v)
+      HL.db.nameplates[item.k] = v
+      npRefresh()
+    end)
+    if (i % 2) == 0 or i == #npToggles then
+      y = y - 24
+    end
+  end
 
-  CreateCheckbox(page, idx, 252, y + 24, "Show Player Debuffs", nil, function()
-    return HL.db.nameplates.showDebuffs
-  end, function(v)
-    HL.db.nameplates.showDebuffs = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
-  end)
-
-  y = CreateCheckbox(page, idx, 14, y, "Threat Health Bar Coloring", nil, function()
-    return HL.db.nameplates.threatColors
-  end, function(v)
-    HL.db.nameplates.threatColors = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
-  end)
-
-  y = CreateSlider(page, idx, 14, y - 2, 210, "Plate Width", 96, 170, 2, function(v)
+  y = CreateSectionHeader(page, y - 4, "Sizing, Emphasis, Cast Bar & Debuffs")
+  y = CreateSlider(page, idx, 14, y, 210, "Plate Width", 96, 200, 2, function(v)
     return string.format("%dpx", v)
-  end, function() return HL.db.nameplates.width end, function(v)
+  end, function() return HL.db.nameplates.width or 136 end, function(v)
     HL.db.nameplates.width = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
+    npRefresh()
   end)
 
-  CreateSlider(page, idx, 252, y + 42, 210, "Plate Height", 8, 20, 1, function(v)
+  CreateSlider(page, idx, 252, y + 42, 210, "Plate Height", 6, 24, 1, function(v)
     return string.format("%dpx", v)
-  end, function() return HL.db.nameplates.height end, function(v)
+  end, function() return HL.db.nameplates.height or 12 end, function(v)
     HL.db.nameplates.height = v
-    if HL.Nameplates then HL.Nameplates:RefreshAll() end
+    npRefresh()
   end)
 
-  y = CreateSectionHeader(page, y - 6, "Styled Raid Frames & Click-Casting")
+  y = CreateSlider(page, idx, 14, y, 210, "Target Scale", 1.0, 1.4, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return HL.db.nameplates.targetScale or 1.15 end, function(v)
+    HL.db.nameplates.targetScale = v
+    npRefresh()
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Non-Target Opacity", 0.25, 1.0, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return HL.db.nameplates.nonTargetAlpha or 0.65 end, function(v)
+    HL.db.nameplates.nonTargetAlpha = v
+    npRefresh()
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Cast Bar Height", 6, 18, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.castBarHeight or 10 end, function(v)
+    HL.db.nameplates.castBarHeight = v
+    npRefresh()
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Execute Threshold", 10, 35, 1, function(v)
+    return string.format("%d%%", v)
+  end, function() return HL.db.nameplates.executePct or 20 end, function(v)
+    HL.db.nameplates.executePct = v
+    npRefresh()
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Debuff Icon Size", 12, 28, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.debuffSize or 18 end, function(v)
+    HL.db.nameplates.debuffSize = v
+    npRefresh()
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Max Debuffs", 1, 8, 1, function(v)
+    return string.format("%d", v)
+  end, function() return HL.db.nameplates.maxDebuffs or 5 end, function(v)
+    HL.db.nameplates.maxDebuffs = v
+    npRefresh()
+  end)
+
+  local prevBtn = CreateButton(page, 180, 24, "Toggle Nameplate Preview", function()
+    if HL.Nameplates and HL.Nameplates.SetPreview then
+      HL.Nameplates:SetPreview(not HL.Nameplates:IsPreviewActive())
+    end
+  end)
+  prevBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
+
+  local resetBtn = CreateButton(page, 190, 24, "Reset Nameplate Defaults", function()
+    if HL.Nameplates and HL.Nameplates.ResetDefaults then
+      HL.Nameplates:ResetDefaults()
+      RefreshPage(idx)
+    end
+  end)
+  resetBtn:SetPoint("LEFT", prevBtn, "RIGHT", 10, 0)
+end
+
+local function BuildRaidFramesPage(page, idx)
+  local y = CreateSectionHeader(page, -10, "Styled Raid Frames & Click-Casting")
   y = CreateCheckbox(page, idx, 14, y, "Enable Custom Raid Frames", nil, function()
     return HL.db.raidFrames.enabled
   end, function(v)
@@ -1031,10 +1118,31 @@ local function BuildNameplatesRaidPage(page, idx)
     if HL.RaidFrames then HL.RaidFrames:RefreshConfig() end
   end)
 
+  CreateCheckbox(page, idx, 252, y + 24, "Show Missing Class Buffs", "Displays a corner icon on raid cells missing your class buff (Mage/Priest/Druid/Paladin).", function()
+    return HL.db.raidFrames.showMissingBuffs ~= false
+  end, function(v)
+    HL.db.raidFrames.showMissingBuffs = v
+    if HL.RaidFrames then HL.RaidFrames:RefreshConfig() end
+  end)
+
+  y = CreateSlider(page, idx, 14, y - 6, 210, "Raid Cell Width", 54, 120, 2, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.raidFrames.width or 76 end, function(v)
+    HL.db.raidFrames.width = v
+    if HL.RaidFrames then HL.RaidFrames:RefreshConfig() end
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Raid Cell Height", 24, 60, 2, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.raidFrames.height or 34 end, function(v)
+    HL.db.raidFrames.height = v
+    if HL.RaidFrames then HL.RaidFrames:RefreshConfig() end
+  end)
+
   local prevBtn = CreateButton(page, 170, 24, "Toggle Solo Raid Preview", function()
     if HL.RaidFrames then HL.RaidFrames:TogglePreview() end
   end)
-  prevBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
+  prevBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 6)
 
   local clrCcBtn = CreateButton(page, 180, 24, "Clear Click-Cast Bindings", function()
     if HL.RaidFrames then HL.RaidFrames:HandleClickCastSlash("clear") end
@@ -1042,7 +1150,7 @@ local function BuildNameplatesRaidPage(page, idx)
   clrCcBtn:SetPoint("LEFT", prevBtn, "RIGHT", 10, 0)
 
   local hintFs = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  hintFs:SetPoint("TOPLEFT", prevBtn, "BOTTOMLEFT", 0, -8)
+  hintFs:SetPoint("TOPLEFT", prevBtn, "BOTTOMLEFT", 0, -10)
   hintFs:SetText("Tip: Bind raid click-casting via |cFFFFFFFF/hl clickcast shiftleft <SpellName>|r")
   ApplyTextShadow(hintFs)
 end
@@ -1346,7 +1454,8 @@ local CATEGORIES = {
   { title = "HUD & Fader", description = "Smart fade rules and per-element visibility.", build = BuildFaderPage },
   { title = "Units & Combat", description = "Unit frames, cast bars, alerts, and vignette.", build = BuildUnitsCombatPage },
   { title = "Action Bars & CDs", description = "Action bar styling, keybinds, and cooldowns.", build = BuildActionBarsCooldownsPage },
-  { title = "Nameplates & Raid", description = "Nameplate and raid frame presentation.", build = BuildNameplatesRaidPage },
+  { title = "Nameplates", description = "Poulpix-style immersive nameplates, target emphasis, cast bars & debuffs.", build = BuildNameplatesPage },
+  { title = "Raid Frames", description = "Styled raid grid, missing-buff badges, debuffs & click-casting.", build = BuildRaidFramesPage },
   { title = "Minimap & World", description = "Minimap, world, camera, and immersion controls.", build = BuildMinimapWorldPage },
   { title = "Contextual & QoL", description = "Utility tray, chat, bags, and quality-of-life tools.", build = BuildContextualQoLPage },
   { title = "Data, Travel & Bags", description = "Telemetry data bar, waypoint tracker, and unified bags.", build = BuildDataTravelBagsPage },

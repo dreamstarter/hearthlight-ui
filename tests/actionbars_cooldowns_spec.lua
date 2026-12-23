@@ -183,4 +183,85 @@ describe("ActionBars and Cooldowns preview", function()
     assert.are.equal(420, mainContainer:GetWidth())
     assert.are.equal(20, mainContainer:GetHeight())
   end)
+
+  it("tints action button icons for out-of-range, out-of-mana, unusable, and normal without mutating Blizzard button", function()
+    local btn = wow.frame()
+    local icon = wow.frame()
+    btn.icon = icon
+    btn.action = 1
+    btn:Show()
+    _G.ActionButton1 = btn
+
+    local function countKeys(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+    local baseKeys = countKeys(btn)
+
+    local inRange = true
+    local usable = true
+    local oom = false
+    _G.IsActionInRange = function() return inRange end
+    _G.IsUsableAction = function() return usable, oom end
+    HL.IsSecret = function(v) return v == "__SECRET__" end
+
+    HL.db.actionBars.rangeManaTint = true
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:RefreshStyles()
+
+    -- Normal white
+    local r, g, b = icon:GetVertexColor()
+    -- Initially normal (never changed from nil or set to 1,1,1)
+    assert.is_true(r == nil or r == 1.0)
+
+    -- Out of range -> crimson
+    inRange = false
+    ActionBars:UpdateButtonTints()
+    r, g, b = icon:GetVertexColor()
+    assert.are.equal(0.88, r)
+    assert.are.equal(0.24, g)
+    assert.are.equal(0.24, b)
+
+    -- Out of mana -> blue
+    inRange = true
+    oom = true
+    ActionBars:UpdateButtonTints()
+    r, g, b = icon:GetVertexColor()
+    assert.are.equal(0.34, r)
+    assert.are.equal(0.52, g)
+    assert.are.equal(0.96, b)
+
+    -- Unusable -> gray
+    oom = false
+    usable = false
+    ActionBars:UpdateButtonTints()
+    r, g, b = icon:GetVertexColor()
+    assert.are.equal(0.42, r)
+    assert.are.equal(0.42, g)
+    assert.are.equal(0.42, b)
+
+    -- Back to normal -> white
+    usable = true
+    ActionBars:UpdateButtonTints()
+    r, g, b = icon:GetVertexColor()
+    assert.are.equal(1.0, r)
+    assert.are.equal(1.0, g)
+    assert.are.equal(1.0, b)
+
+    -- Secret values -> safely normal
+    inRange = "__SECRET__"
+    oom = "__SECRET__"
+    usable = "__SECRET__"
+    ActionBars:UpdateButtonTints()
+    r, g, b = icon:GetVertexColor()
+    assert.are.equal(1.0, r)
+    assert.are.equal(1.0, g)
+    assert.are.equal(1.0, b)
+
+    -- Zero custom fields added to Blizzard button
+    assert.are.equal(baseKeys, countKeys(btn))
+  end)
 end)

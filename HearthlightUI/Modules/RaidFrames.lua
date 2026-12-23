@@ -30,6 +30,60 @@ local MOCK_CLASSES = {
   { 0.78, 0.61, 0.43, "Tank" },
 }
 
+local RAID_CLASS_BUFFS = {
+  MAGE = { icon = "Interface\\Icons\\Spell_Holy_MagicalSentry", kw = { "arcane intellect", "arcane brilliance" } },
+  PRIEST = { icon = "Interface\\Icons\\Spell_Holy_WordFortitude", kw = { "power word: fortitude", "prayer of fortitude" } },
+  DRUID = { icon = "Interface\\Icons\\Spell_Nature_Regeneration", kw = { "mark of the wild", "gift of the wild" } },
+  PALADIN = { icon = "Interface\\Icons\\Spell_Holy_FistOfJustice", kw = { "blessing of", "greater blessing" } },
+}
+
+local function IsSecretSafe(val)
+  if HL.IsSecret then
+    return HL.IsSecret(val)
+  end
+  return false
+end
+
+local function CheckUnitMissingRaidBuff(unit)
+  if not _G.UnitClass or not (_G.C_UnitAuras and _G.C_UnitAuras.GetAuraDataByIndex) then
+    return nil
+  end
+  local cOk, _, classFile = pcall(_G.UnitClass, "player")
+  if not cOk or type(classFile) ~= "string" then
+    return nil
+  end
+  local spec = RAID_CLASS_BUFFS[classFile]
+  if not spec then
+    return nil
+  end
+
+  local sawReadable = false
+  local sawSecret = false
+  for idx = 1, 40 do
+    local aOk, aura = pcall(_G.C_UnitAuras.GetAuraDataByIndex, unit, idx, "HELPFUL")
+    if not aOk or not aura then
+      break
+    end
+    local name = aura.name
+    if IsSecretSafe(name) then
+      sawSecret = true
+    elseif type(name) == "string" then
+      sawReadable = true
+      local lower = string.lower(name)
+      for i = 1, #spec.kw do
+        if string.find(lower, spec.kw[i], 1, true) then
+          return nil
+        end
+      end
+    end
+  end
+
+  if not sawReadable and sawSecret then
+    return nil
+  end
+  return spec.icon
+end
+
 local raidContainer = nil
 local previewFrame = nil
 local previewActive = false
@@ -174,6 +228,23 @@ local function UpdateRaidButton(btn)
   else
     for j = 1, MAX_DEBUFFS do
       btn.debuffs[j]:Hide()
+    end
+  end
+
+  -- Missing class raid buff badge
+  if btn.missingBuffBadge then
+    if cfg and cfg.showMissingBuffs ~= false and isConnected and not isDead then
+      local missingIcon = CheckUnitMissingRaidBuff(unit)
+      if missingIcon then
+        if btn.missingBuffBadge.icon and btn.missingBuffBadge.icon.SetTexture then
+          pcall(btn.missingBuffBadge.icon.SetTexture, btn.missingBuffBadge.icon, missingIcon)
+        end
+        btn.missingBuffBadge:Show()
+      else
+        btn.missingBuffBadge:Hide()
+      end
+    else
+      btn.missingBuffBadge:Hide()
     end
   end
 end
@@ -366,6 +437,22 @@ local function CreateRaidUnitButton(index)
     btn.debuffs[d] = icon
   end
 
+  local mb = CreateFrame("Frame", nil, content)
+  mb:SetSize(14, 14)
+  mb:SetPoint("TOPRIGHT", content, "TOPRIGHT", -2, -2)
+  mb:EnableMouse(false)
+  local mbBg = mb:CreateTexture(nil, "BACKGROUND")
+  mbBg:SetAllPoints(mb)
+  mbBg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  mbBg:SetVertexColor(0.95, 0.78, 0.24, 0.92)
+  local mbTex = mb:CreateTexture(nil, "ARTWORK")
+  mbTex:SetPoint("TOPLEFT", mb, "TOPLEFT", 1, -1)
+  mbTex:SetPoint("BOTTOMRIGHT", mb, "BOTTOMRIGHT", -1, 1)
+  mbTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  mb.icon = mbTex
+  mb:Hide()
+  btn.missingBuffBadge = mb
+
   btn:HookScript("OnShow", function(self)
     UpdateRaidButton(self)
   end)
@@ -441,6 +528,17 @@ end
 
 function RaidFrames:TogglePreview()
   self:SetPreview(not previewActive)
+end
+
+function RaidFrames:GetButton(idx)
+  return buttons[idx]
+end
+
+function RaidFrames:RefreshButton(idx)
+  local btn = buttons[idx]
+  if btn then
+    UpdateRaidButton(btn)
+  end
 end
 
 function RaidFrames:RefreshConfig()
