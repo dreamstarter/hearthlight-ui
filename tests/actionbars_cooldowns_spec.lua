@@ -431,4 +431,92 @@ describe("ActionBars and Cooldowns preview", function()
 
     assert.are.equal(baseKeys, countKeys(btn))
   end)
+
+  it("supports per-bar layout, CopyBarLayoutToAll, ResetBarLayouts, empty-button hiding, and bar backdrops", function()
+    local mainBar = wow.frame()
+    local blBar = wow.frame()
+    _G.MainActionBar = mainBar
+    _G.MultiBarBottomLeft = blBar
+
+    local mainBtns = {}
+    for i = 1, 12 do
+      local b = wow.frame()
+      b.action = i
+      b.icon = wow.frame()
+      _G["ActionButton" .. tostring(i)] = b
+      mainBtns[i] = b
+    end
+    local blBtns = {}
+    for i = 1, 12 do
+      local b = wow.frame()
+      b.action = 12 + i
+      b.icon = wow.frame()
+      _G["MultiBarBottomLeftButton" .. tostring(i)] = b
+      blBtns[i] = b
+    end
+
+    local barKeys = 0
+    for _ in pairs(mainBar) do barKeys = barKeys + 1 end
+
+    local cursorVal = nil
+    _G.GetCursorInfo = function() return cursorVal end
+    _G.HasAction = function(slot) return slot == 1 or slot == 2 end
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+
+    -- Per-bar layout: 6 buttons, 3 per row, 32px size, 2px gap, 1.1x scale
+    ActionBars:SetBarLayout("actionBarMain", {
+      buttonSize = 32,
+      spacing = 2,
+      perRow = 3,
+      numButtons = 6,
+      scale = 1.1,
+    })
+    assert.are.equal(1.1, mainBar:GetScale())
+    assert.are.equal(32, mainBtns[1]:GetWidth())
+    assert.are.equal(1, mainBtns[6]:GetAlpha())
+    assert.are.equal(0, mainBtns[7]:GetAlpha())
+
+    -- Copy to all bars applies to BL bar too
+    ActionBars:CopyBarLayoutToAll("actionBarMain")
+    assert.are.equal(32, blBtns[1]:GetWidth())
+    assert.are.equal(0, blBtns[7]:GetAlpha())
+
+    -- Empty button hiding respects cursor state
+    HL.db.actionBars.showEmptyButtons = false
+    ActionBars:RefreshStyles()
+    assert.are.equal(1, mainBtns[1]:GetAlpha())
+    assert.are.equal(0, mainBtns[3]:GetAlpha())
+
+    cursorVal = "spell"
+    ActionBars:RefreshStyles()
+    assert.are.equal(1, mainBtns[3]:GetAlpha())
+    cursorVal = nil
+
+    -- Bar backdrop is weak-keyed without mutating Blizzard container
+    HL.db.actionBars.barBackdrop = true
+    ActionBars:RefreshStyles()
+    local bd = ActionBars:GetBarBackdrop("actionBarMain")
+    assert.is_not_nil(bd)
+    assert.is_true(bd:IsShown())
+    local afterKeys = 0
+    for _ in pairs(mainBar) do afterKeys = afterKeys + 1 end
+    assert.are.equal(barKeys, afterKeys)
+
+    -- Reset clears overrides cleanly
+    ActionBars:ResetBarLayouts("actionBarMain")
+    assert.is_nil(ActionBars:GetBarLayout("actionBarMain").buttonSize)
+
+    -- Cleanup globals
+    _G.MainActionBar = nil
+    _G.MultiBarBottomLeft = nil
+    _G.GetCursorInfo = nil
+    _G.HasAction = nil
+    for i = 1, 12 do
+      _G["ActionButton" .. tostring(i)] = nil
+      _G["MultiBarBottomLeftButton" .. tostring(i)] = nil
+    end
+  end)
 end)

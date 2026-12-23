@@ -10,6 +10,7 @@ local configFrame = nil
 local activeTabIndex = 1
 local tabButtons = {}
 local tabPages = {}
+local tabScrollFrames = {}
 local pageRefreshes = {}
 local searchResultButtons = {}
 local RegisterOption
@@ -882,7 +883,21 @@ local function BuildActionBarsCooldownsPage(page, idx)
     if HL.ActionBars then HL.ActionBars:RefreshStyles() end
   end)
 
-  y = CreateToggleGroup(page, idx, 14, y - 2, "Button Shape:", {
+  CreateCheckbox(page, idx, 252, y + 24, "Show Empty Action Buttons", "Hide unoccupied action slots out of combat; automatically shown when dragging spells.", function()
+    return HL.db.actionBars.showEmptyButtons ~= false
+  end, function(v)
+    HL.db.actionBars.showEmptyButtons = v
+    if HL.ActionBars then HL.ActionBars:RefreshStyles() end
+  end)
+
+  y = CreateCheckbox(page, idx, 14, y, "Background Behind Action Bars", "Adds a subtle Hearthlight backdrop panel behind each active action bar.", function()
+    return HL.db.actionBars.barBackdrop == true
+  end, function(v)
+    HL.db.actionBars.barBackdrop = v
+    if HL.ActionBars then HL.ActionBars:RefreshStyles() end
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y - 2, "Global Shape:", {
     { label = "Square", value = "square", width = 74 },
     { label = "Rounded", value = "rounded", width = 78 },
     { label = "Circle", value = "circle", width = 70 },
@@ -901,7 +916,91 @@ local function BuildActionBarsCooldownsPage(page, idx)
   kbBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
   y = y - 34
 
-  y = CreateSectionHeader(page, y - 4, "Experience & Reputation Bars")
+  y = CreateSectionHeader(page, y - 2, "Per-Bar Layout (Out of Combat)")
+  local selectedBarId = "actionBarMain"
+  local function curBarLayout()
+    if HL.ActionBars and HL.ActionBars.GetBarLayout then
+      return HL.ActionBars:GetBarLayout(selectedBarId)
+    end
+    local bars = HL.db.actionBars and HL.db.actionBars.bars
+    return (bars and bars[selectedBarId]) or {}
+  end
+  local function patchBar(patch)
+    if HL.ActionBars and HL.ActionBars.SetBarLayout then
+      HL.ActionBars:SetBarLayout(selectedBarId, patch)
+    end
+  end
+
+  y = CreateToggleGroup(page, idx, 14, y, "Select Bar:", {
+    { label = "Bar 1", value = "actionBarMain", width = 58 },
+    { label = "Bar 2", value = "actionBarBL", width = 58 },
+    { label = "Bar 3", value = "actionBarBR", width = 58 },
+    { label = "Right 1", value = "actionBarR1", width = 64 },
+    { label = "Right 2", value = "actionBarR2", width = 64 },
+    { label = "Pet", value = "petBar", width = 46 },
+    { label = "Stance", value = "stanceBar", width = 58 },
+  }, function() return selectedBarId end, function(v)
+    selectedBarId = v
+    RefreshPage(idx)
+  end)
+
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Button Size", 24, 48, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return curBarLayout().buttonSize or 36 end, function(v)
+    patchBar({ buttonSize = v })
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Button Spacing", 0, 12, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return curBarLayout().spacing or 4 end, function(v)
+    patchBar({ spacing = v })
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Buttons Shown", 1, 12, 1, function(v)
+    return string.format("%d", v)
+  end, function() return curBarLayout().numButtons or 12 end, function(v)
+    patchBar({ numButtons = v })
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Buttons per Row", 1, 12, 1, function(v)
+    return string.format("%d", v)
+  end, function() return curBarLayout().perRow or 12 end, function(v)
+    patchBar({ perRow = v })
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Bar Scale", 0.60, 1.50, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return curBarLayout().scale or 1.0 end, function(v)
+    patchBar({ scale = v })
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y - 2, "Bar Shape Override:", {
+    { label = "Global", value = "global", width = 62 },
+    { label = "Square", value = "square", width = 62 },
+    { label = "Rounded", value = "rounded", width = 70 },
+    { label = "Circle", value = "circle", width = 60 },
+    { label = "Hex", value = "hex", width = 50 },
+  }, function() return curBarLayout().shape or "global" end, function(v)
+    patchBar({ shape = v })
+  end)
+
+  local copyBarBtn = CreateButton(page, 180, 22, "Copy to All Action Bars", function()
+    if HL.ActionBars and HL.ActionBars.CopyBarLayoutToAll then
+      HL.ActionBars:CopyBarLayoutToAll(selectedBarId)
+    end
+  end)
+  copyBarBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 2)
+
+  local resetBarBtn = CreateButton(page, 150, 22, "Reset Bar Layout", function()
+    if HL.ActionBars and HL.ActionBars.ResetBarLayouts then
+      HL.ActionBars:ResetBarLayouts(selectedBarId)
+      RefreshPage(idx)
+    end
+  end)
+  resetBarBtn:SetPoint("LEFT", copyBarBtn, "RIGHT", 10, 0)
+  y = y - 34
+
+  y = CreateSectionHeader(page, y - 2, "Experience & Reputation Bars")
   y = CreateSlider(page, idx, 14, y, 210, "XP / Rep Bar Width", 200, 1000, 10, function(v)
     return string.format("%dpx", v)
   end, function() return HL.db.actionBars.xpRepWidth or 480 end, function(v)
@@ -970,6 +1069,8 @@ local function BuildActionBarsCooldownsPage(page, idx)
     HL.db.cooldowns.maxIcons = v
     if HL.Cooldowns then HL.Cooldowns:RefreshLayout() end
   end)
+
+  return math.abs(y) + 40
 end
 
 local function BuildMinimapWorldPage(page, idx)
@@ -1143,65 +1244,77 @@ local function BuildNameplatesPage(page, idx)
       HL.Nameplates:RefreshAll()
     end
   end
+  local function addToggleGrid(startY, items)
+    local curY = startY
+    for i = 1, #items do
+      local item = items[i]
+      local colX = ((i % 2) == 1) and 14 or 252
+      CreateCheckbox(page, idx, colX, curY, item.label, nil, function()
+        local v = HL.db.nameplates and HL.db.nameplates[item.k]
+        if v == nil then return item.def end
+        return v
+      end, function(v)
+        HL.db.nameplates[item.k] = v
+        npRefresh()
+      end)
+      if (i % 2) == 0 or i == #items then
+        curY = curY - 24
+      end
+    end
+    return curY
+  end
 
-  local y = CreateSectionHeader(page, -10, "Immersive Nameplates")
+  local y = CreateSectionHeader(page, -10, "Nameplates & Stacking")
+  y = addToggleGrid(y, {
+    { k = "enabled", label = "Enable Custom Nameplates", def = true },
+    { k = "showFriendly", label = "Show Friendly Nameplates", def = false },
+    { k = "friendlyNameOnly", label = "Friendly Name-Only Mode", def = true },
+    { k = "stackNameplates", label = "Stack Nameplates (No Overlap)", def = true },
+    { k = "hideBlizzFloatingNames", label = "Hide Blizzard Floating Names", def = false },
+  })
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Nameplate Distance", 20, 60, 1, function(v)
+    return string.format("%d yd", v)
+  end, function() return HL.db.nameplates.maxDistance or 41 end, function(v)
+    HL.db.nameplates.maxDistance = v
+    npRefresh()
+  end)
+
+  y = CreateSectionHeader(page, y - 4, "Health Bar & Threat")
   local styleRowY = y
-  y = CreateToggleGroup(page, idx, 14, y, "Plate Style:", {
-    { label = "Clean", value = "clean", width = 70 },
-    { label = "Classic", value = "classic", width = 74 },
-    { label = "Compact", value = "compact", width = 78 },
+  y = CreateToggleGroup(page, idx, 14, styleRowY, "Plate Style:", {
+    { label = "Clean", value = "clean", width = 68 },
+    { label = "Classic", value = "classic", width = 72 },
+    { label = "Compact", value = "compact", width = 74 },
   }, function() return (HL.db.nameplates and HL.db.nameplates.style) or "clean" end, function(v)
     HL.db.nameplates.style = v
     npRefresh()
   end)
-
-  CreateToggleGroup(page, idx, 268, styleRowY, "Health Text:", {
-    { label = "None", value = "none", width = 58 },
-    { label = "%", value = "percent", width = 44 },
-    { label = "Cur", value = "current", width = 52 },
-    { label = "Both", value = "both", width = 56 },
-  }, function() return (HL.db.nameplates and HL.db.nameplates.showHealthText) or "percent" end, function(v)
-    HL.db.nameplates.showHealthText = v
+  CreateToggleGroup(page, idx, 260, styleRowY, "Threat Role:", {
+    { label = "DPS", value = "dps", width = 70 },
+    { label = "Tank", value = "tank", width = 70 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.threatRole) or "dps" end, function(v)
+    HL.db.nameplates.threatRole = v
     npRefresh()
   end)
 
-  local npToggles = {
-    { k = "enabled", label = "Enable Custom Nameplates", def = true },
-    { k = "showFriendly", label = "Show Friendly Nameplates", def = false },
-    { k = "friendlyNameOnly", label = "Friendly Name-Only Mode", def = true },
-    { k = "targetIndicator", label = "Target Arrows & Highlight", def = true },
+  y = addToggleGrid(y, {
     { k = "threatColors", label = "Threat Health Coloring", def = true },
     { k = "executeHighlight", label = "Execute Phase Highlight", def = true },
-    { k = "showLevel", label = "Show Unit Level", def = true },
-    { k = "showClassification", label = "Show Elite / Boss Badges", def = true },
-    { k = "showRaidMarker", label = "Show Raid Markers", def = true },
-    { k = "showCastBar", label = "Show Nameplate Cast Bars", def = true },
-    { k = "showDebuffs", label = "Show Player Debuffs", def = true },
-  }
-  for i = 1, #npToggles do
-    local item = npToggles[i]
-    local colX = ((i % 2) == 1) and 14 or 252
-    CreateCheckbox(page, idx, colX, y, item.label, nil, function()
-      local v = HL.db.nameplates and HL.db.nameplates[item.k]
-      if v == nil then return item.def end
-      return v
-    end, function(v)
-      HL.db.nameplates[item.k] = v
-      npRefresh()
-    end)
-    if (i % 2) == 0 or i == #npToggles then
-      y = y - 24
-    end
-  end
+    { k = "rarityBorder", label = "Rarity Border (Elite/Rare/Boss)", def = true },
+    { k = "showAbsorbs", label = "Absorb Shield Strip", def = true },
+    { k = "showIncomingHeals", label = "Incoming Heal Strip", def = true },
+    { k = "enemyPlayerClassColor", label = "Enemy Player Class Colors", def = true },
+    { k = "friendlyPlayerClassColor", label = "Friendly Player Class Colors", def = true },
+    { k = "showPowerBar", label = "Power / Resource Bar", def = false },
+    { k = "targetIndicator", label = "Target Arrows & Highlight", def = true },
+  })
 
-  y = CreateSectionHeader(page, y - 4, "Sizing, Emphasis, Cast Bar & Debuffs")
-  y = CreateSlider(page, idx, 14, y, 210, "Plate Width", 96, 200, 2, function(v)
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Plate Width", 96, 200, 2, function(v)
     return string.format("%dpx", v)
   end, function() return HL.db.nameplates.width or 136 end, function(v)
     HL.db.nameplates.width = v
     npRefresh()
   end)
-
   CreateSlider(page, idx, 252, y + 42, 210, "Plate Height", 6, 24, 1, function(v)
     return string.format("%dpx", v)
   end, function() return HL.db.nameplates.height or 12 end, function(v)
@@ -1215,7 +1328,6 @@ local function BuildNameplatesPage(page, idx)
     HL.db.nameplates.targetScale = v
     npRefresh()
   end)
-
   CreateSlider(page, idx, 252, y + 42, 210, "Non-Target Opacity", 0.25, 1.0, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return HL.db.nameplates.nonTargetAlpha or 0.65 end, function(v)
@@ -1223,31 +1335,128 @@ local function BuildNameplatesPage(page, idx)
     npRefresh()
   end)
 
-  y = CreateSlider(page, idx, 14, y, 210, "Cast Bar Height", 6, 18, 1, function(v)
-    return string.format("%dpx", v)
-  end, function() return HL.db.nameplates.castBarHeight or 10 end, function(v)
-    HL.db.nameplates.castBarHeight = v
-    npRefresh()
-  end)
-
-  CreateSlider(page, idx, 252, y + 42, 210, "Execute Threshold", 10, 35, 1, function(v)
+  y = CreateSlider(page, idx, 14, y, 210, "Execute Threshold", 10, 35, 1, function(v)
     return string.format("%d%%", v)
   end, function() return HL.db.nameplates.executePct or 20 end, function(v)
     HL.db.nameplates.executePct = v
     npRefresh()
   end)
 
-  y = CreateSlider(page, idx, 14, y, 210, "Debuff Icon Size", 12, 28, 1, function(v)
+  y = CreateSectionHeader(page, y - 4, "Name, Level & Identity")
+  y = CreateToggleGroup(page, idx, 14, y, "Health Text Format:", {
+    { label = "None", value = "none", width = 54 },
+    { label = "%", value = "percent", width = 42 },
+    { label = "Cur", value = "current", width = 48 },
+    { label = "Cur/Max", value = "curmax", width = 70 },
+    { label = "Both", value = "both", width = 52 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.showHealthText) or "percent" end, function(v)
+    HL.db.nameplates.showHealthText = v
+    npRefresh()
+  end)
+
+  local posRowY = y
+  y = CreateToggleGroup(page, idx, 14, posRowY, "Text Position:", {
+    { label = "Inside", value = "inside", width = 56 },
+    { label = "Center", value = "center", width = 56 },
+    { label = "Above", value = "above", width = 54 },
+    { label = "Below", value = "below", width = 54 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.healthTextPosition) or "inside" end, function(v)
+    HL.db.nameplates.healthTextPosition = v
+    npRefresh()
+  end)
+  CreateToggleGroup(page, idx, 260, posRowY, "Level Position:", {
+    { label = "Before", value = "before", width = 58 },
+    { label = "After", value = "after", width = 52 },
+    { label = "Hidden", value = "hidden", width = 58 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.levelPosition) or "before" end, function(v)
+    HL.db.nameplates.levelPosition = v
+    HL.db.nameplates.showLevel = (v ~= "hidden")
+    npRefresh()
+  end)
+
+  y = addToggleGrid(y, {
+    { k = "showClassification", label = "Show Elite / Boss Badges", def = true },
+    { k = "showRaidMarker", label = "Show Raid Markers", def = true },
+    { k = "showClassIcon", label = "Player Class Icon", def = false },
+    { k = "showFactionEmblem", label = "Enemy Faction Emblem", def = false },
+  })
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Faction Emblem Size", 16, 40, 2, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.factionEmblemSize or 22 end, function(v)
+    HL.db.nameplates.factionEmblemSize = v
+    npRefresh()
+  end)
+
+  y = CreateSectionHeader(page, y - 4, "Cast Bar")
+  y = addToggleGrid(y, {
+    { k = "showCastBar", label = "Show Nameplate Cast Bars", def = true },
+    { k = "castBarShowSpellName", label = "Show Spell Name", def = true },
+  })
+  y = CreateToggleGroup(page, idx, 14, y, "Cast Bar Position:", {
+    { label = "Below", value = "below", width = 76 },
+    { label = "Above", value = "above", width = 76 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.castBarPosition) or "below" end, function(v)
+    HL.db.nameplates.castBarPosition = v
+    npRefresh()
+  end)
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Cast Bar Height", 5, 18, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.castBarHeight or 10 end, function(v)
+    HL.db.nameplates.castBarHeight = v
+    npRefresh()
+  end)
+  CreateSlider(page, idx, 252, y + 42, 210, "Cast Bar Width %", 60, 120, 5, function(v)
+    return string.format("%d%%", v)
+  end, function() return HL.db.nameplates.castBarWidthPct or 100 end, function(v)
+    HL.db.nameplates.castBarWidthPct = v
+    npRefresh()
+  end)
+  y = CreateSlider(page, idx, 14, y, 210, "Cast Bar Vertical Offset", -12, 12, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.castBarOffsetY or 0 end, function(v)
+    HL.db.nameplates.castBarOffsetY = v
+    npRefresh()
+  end)
+
+  y = CreateSectionHeader(page, y - 4, "Buffs & Debuffs")
+  y = addToggleGrid(y, {
+    { k = "showDebuffs", label = "Show Player Debuffs", def = true },
+    { k = "showBuffs", label = "Show Target Buffs", def = true },
+  })
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Max Debuffs", 1, 8, 1, function(v)
+    return string.format("%d", v)
+  end, function() return HL.db.nameplates.maxDebuffs or 5 end, function(v)
+    HL.db.nameplates.maxDebuffs = v
+    npRefresh()
+  end)
+  CreateSlider(page, idx, 252, y + 42, 210, "Debuff Icon Size", 12, 28, 1, function(v)
     return string.format("%dpx", v)
   end, function() return HL.db.nameplates.debuffSize or 18 end, function(v)
     HL.db.nameplates.debuffSize = v
     npRefresh()
   end)
-
-  CreateSlider(page, idx, 252, y + 42, 210, "Max Debuffs", 1, 8, 1, function(v)
+  y = CreateSlider(page, idx, 14, y, 210, "Debuff Spacing", 0, 6, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.debuffSpacing or 2 end, function(v)
+    HL.db.nameplates.debuffSpacing = v
+    npRefresh()
+  end)
+  CreateSlider(page, idx, 252, y + 42, 210, "Debuff Y Offset", 8, 44, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.debuffOffsetY or 18 end, function(v)
+    HL.db.nameplates.debuffOffsetY = v
+    npRefresh()
+  end)
+  y = CreateSlider(page, idx, 14, y, 210, "Max Buffs", 1, 6, 1, function(v)
     return string.format("%d", v)
-  end, function() return HL.db.nameplates.maxDebuffs or 5 end, function(v)
-    HL.db.nameplates.maxDebuffs = v
+  end, function() return HL.db.nameplates.maxBuffs or 3 end, function(v)
+    HL.db.nameplates.maxBuffs = v
+    npRefresh()
+  end)
+  CreateSlider(page, idx, 252, y + 42, 210, "Buff Icon Size", 12, 26, 1, function(v)
+    return string.format("%dpx", v)
+  end, function() return HL.db.nameplates.buffSize or 16 end, function(v)
+    HL.db.nameplates.buffSize = v
     npRefresh()
   end)
 
@@ -1256,7 +1465,7 @@ local function BuildNameplatesPage(page, idx)
       HL.Nameplates:SetPreview(not HL.Nameplates:IsPreviewActive())
     end
   end)
-  prevBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 4)
+  prevBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 6)
 
   local resetBtn = CreateButton(page, 190, 24, "Reset Nameplate Defaults", function()
     if HL.Nameplates and HL.Nameplates.ResetDefaults then
@@ -1265,6 +1474,8 @@ local function BuildNameplatesPage(page, idx)
     end
   end)
   resetBtn:SetPoint("LEFT", prevBtn, "RIGHT", 10, 0)
+
+  return math.abs(y) + 60
 end
 
 local function BuildRaidFramesPage(page, idx)
@@ -1660,6 +1871,16 @@ end
 local function SelectTab(idx)
   activeTabIndex = idx
   for i = 1, #CATEGORIES do
+    local sf = tabScrollFrames[i]
+    if sf then
+      if i == idx then
+        sf:Show()
+        if sf.SetVerticalScroll then pcall(sf.SetVerticalScroll, sf, 0) end
+        if sf.UpdateThumb then sf:UpdateThumb(0) end
+      else
+        sf:Hide()
+      end
+    end
     if tabPages[i] then
       if i == idx then
         tabPages[i]:Show()
@@ -1826,11 +2047,69 @@ local function EnsureConfigFrame()
     tb:SetPoint("TOP", sidebar, "TOP", 0, -56 - (i - 1) * 28)
     tabButtons[i] = tb
 
-    local page = CreateFrame("Frame", nil, content)
-    page:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -66)
-    page:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -6, 6)
-    page:Hide()
-    cat.build(page, i)
+    local scrollFrame = CreateFrame("ScrollFrame", nil, content)
+    scrollFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -66)
+    scrollFrame:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -16, 6)
+    if scrollFrame.SetClipsChildren then scrollFrame:SetClipsChildren(true) end
+    if scrollFrame.EnableMouseWheel then scrollFrame:EnableMouseWheel(true) end
+    scrollFrame:Hide()
+
+    local page = CreateFrame("Frame", nil, scrollFrame)
+    local pageW = WINDOW_WIDTH - SIDEBAR_WIDTH - 48
+    page:SetSize(pageW, 540)
+    if scrollFrame.SetScrollChild then scrollFrame:SetScrollChild(page) end
+    local contentH = cat.build(page, i)
+    contentH = math.max(540, tonumber(contentH) or 540)
+    page:SetSize(pageW, contentH)
+
+    local thumb = scrollFrame:CreateTexture(nil, "OVERLAY")
+    thumb:SetWidth(4)
+    thumb:SetHeight(48)
+    thumb:SetTexture("Interface\\Buttons\\WHITE8x8")
+    thumb:SetVertexColor(0.85, 0.66, 0.34, 0.70)
+    thumb:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", 6, 0)
+    thumb:Hide()
+    if HL.Theme and HL.Theme.RegisterFrame then
+      local thumbWrap = CreateFrame("Frame", nil, scrollFrame)
+      thumbWrap:SetSize(1, 1)
+      thumbWrap._hlCustomChrome = true
+      HL.Theme:RegisterFrame(thumbWrap, "panel", function(_, tokens)
+        if tokens and tokens.accent then
+          thumb:SetVertexColor(tokens.accent[1], tokens.accent[2], tokens.accent[3], 0.72)
+        end
+      end)
+    end
+
+    local curScroll = 0
+    local function updateThumb(off)
+      local viewH = WINDOW_HEIGHT - 128
+      local maxS = math.max(0, contentH - viewH)
+      if maxS <= 0 then
+        thumb:Hide()
+        return
+      end
+      local thumbH = math.max(28, math.floor((viewH / contentH) * viewH))
+      local travel = math.max(0, viewH - thumbH)
+      local ratio = off / maxS
+      thumb:SetHeight(thumbH)
+      thumb:ClearAllPoints()
+      thumb:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", 6, -math.floor(travel * ratio))
+      thumb:Show()
+    end
+    scrollFrame.UpdateThumb = function(_, off)
+      curScroll = off or 0
+      updateThumb(curScroll)
+    end
+    scrollFrame:SetScript("OnMouseWheel", function(self, delta)
+      local viewH = WINDOW_HEIGHT - 128
+      local maxS = math.max(0, contentH - viewH)
+      curScroll = curScroll - (tonumber(delta) or 0) * 38
+      if curScroll < 0 then curScroll = 0 elseif curScroll > maxS then curScroll = maxS end
+      if self.SetVerticalScroll then pcall(self.SetVerticalScroll, self, curScroll) end
+      updateThumb(curScroll)
+    end)
+
+    tabScrollFrames[i] = scrollFrame
     tabPages[i] = page
   end
 

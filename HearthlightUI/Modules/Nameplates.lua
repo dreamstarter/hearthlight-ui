@@ -3,6 +3,7 @@ local _, HL = ...
 local Nameplates = HL:RegisterModule("Nameplates", {})
 
 local MAX_DEBUFFS = 8
+local MAX_BUFFS = 6
 local DEBUFF_GAP = 2
 local INTERRUPT_FLASH_SECONDS = 0.6
 
@@ -18,18 +19,42 @@ local DEFAULT_NP_SETTINGS = {
   style = "clean",
   showFriendly = false,
   friendlyNameOnly = true,
-  showCastBar = true,
-  castBarHeight = 10,
-  showDebuffs = true,
-  debuffSize = 18,
-  maxDebuffs = 5,
+  stackNameplates = true,
+  maxDistance = 41,
+  hideBlizzFloatingNames = false,
+  showAbsorbs = true,
+  showIncomingHeals = true,
+  rarityBorder = true,
+  enemyPlayerClassColor = true,
+  friendlyPlayerClassColor = true,
   threatColors = true,
+  threatRole = "dps",
   executeHighlight = true,
   executePct = 20,
   showHealthText = "percent",
+  healthTextPosition = "inside",
   showLevel = true,
+  levelPosition = "before",
   showClassification = true,
   showRaidMarker = true,
+  showClassIcon = false,
+  showFactionEmblem = false,
+  factionEmblemSize = 22,
+  showPowerBar = false,
+  showCastBar = true,
+  castBarPosition = "below",
+  castBarHeight = 10,
+  castBarWidthPct = 100,
+  castBarOffsetY = 0,
+  castBarShowSpellName = true,
+  showBuffs = true,
+  maxBuffs = 3,
+  buffSize = 16,
+  showDebuffs = true,
+  debuffSize = 18,
+  maxDebuffs = 5,
+  debuffSpacing = 2,
+  debuffOffsetY = 18,
   targetScale = 1.15,
   nonTargetAlpha = 0.65,
   targetIndicator = true,
@@ -176,6 +201,8 @@ local function FormatHealthText(cur, max, mode)
     return string.format("%d%%", pct)
   elseif mode == "current" then
     return AbbreviateHP(cur)
+  elseif mode == "curmax" then
+    return string.format("%s / %s", AbbreviateHP(cur), AbbreviateHP(max))
   elseif mode == "both" then
     return string.format("%s · %d%%", AbbreviateHP(cur), pct)
   end
@@ -366,16 +393,31 @@ local function ResolvePlateColor(unit)
   if cfg and cfg.threatColors and canAttack and inCombat and _G.UnitThreatSituation then
     local ok, rawThreat = pcall(_G.UnitThreatSituation, "player", unit)
     local threat = ok and SafeNumberVal(rawThreat) or nil
-    if threat == 3 then
-      return 0.92, 0.22, 0.18
-    elseif threat == 2 then
-      return 0.94, 0.50, 0.14
-    elseif threat == 1 then
-      return 0.92, 0.78, 0.22
+    if cfg.threatRole == "tank" then
+      if threat == 3 then
+        return 0.24, 0.62, 0.96
+      elseif threat == 2 or threat == 1 then
+        return 0.94, 0.56, 0.16
+      elseif SafeBoolCall(_G.UnitAffectingCombat, unit) then
+        return 0.92, 0.22, 0.18
+      end
+    else
+      if threat == 3 then
+        return 0.92, 0.22, 0.18
+      elseif threat == 2 then
+        return 0.94, 0.50, 0.14
+      elseif threat == 1 then
+        return 0.92, 0.78, 0.22
+      end
     end
   end
 
-  if SafeBoolCall(_G.UnitIsPlayer, unit) and _G.RAID_CLASS_COLORS and _G.UnitClass then
+  local isPlayer = SafeBoolCall(_G.UnitIsPlayer, unit)
+  local wantClass = isPlayer and (
+    (isFriend and (not cfg or cfg.friendlyPlayerClassColor ~= false))
+    or ((not isFriend) and (not cfg or cfg.enemyPlayerClassColor ~= false))
+  )
+  if wantClass and _G.RAID_CLASS_COLORS and _G.UnitClass then
     local okC, _, classFile = pcall(_G.UnitClass, unit)
     local cc = okC and classFile and _G.RAID_CLASS_COLORS[classFile]
     if cc then
@@ -506,6 +548,34 @@ local function CreatePlateOverlay(plate)
   lossBar:SetStatusBarColor(0.95, 0.92, 0.80, 0.45)
   ov.lossBar = lossBar
 
+  local healBar = hp:CreateTexture(nil, "OVERLAY", nil, 1)
+  healBar:SetHeight(h)
+  healBar:SetTexture("Interface\\Buttons\\WHITE8x8")
+  healBar:SetVertexColor(0.22, 0.86, 0.44, 0.45)
+  healBar:Hide()
+  ov.incomingHealBar = healBar
+
+  local absorbBar = hp:CreateTexture(nil, "OVERLAY", nil, 2)
+  absorbBar:SetHeight(h)
+  absorbBar:SetTexture("Interface\\Buttons\\WHITE8x8")
+  absorbBar:SetVertexColor(0.55, 0.88, 1.00, 0.58)
+  absorbBar:Hide()
+  ov.absorbBar = absorbBar
+
+  local pBar = CreateFrame("StatusBar", nil, ov)
+  pBar:SetHeight(3)
+  pBar:SetPoint("TOPLEFT", ov, "BOTTOMLEFT", 0, -1)
+  pBar:SetPoint("TOPRIGHT", ov, "BOTTOMRIGHT", 0, -1)
+  pBar:SetMinMaxValues(0, 1)
+  pBar:SetValue(0)
+  pBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+  local pBg = pBar:CreateTexture(nil, "BACKGROUND")
+  pBg:SetAllPoints(pBar)
+  pBg:SetTexture("Interface\\Buttons\\WHITE8x8")
+  pBg:SetVertexColor(0.03, 0.03, 0.05, 0.92)
+  pBar:Hide()
+  ov.powerBar = pBar
+
   ov.targetEdges = CreateFourEdges(ov, 2, 1.0, 0.86, 0.34, 0.96)
   SetEdgesVisible(ov.targetEdges, false)
 
@@ -535,6 +605,19 @@ local function CreatePlateOverlay(plate)
   nameFs:SetJustifyH("CENTER")
   ApplyTextShadow(nameFs)
   ov.nameText = nameFs
+
+  local classIcon = ov:CreateTexture(nil, "OVERLAY")
+  classIcon:SetSize(14, 14)
+  classIcon:SetPoint("RIGHT", nameFs, "LEFT", -2, 0)
+  classIcon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
+  classIcon:Hide()
+  ov.classIcon = classIcon
+
+  local factionIcon = ov:CreateTexture(nil, "OVERLAY")
+  factionIcon:SetSize(22, 22)
+  factionIcon:SetPoint("BOTTOM", nameFs, "TOP", 0, 2)
+  factionIcon:Hide()
+  ov.factionIcon = factionIcon
 
   local raidIcon = ov:CreateTexture(nil, "OVERLAY")
   raidIcon:SetSize(18, 18)
@@ -582,6 +665,11 @@ local function CreatePlateOverlay(plate)
     ov.debuffs[i] = CreateDebuffButton(ov)
   end
 
+  ov.buffs = {}
+  for i = 1, MAX_BUFFS do
+    ov.buffs[i] = CreateDebuffButton(ov)
+  end
+
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(bgFrame, "unitframe", function(_, tokens)
       ApplyOverlayTheme(ov, tokens)
@@ -615,14 +703,18 @@ local function BuildUnitLabel(unit, cfg)
   local nOk, rawName = pcall(_G.UnitName, unit)
   local nameStr = (nOk and type(rawName) == "string" and not IsSecretSafe(rawName)) and rawName or ""
 
-  local prefix = ""
-  if cfg and cfg.showLevel ~= false and _G.UnitLevel then
+  local levelPos = (cfg and cfg.levelPosition) or "before"
+  if cfg and cfg.showLevel == false then
+    levelPos = "hidden"
+  end
+  local lvlToken = ""
+  if levelPos ~= "hidden" and _G.UnitLevel then
     local lOk, rawLvl = pcall(_G.UnitLevel, unit)
     local lvl = lOk and SafeNumberVal(rawLvl) or nil
     if lvl then
       local r, g, b = GetDifficultyColor(lvl)
       local lvlStr = (lvl == -1) and "??" or tostring(lvl)
-      prefix = ToHexColor(r, g, b) .. lvlStr .. "|r "
+      lvlToken = ToHexColor(r, g, b) .. lvlStr .. "|r"
     end
   end
 
@@ -642,7 +734,45 @@ local function BuildUnitLabel(unit, cfg)
     end
   end
 
-  return prefix .. nameStr .. suffix
+  if lvlToken ~= "" and levelPos == "before" then
+    return lvlToken .. " " .. nameStr .. suffix
+  elseif lvlToken ~= "" and levelPos == "after" then
+    return nameStr .. suffix .. " " .. lvlToken
+  end
+  return nameStr .. suffix
+end
+
+local function UpdatePlatePower(ov, unit)
+  if not ov or not ov.powerBar then
+    return false
+  end
+  local cfg = HL.db and HL.db.nameplates
+  if ov._nameOnly or not cfg or not cfg.showPowerBar or not _G.UnitPower or not _G.UnitPowerMax then
+    ov.powerBar:Hide()
+    return false
+  end
+  local okC, rawCur = pcall(_G.UnitPower, unit)
+  local okM, rawMax = pcall(_G.UnitPowerMax, unit)
+  local pCur = okC and SafeNumberVal(rawCur) or nil
+  local pMax = okM and SafeNumberVal(rawMax) or nil
+  if not pCur or not pMax or pMax <= 0 then
+    ov.powerBar:Hide()
+    return false
+  end
+  ov.powerBar:SetMinMaxValues(0, pMax)
+  ov.powerBar:SetValue(pCur)
+  local r, g, b = 0.20, 0.45, 0.92
+  if _G.UnitPowerType and _G.PowerBarColor then
+    local okT, rawType = pcall(_G.UnitPowerType, unit)
+    local pType = okT and SafeNumberVal(rawType) or nil
+    local pc = pType and _G.PowerBarColor[pType]
+    if pc and pc.r then
+      r, g, b = pc.r, pc.g, pc.b
+    end
+  end
+  ov.powerBar:SetStatusBarColor(r, g, b, 1)
+  ov.powerBar:Show()
+  return true
 end
 
 local function UpdatePlateHealthAndMeta(ov, unit)
@@ -668,6 +798,11 @@ local function UpdatePlateHealthAndMeta(ov, unit)
     ov.bgFrame:Hide()
     ov.hpBar:Hide()
     ov.lossBar:Hide()
+    if ov.incomingHealBar then ov.incomingHealBar:Hide() end
+    if ov.absorbBar then ov.absorbBar:Hide() end
+    if ov.powerBar then ov.powerBar:Hide() end
+    if ov.classIcon then ov.classIcon:Hide() end
+    if ov.factionIcon then ov.factionIcon:Hide() end
     ov.hpText:Hide()
     SetEdgesVisible(ov.cleanBorder, false)
     SetEdgesVisible(ov.targetEdges, false)
@@ -676,6 +811,11 @@ local function UpdatePlateHealthAndMeta(ov, unit)
     ov.castBar:Hide()
     for i = 1, MAX_DEBUFFS do
       ov.debuffs[i]:Hide()
+    end
+    if ov.buffs then
+      for i = 1, MAX_BUFFS do
+        ov.buffs[i]:Hide()
+      end
     end
 
     local nOk, rawName = pcall(_G.UnitName, unit)
@@ -700,7 +840,69 @@ local function UpdatePlateHealthAndMeta(ov, unit)
     SetEdgesVisible(ov.cleanBorder, false)
   else
     ov.bgFrame:Hide()
-    SetEdgesVisible(ov.cleanBorder, true, 0.04, 0.04, 0.06, 0.95)
+    local br, bg, bb, ba = 0.04, 0.04, 0.06, 0.95
+    if cfg.rarityBorder ~= false and _G.UnitClassification then
+      local cOk, cls = pcall(_G.UnitClassification, unit)
+      if cOk and type(cls) == "string" and not IsSecretSafe(cls) then
+        if cls == "worldboss" then br, bg, bb, ba = 0.96, 0.34, 0.22, 0.98
+        elseif cls == "rareelite" then br, bg, bb, ba = 0.80, 0.50, 0.96, 0.96
+        elseif cls == "elite" then br, bg, bb, ba = 0.92, 0.72, 0.24, 0.95
+        elseif cls == "rare" then br, bg, bb, ba = 0.78, 0.84, 0.92, 0.92
+        end
+      end
+    end
+    SetEdgesVisible(ov.cleanBorder, true, br, bg, bb, ba)
+  end
+
+  local isPlayerUnit = SafeBoolCall(_G.UnitIsPlayer, unit) or false
+  if ov.classIcon then
+    local shownClass = false
+    if cfg.showClassIcon and isPlayerUnit and _G.UnitClass then
+      local okC, _, classFile = pcall(_G.UnitClass, unit)
+      if okC and type(classFile) == "string" and not IsSecretSafe(classFile) then
+        local coords = _G.CLASS_ICON_TCOORDS and _G.CLASS_ICON_TCOORDS[classFile]
+        if coords and ov.classIcon.SetTexCoord then
+          ov.classIcon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+        end
+        ov.classIcon:Show()
+        shownClass = true
+      end
+    end
+    if not shownClass then
+      ov.classIcon:Hide()
+    end
+  end
+  if ov.factionIcon then
+    local shownFaction = false
+    if cfg.showFactionEmblem and isPlayerUnit and canAttack and _G.UnitFactionGroup then
+      local okF, faction = pcall(_G.UnitFactionGroup, unit)
+      if okF and (faction == "Horde" or faction == "Alliance") then
+        local fSize = Clamp(tonumber(cfg.factionEmblemSize) or 22, 16, 40)
+        ov.factionIcon:SetSize(fSize, fSize)
+        ov.factionIcon:SetTexture("Interface\\TargetingFrame\\UI-PVP-" .. faction)
+        ov.factionIcon:Show()
+        shownFaction = true
+      end
+    end
+    if not shownFaction then
+      ov.factionIcon:Hide()
+    end
+  end
+
+  local textPos = cfg.healthTextPosition or "inside"
+  ov.hpText:ClearAllPoints()
+  if textPos == "center" then
+    ov.hpText:SetPoint("CENTER", ov.hpBar, "CENTER", 0, 0)
+    ov.hpText:SetJustifyH("CENTER")
+  elseif textPos == "above" then
+    ov.hpText:SetPoint("BOTTOMRIGHT", ov, "TOPRIGHT", 0, 3)
+    ov.hpText:SetJustifyH("RIGHT")
+  elseif textPos == "below" then
+    ov.hpText:SetPoint("TOPRIGHT", ov, "BOTTOMRIGHT", 0, -3)
+    ov.hpText:SetJustifyH("RIGHT")
+  else
+    ov.hpText:SetPoint("RIGHT", ov.hpBar, "RIGHT", -3, 0)
+    ov.hpText:SetJustifyH("RIGHT")
   end
 
   ov.nameText:ClearAllPoints()
@@ -733,9 +935,48 @@ local function UpdatePlateHealthAndMeta(ov, unit)
     if cfg.executeHighlight ~= false and canAttack and pct <= (cfg.executePct or 20) then
       isExecute = true
     end
+    local fillW = math.floor(Clamp(curNum / maxNum, 0, 1) * baseW)
+    if ov.incomingHealBar then
+      local healNum = 0
+      if cfg.showIncomingHeals ~= false and _G.UnitGetIncomingHeals then
+        local okH, rawH = pcall(_G.UnitGetIncomingHeals, unit)
+        healNum = (okH and SafeNumberVal(rawH)) or 0
+      end
+      local availW = math.max(0, baseW - fillW)
+      if healNum > 0 and availW > 0 then
+        local hw = math.min(availW, math.max(2, math.floor((healNum / maxNum) * baseW)))
+        ov.incomingHealBar:ClearAllPoints()
+        ov.incomingHealBar:SetSize(hw, effH)
+        ov.incomingHealBar:SetPoint("LEFT", ov.hpBar, "LEFT", fillW, 0)
+        ov.incomingHealBar:Show()
+      else
+        ov.incomingHealBar:Hide()
+      end
+    end
+    if ov.absorbBar then
+      local absNum = 0
+      if cfg.showAbsorbs ~= false and _G.UnitGetTotalAbsorbs then
+        local okA, rawA = pcall(_G.UnitGetTotalAbsorbs, unit)
+        absNum = (okA and SafeNumberVal(rawA)) or 0
+      end
+      if absNum > 0 then
+        local aw = math.min(baseW, math.max(2, math.floor((absNum / maxNum) * baseW)))
+        local startX = math.min(baseW - aw, fillW)
+        ov.absorbBar:ClearAllPoints()
+        ov.absorbBar:SetSize(aw, effH)
+        ov.absorbBar:SetPoint("LEFT", ov.hpBar, "LEFT", startX, 0)
+        ov.absorbBar:Show()
+      else
+        ov.absorbBar:Hide()
+      end
+    end
   else
     ov.hpText:SetText("")
+    if ov.incomingHealBar then ov.incomingHealBar:Hide() end
+    if ov.absorbBar then ov.absorbBar:Hide() end
   end
+
+  local powerShown = UpdatePlatePower(ov, unit)
 
   if isExecute then
     ov.hpBar:SetStatusBarColor(0.88, 0.16, 0.56, 1)
@@ -744,11 +985,19 @@ local function UpdatePlateHealthAndMeta(ov, unit)
     ov.hpBar:SetStatusBarColor(r, g, b, 1)
   end
 
-  local cbH = Clamp(tonumber(cfg.castBarHeight) or DEFAULT_NP_SETTINGS.castBarHeight, 6, 18)
+  local cbH = Clamp(tonumber(cfg.castBarHeight) or DEFAULT_NP_SETTINGS.castBarHeight, 5, 18)
+  local cbWidthPct = Clamp(tonumber(cfg.castBarWidthPct) or 100, 60, 120)
+  local cbOffsetY = Clamp(tonumber(cfg.castBarOffsetY) or 0, -12, 12)
   if ov.castBar then
-    ov.castBar:SetSize(math.max(40, baseW - (cbH + 4)), cbH)
+    local totalCbW = math.floor(baseW * (cbWidthPct / 100))
+    ov.castBar:SetSize(math.max(40, totalCbW - (cbH + 4)), cbH)
     ov.castBar:ClearAllPoints()
-    ov.castBar:SetPoint("TOPLEFT", ov, "BOTTOMLEFT", cbH + 4, -3)
+    if cfg.castBarPosition == "above" then
+      ov.castBar:SetPoint("BOTTOMLEFT", ov, "TOPLEFT", cbH + 4, 16 + cbOffsetY)
+    else
+      local gapY = powerShown and 6 or 3
+      ov.castBar:SetPoint("TOPLEFT", ov, "BOTTOMLEFT", cbH + 4, -gapY + cbOffsetY)
+    end
     if ov.castIcon then
       ov.castIcon:SetSize(cbH + 2, cbH + 2)
     end
@@ -792,70 +1041,118 @@ local function UpdatePlateHealthAndMeta(ov, unit)
   end
 end
 
+local function PopulateAuraIcon(btn, aura, iconSize)
+  btn:SetSize(iconSize, iconSize)
+  if aura.icon ~= nil and not IsSecretSafe(aura.icon) then
+    pcall(btn.icon.SetTexture, btn.icon, aura.icon)
+  end
+  local dc = (aura.dispelName and not IsSecretSafe(aura.dispelName)) and DISPEL_COLORS[aura.dispelName]
+  if dc then
+    btn.border:SetVertexColor(dc[1], dc[2], dc[3], 0.96)
+  elseif not IsSecretSafe(aura.isStealable) and aura.isStealable then
+    btn.border:SetVertexColor(1.0, 0.86, 0.24, 0.96)
+  else
+    btn.border:SetVertexColor(0.05, 0.05, 0.07, 0.92)
+  end
+  local apps = SafeNumberVal(aura.applications)
+  if apps and apps > 1 then
+    btn.countText:SetText(tostring(apps))
+    btn.countText:Show()
+  else
+    btn.countText:Hide()
+  end
+  local dur = SafeNumberVal(aura.duration)
+  local exp = SafeNumberVal(aura.expirationTime)
+  if dur and exp and dur > 0 and exp > 0 then
+    pcall(btn.cd.SetCooldown, btn.cd, exp - dur, dur)
+  elseif btn.cd.Clear then
+    pcall(btn.cd.Clear, btn.cd)
+  end
+  btn:Show()
+end
+
 local function UpdatePlateAuras(ov, unit)
   if not ov or not ov.debuffs then
     return
   end
   local cfg = HL.db and HL.db.nameplates
-  if ov._nameOnly or not cfg or not cfg.showDebuffs or not (_G.C_UnitAuras and _G.C_UnitAuras.GetAuraDataByIndex) then
-    for i = 1, MAX_DEBUFFS do
-      ov.debuffs[i]:Hide()
+  local hasAuraAPI = _G.C_UnitAuras and _G.C_UnitAuras.GetAuraDataByIndex
+  if ov._nameOnly or not cfg or not hasAuraAPI then
+    for i = 1, MAX_DEBUFFS do ov.debuffs[i]:Hide() end
+    if ov.buffs then
+      for i = 1, MAX_BUFFS do ov.buffs[i]:Hide() end
     end
     return
   end
 
-  local maxShown = Clamp(math.floor((tonumber(cfg.maxDebuffs) or DEFAULT_NP_SETTINGS.maxDebuffs) + 0.5), 1, MAX_DEBUFFS)
+  local gap = Clamp(tonumber(cfg.debuffSpacing) or DEBUFF_GAP, 0, 6)
+  local offsetY = Clamp(tonumber(cfg.debuffOffsetY) or 18, 8, 44)
+  local shownDebuffs = 0
   local iconSize = Clamp(tonumber(cfg.debuffSize) or DEFAULT_NP_SETTINGS.debuffSize, 12, 28)
 
-  local shown = 0
-  for idx = 1, 24 do
-    if shown >= maxShown then
-      break
+  if cfg.showDebuffs then
+    local maxShown = Clamp(math.floor((tonumber(cfg.maxDebuffs) or DEFAULT_NP_SETTINGS.maxDebuffs) + 0.5), 1, MAX_DEBUFFS)
+    for idx = 1, 24 do
+      if shownDebuffs >= maxShown then break end
+      local ok, aura = pcall(_G.C_UnitAuras.GetAuraDataByIndex, unit, idx, "HARMFUL|PLAYER")
+      if not ok or not aura then break end
+      shownDebuffs = shownDebuffs + 1
+      PopulateAuraIcon(ov.debuffs[shownDebuffs], aura, iconSize)
     end
-    local ok, aura = pcall(_G.C_UnitAuras.GetAuraDataByIndex, unit, idx, "HARMFUL|PLAYER")
-    if not ok or not aura then
-      break
+    local step = iconSize + gap
+    local totalW = (shownDebuffs > 0) and (shownDebuffs * step - gap) or 0
+    local startX = -(totalW * 0.5)
+    for i = 1, shownDebuffs do
+      local btn = ov.debuffs[i]
+      btn:ClearAllPoints()
+      btn:SetPoint("BOTTOMLEFT", ov, "TOP", startX + (i - 1) * step, offsetY)
     end
-    shown = shown + 1
-    local btn = ov.debuffs[shown]
-    btn:SetSize(iconSize, iconSize)
-    if aura.icon ~= nil and not IsSecretSafe(aura.icon) then
-      pcall(btn.icon.SetTexture, btn.icon, aura.icon)
-    end
-    local dc = (aura.dispelName and not IsSecretSafe(aura.dispelName)) and DISPEL_COLORS[aura.dispelName]
-    if dc then
-      btn.border:SetVertexColor(dc[1], dc[2], dc[3], 0.96)
-    else
-      btn.border:SetVertexColor(0.05, 0.05, 0.07, 0.92)
-    end
-    local apps = SafeNumberVal(aura.applications)
-    if apps and apps > 1 then
-      btn.countText:SetText(tostring(apps))
-      btn.countText:Show()
-    else
-      btn.countText:Hide()
-    end
-    local dur = SafeNumberVal(aura.duration)
-    local exp = SafeNumberVal(aura.expirationTime)
-    if dur and exp and dur > 0 and exp > 0 then
-      pcall(btn.cd.SetCooldown, btn.cd, exp - dur, dur)
-    elseif btn.cd.Clear then
-      pcall(btn.cd.Clear, btn.cd)
-    end
-    btn:Show()
   end
-
-  local step = iconSize + DEBUFF_GAP
-  local totalW = (shown > 0) and (shown * step - DEBUFF_GAP) or 0
-  local startX = -(totalW * 0.5)
-  for i = 1, shown do
-    local btn = ov.debuffs[i]
-    btn:ClearAllPoints()
-    btn:SetPoint("BOTTOMLEFT", ov, "TOP", startX + (i - 1) * step, 18)
-  end
-
-  for i = shown + 1, MAX_DEBUFFS do
+  for i = shownDebuffs + 1, MAX_DEBUFFS do
     ov.debuffs[i]:Hide()
+  end
+
+  if ov.buffs then
+    local shownBuffs = 0
+    if cfg.showBuffs ~= false then
+      local maxBuffs = Clamp(math.floor((tonumber(cfg.maxBuffs) or DEFAULT_NP_SETTINGS.maxBuffs) + 0.5), 1, MAX_BUFFS)
+      local bSize = Clamp(tonumber(cfg.buffSize) or DEFAULT_NP_SETTINGS.buffSize, 12, 26)
+      local priority = {}
+      local normal = {}
+      for idx = 1, 16 do
+        local ok, aura = pcall(_G.C_UnitAuras.GetAuraDataByIndex, unit, idx, "HELPFUL")
+        if not ok or not aura then break end
+        local isPrio = (not IsSecretSafe(aura.isStealable) and aura.isStealable)
+          or (not IsSecretSafe(aura.dispelName) and aura.dispelName == "Magic")
+        if isPrio then
+          priority[#priority + 1] = aura
+        else
+          normal[#normal + 1] = aura
+        end
+      end
+      for i = 1, #priority do
+        if shownBuffs >= maxBuffs then break end
+        shownBuffs = shownBuffs + 1
+        PopulateAuraIcon(ov.buffs[shownBuffs], priority[i], bSize)
+      end
+      for i = 1, #normal do
+        if shownBuffs >= maxBuffs then break end
+        shownBuffs = shownBuffs + 1
+        PopulateAuraIcon(ov.buffs[shownBuffs], normal[i], bSize)
+      end
+      local bStep = bSize + gap
+      local bTotalW = (shownBuffs > 0) and (shownBuffs * bStep - gap) or 0
+      local bStartX = -(bTotalW * 0.5)
+      local bOffsetY = offsetY + (shownDebuffs > 0 and (iconSize + 4) or 0)
+      for i = 1, shownBuffs do
+        local btn = ov.buffs[i]
+        btn:ClearAllPoints()
+        btn:SetPoint("BOTTOMLEFT", ov, "TOP", bStartX + (i - 1) * bStep, bOffsetY)
+      end
+    end
+    for i = shownBuffs + 1, MAX_BUFFS do
+      ov.buffs[i]:Hide()
+    end
   end
 end
 
@@ -946,7 +1243,11 @@ local function UpdatePlateCast(ov, unit)
     interruptFlashes[unit] = nil
     ov._castInfo = { startMs = sMs, endMs = eMs, channeled = channeled }
     local isLocked = (not IsSecretSafe(notInterruptible)) and (notInterruptible == true)
-    ov.castText:SetText(isLocked and ("[X] " .. name) or name)
+    if cfg.castBarShowSpellName == false then
+      ov.castText:SetText("")
+    else
+      ov.castText:SetText(isLocked and ("[X] " .. name) or name)
+    end
     if texture ~= nil and not IsSecretSafe(texture) then
       pcall(ov.castIcon.SetTexture, ov.castIcon, texture)
     end
@@ -1125,7 +1426,29 @@ function Nameplates:ResetDefaults()
   self:RefreshAll()
 end
 
+local function ApplyNameplateCVars()
+  local cfg = HL.db and HL.db.nameplates
+  if not cfg or not cfg.enabled or type(rawget(_G, "SetCVar")) ~= "function" then
+    return
+  end
+  local function apply()
+    pcall(_G.SetCVar, "nameplateMotion", cfg.stackNameplates ~= false and "1" or "0")
+    pcall(_G.SetCVar, "nameplateMaxDistance", tostring(Clamp(math.floor((tonumber(cfg.maxDistance) or 41) + 0.5), 20, 60)))
+    if cfg.hideBlizzFloatingNames ~= nil then
+      local val = cfg.hideBlizzFloatingNames and "0" or "1"
+      pcall(_G.SetCVar, "UnitNameNPC", val)
+      pcall(_G.SetCVar, "UnitNameEnemyPlayerName", val)
+    end
+  end
+  if HL.SafeCombatCall then
+    HL.SafeCombatCall("nameplates_cvars", apply)
+  elseif not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+    apply()
+  end
+end
+
 function Nameplates:RefreshAll()
+  ApplyNameplateCVars()
   if _G.C_NamePlate and _G.C_NamePlate.GetNamePlates then
     local ok, plates = pcall(_G.C_NamePlate.GetNamePlates)
     if ok and type(plates) == "table" then
@@ -1224,6 +1547,12 @@ function Nameplates:OnInitialize()
   end
   HL.Events:Register("UNIT_HEALTH", "HL_Nameplates", OnHealthOrThreat)
   HL.Events:Register("UNIT_MAXHEALTH", "HL_Nameplates", OnHealthOrThreat)
+  HL.Events:Register("UNIT_POWER_UPDATE", "HL_Nameplates", function(_, unit)
+    local ov = unit and unitToOverlay[unit]
+    if ov then
+      UpdatePlatePower(ov, unit)
+    end
+  end)
   HL.Events:Register("UNIT_THREAT_SITUATION_UPDATE", "HL_Nameplates", OnHealthOrThreat)
   HL.Events:Register("UNIT_THREAT_LIST_UPDATE", "HL_Nameplates", OnHealthOrThreat)
 
@@ -1284,6 +1613,10 @@ function Nameplates:OnInitialize()
   HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_NameplatesEnter", function()
     Nameplates:RefreshAll()
   end)
+end
+
+function Nameplates:OnEnable()
+  ApplyNameplateCVars()
 end
 
 function Nameplates:OnEnable()

@@ -462,4 +462,115 @@ describe("Nameplates and RaidFrames", function()
     _G.UnitThreatSituation = nil
     _G.UnitAffectingCombat = nil
   end)
+
+  it("supports tank threat, absorbs, incoming heals, rarity border, class/faction icons, power bar, buffs, curmax & CVars", function()
+    local plate = wow.frame()
+    plate.UnitFrame = wow.frame()
+    plate.UnitFrame.unit = "nameplate1"
+
+    local cvarLog = {}
+    _G.SetCVar = function(k, v) cvarLog[k] = v end
+    _G.C_NamePlate = {
+      GetNamePlateForUnit = function(u) return u == "nameplate1" and plate or nil end,
+      GetNamePlates = function() return { plate } end,
+    }
+    _G.UnitExists = function(u) return u == "nameplate1" end
+    _G.UnitHealth = function() return 600 end
+    _G.UnitHealthMax = function() return 1000 end
+    _G.UnitGetIncomingHeals = function() return 200 end
+    _G.UnitGetTotalAbsorbs = function() return 150 end
+    _G.UnitPower = function() return 50 end
+    _G.UnitPowerMax = function() return 100 end
+    _G.UnitPowerType = function() return 0 end
+    _G.PowerBarColor = { [0] = { r = 0.0, g = 0.4, b = 1.0 } }
+    _G.UnitName = function() return "Rival Mage" end
+    _G.UnitLevel = function() return 60 end
+    _G.UnitClassification = function() return "elite" end
+    _G.UnitIsFriend = function() return false end
+    _G.UnitCanAttack = function() return true end
+    _G.UnitIsUnit = function() return false end
+    _G.UnitIsPlayer = function() return true end
+    _G.UnitClass = function() return "Mage", "MAGE" end
+    _G.CLASS_ICON_TCOORDS = { MAGE = { 0.25, 0.50, 0.0, 0.25 } }
+    _G.UnitFactionGroup = function() return "Alliance" end
+    _G.UnitAffectingCombat = function() return true end
+    _G.UnitThreatSituation = function() return 3 end
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(_, idx, filter)
+        if filter == "HELPFUL" and idx == 1 then
+          return { icon = 135932, isStealable = true, duration = 30, expirationTime = 100 }
+        elseif filter == "HARMFUL|PLAYER" and idx == 1 then
+          return { icon = 136207, applications = 1, duration = 12, expirationTime = 100 }
+        end
+        return nil
+      end,
+    }
+
+    HL.db.nameplates.stackNameplates = true
+    HL.db.nameplates.maxDistance = 55
+    HL.db.nameplates.threatRole = "tank"
+    HL.db.nameplates.showAbsorbs = true
+    HL.db.nameplates.showIncomingHeals = true
+    HL.db.nameplates.rarityBorder = true
+    HL.db.nameplates.showHealthText = "curmax"
+    HL.db.nameplates.healthTextPosition = "center"
+    HL.db.nameplates.levelPosition = "after"
+    HL.db.nameplates.showClassIcon = true
+    HL.db.nameplates.showFactionEmblem = true
+    HL.db.nameplates.showPowerBar = true
+    HL.db.nameplates.showBuffs = true
+    HL.db.nameplates.maxBuffs = 3
+    HL.db.nameplates.showDebuffs = true
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/Nameplates.lua"))
+    chunk("HearthlightUI", HL)
+    local Nameplates = HL.Nameplates
+    Nameplates:OnInitialize()
+    Nameplates:RefreshAll()
+
+    local ov = Nameplates:GetOverlayForUnit("nameplate1")
+    assert.is_not_nil(ov)
+    -- CVars applied outside combat
+    assert.are.equal("1", cvarLog.nameplateMotion)
+    assert.are.equal("55", cvarLog.nameplateMaxDistance)
+    -- Tank aggro color (threat 3 -> cool steel blue)
+    local r, g, b = ov.hpBar:GetStatusBarColor()
+    assert.are.equal(0.24, r)
+    assert.are.equal(0.62, g)
+    assert.are.equal(0.96, b)
+    -- Cur/Max text and level after name
+    assert.are.equal("600 / 1.0K", ov.hpText:GetText())
+    assert.is_true(string.find(ov.nameText:GetText(), "Rival Mage + ", 1, true) ~= nil)
+    assert.is_true(string.find(ov.nameText:GetText(), "60|r", 1, true) ~= nil)
+    -- Absorb, incoming heal, power bar, class icon, faction emblem, buff + debuff
+    assert.is_true(ov.incomingHealBar:IsShown())
+    assert.is_true(ov.absorbBar:IsShown())
+    assert.is_true(ov.powerBar:IsShown())
+    assert.is_true(ov.classIcon:IsShown())
+    assert.is_true(ov.factionIcon:IsShown())
+    assert.is_true(ov.buffs[1]:IsShown())
+    assert.is_true(ov.debuffs[1]:IsShown())
+
+    -- Secret absorb/heal values hide safely without throwing
+    _G.UnitGetIncomingHeals = function() return "__SECRET__" end
+    _G.UnitGetTotalAbsorbs = function() return "__SECRET__" end
+    Nameplates:RefreshAll()
+    assert.is_false(ov.incomingHealBar:IsShown())
+    assert.is_false(ov.absorbBar:IsShown())
+
+    -- Cleanup globals
+    _G.SetCVar = nil
+    _G.UnitGetIncomingHeals = nil
+    _G.UnitGetTotalAbsorbs = nil
+    _G.UnitPower = nil
+    _G.UnitPowerMax = nil
+    _G.UnitPowerType = nil
+    _G.PowerBarColor = nil
+    _G.UnitFactionGroup = nil
+    _G.UnitClass = nil
+    _G.CLASS_ICON_TCOORDS = nil
+    _G.UnitIsPlayer = nil
+    _G.UnitAffectingCombat = nil
+    _G.UnitThreatSituation = nil
+  end)
 end)

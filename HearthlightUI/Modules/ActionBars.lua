@@ -71,6 +71,10 @@ local hookedHoverButtons = setmetatable({}, { __mode = "k" })
 local buttonToBindCmd = setmetatable({}, { __mode = "k" })
 local styledHudChrome = setmetatable({}, { __mode = "k" })
 local hookedStatusContainers = setmetatable({}, { __mode = "k" })
+local barLayoutState = {
+  backdrops = setmetatable({}, { __mode = "k" }),
+  editableBars = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2", "petBar", "stanceBar" },
+}
 local registeredBars = {}
 local statusManagerHooked = false
 local applyingXpRepSize = false
@@ -118,12 +122,13 @@ local function IsForbiddenSafe(frame)
   return false
 end
 
-local function ApplyButtonShape(btn, state)
+local function ApplyButtonShape(btn, state, barId)
   if not btn or not state or IsForbiddenSafe(btn) then
     return
   end
   local cfg = HL.db and HL.db.actionBars
-  local rawShape = cfg and cfg.buttonShape
+  local barCfg = (cfg and cfg.bars and barId) and cfg.bars[barId] or nil
+  local rawShape = (barCfg and barCfg.shape) or (cfg and cfg.buttonShape)
   local shape = (rawShape and VALID_BUTTON_SHAPES[rawShape]) and rawShape or "square"
   local maskTex, ringTex = GetButtonShapeAssets(shape)
   local icon = state.icon or btn.icon
@@ -466,7 +471,7 @@ local function StyleActionButton(btn, btnName, barId, bindCmd)
     end
   end
 
-  ApplyButtonShape(btn, state)
+  ApplyButtonShape(btn, state, barId)
 
   local hotkey = btn.HotKey or _G[btnName .. "HotKey"]
   if hotkey then
@@ -1415,6 +1420,211 @@ local function SyncTintTicker()
   end
 end
 
+local function ApplyBarLayouts()
+  local cfg = HL.db and HL.db.actionBars
+  if not cfg or not cfg.enabled or type(cfg.bars) ~= "table" then
+    return
+  end
+  RunCombatSafe("actionbars_layout", function()
+    for g = 1, #BUTTON_GROUPS do
+      local grp = BUTTON_GROUPS[g]
+      local barCfg = cfg.bars[grp.barId]
+      if type(barCfg) == "table" then
+        local container = ResolveBarContainer(grp.barId)
+        if container and not IsForbiddenSafe(container) then
+          if barCfg.scale and container.SetScale then
+            local scale = math.max(0.6, math.min(1.5, tonumber(barCfg.scale) or 1.0))
+            pcall(container.SetScale, container, scale)
+          end
+          if barCfg.buttonSize or barCfg.spacing or barCfg.perRow or barCfg.numButtons then
+            local size = ClampNumber(barCfg.buttonSize, 24, 48, 36)
+            local gap = ClampNumber(barCfg.spacing, 0, 12, 4)
+            local perRow = ClampNumber(barCfg.perRow, 1, grp.count, grp.count)
+            local limit = ClampNumber(barCfg.numButtons, 1, grp.count, grp.count)
+            for idx = 1, grp.count do
+              local btn = _G[grp.prefix .. tostring(idx)]
+              if btn and not IsForbiddenSafe(btn) then
+                if idx <= limit then
+                  local col = (idx - 1) % perRow
+                  local row = math.floor((idx - 1) / perRow)
+                  ResizeFrameSafe(btn, size, size)
+                  if btn.ClearAllPoints then pcall(btn.ClearAllPoints, btn) end
+                  if btn.SetPoint then
+                    pcall(btn.SetPoint, btn, "TOPLEFT", container, "TOPLEFT", col * (size + gap), -row * (size + gap))
+                  end
+                  if btn.SetAlpha then pcall(btn.SetAlpha, btn, 1) end
+                  if btn.EnableMouse then pcall(btn.EnableMouse, btn, true) end
+                else
+                  if btn.SetAlpha then pcall(btn.SetAlpha, btn, 0) end
+                  if btn.EnableMouse then pcall(btn.EnableMouse, btn, false) end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end)
+end
+
+local function ApplyBarBackdrops()
+  local cfg = HL.db and HL.db.actionBars
+  local want = cfg and cfg.enabled and cfg.barBackdrop == true
+  for g = 1, #BUTTON_GROUPS do
+    local grp = BUTTON_GROUPS[g]
+    local container = ResolveBarContainer(grp.barId)
+    if container and not IsForbiddenSafe(container) then
+      local chrome = barLayoutState.backdrops[container]
+      if want then
+        if not chrome then
+          chrome = HL.CreateBackdropFrame("Frame", nil, container)
+          if chrome.SetPoint then
+            chrome:SetPoint("TOPLEFT", container, "TOPLEFT", -4, 4)
+            chrome:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", 4, -4)
+          end
+          if chrome.EnableMouse then chrome:EnableMouse(false) end
+          if chrome.SetFrameLevel then
+            local lvl = (container.GetFrameLevel and container:GetFrameLevel()) or 2
+            chrome:SetFrameLevel(math.max(0, lvl - 1))
+          end
+          barLayoutState.backdrops[container] = chrome
+          if HL.Theme and HL.Theme.RegisterFrame then
+            HL.Theme:RegisterFrame(chrome, "panel")
+          end
+        end
+        if chrome.Show then chrome:Show() end
+      elseif chrome and chrome.Hide then
+        chrome:Hide()
+      end
+    end
+  end
+end
+
+local function IsCursorHoldingAction()
+  local getCursorInfo = rawget(_G, "GetCursorInfo")
+  if type(getCursorInfo) == "function" then
+    local ok, info = pcall(getCursorInfo)
+    if ok and not IsSecretSafe(info) and info ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
+local function ApplyEmptyButtonVisibility()
+  local cfg = HL.db and HL.db.actionBars
+  local hideEmpty = cfg and cfg.enabled and cfg.showEmptyButtons == false and not IsCursorHoldingAction()
+  local hasActionFn = rawget(_G, "HasAction")
+  for g = 1, 8 do
+    local grp = BUTTON_GROUPS[g]
+    local barCfg = (cfg and cfg.bars) and cfg.bars[grp.barId] or nil
+    local limit = (barCfg and barCfg.numButtons) and ClampNumber(barCfg.numButtons, 1, grp.count, grp.count) or grp.count
+    for idx = 1, limit do
+      local btn = _G[grp.prefix .. tostring(idx)]
+      if btn and not IsForbiddenSafe(btn) and btn.SetAlpha then
+        if hideEmpty and type(hasActionFn) == "function" then
+          local slot
+          if btn.action ~= nil then
+            slot = SafeDimValue(btn.action)
+          elseif btn.GetAttribute then
+            local okA, attr = pcall(btn.GetAttribute, btn, "action")
+            if okA then slot = SafeDimValue(attr) end
+          end
+          if slot and slot > 0 then
+            local okH, hasAct = pcall(hasActionFn, slot)
+            if okH and not IsSecretSafe(hasAct) then
+              pcall(btn.SetAlpha, btn, hasAct and 1 or 0)
+            end
+          end
+        else
+          pcall(btn.SetAlpha, btn, 1)
+        end
+      end
+    end
+  end
+end
+
+function ActionBars:GetBarLayout(barId)
+  local bars = HL.db and HL.db.actionBars and HL.db.actionBars.bars
+  if type(bars) == "table" and barId and type(bars[barId]) == "table" then
+    return bars[barId]
+  end
+  return {}
+end
+
+function ActionBars:SetBarLayout(barId, patch)
+  if not barId or type(patch) ~= "table" then
+    return false
+  end
+  HL.db = HL.db or {}
+  HL.db.actionBars = HL.db.actionBars or {}
+  HL.db.actionBars.bars = HL.db.actionBars.bars or {}
+  local cur = HL.db.actionBars.bars[barId] or {}
+  if patch.scale ~= nil then
+    cur.scale = math.max(0.6, math.min(1.5, tonumber(patch.scale) or 1.0))
+  end
+  if patch.buttonSize ~= nil then
+    cur.buttonSize = ClampNumber(patch.buttonSize, 24, 48, 36)
+  end
+  if patch.spacing ~= nil then
+    cur.spacing = ClampNumber(patch.spacing, 0, 12, 4)
+  end
+  if patch.perRow ~= nil then
+    cur.perRow = ClampNumber(patch.perRow, 1, 12, 12)
+  end
+  if patch.numButtons ~= nil then
+    cur.numButtons = ClampNumber(patch.numButtons, 1, 12, 12)
+  end
+  if patch.shape ~= nil then
+    if patch.shape == "global" or patch.shape == "" then
+      cur.shape = nil
+    elseif VALID_BUTTON_SHAPES[patch.shape] then
+      cur.shape = patch.shape
+    end
+  end
+  HL.db.actionBars.bars[barId] = cur
+  self:RefreshStyles()
+  return true
+end
+
+function ActionBars:CopyBarLayoutToAll(sourceBarId)
+  local src = self:GetBarLayout(sourceBarId)
+  HL.db = HL.db or {}
+  HL.db.actionBars = HL.db.actionBars or {}
+  HL.db.actionBars.bars = HL.db.actionBars.bars or {}
+  local targets = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2" }
+  for i = 1, #targets do
+    local id = targets[i]
+    if id ~= sourceBarId then
+      local copy = {}
+      for k, v in pairs(src) do
+        copy[k] = v
+      end
+      HL.db.actionBars.bars[id] = copy
+    end
+  end
+  self:RefreshStyles()
+  return true
+end
+
+function ActionBars:ResetBarLayouts(barId)
+  HL.db = HL.db or {}
+  HL.db.actionBars = HL.db.actionBars or {}
+  HL.db.actionBars.bars = HL.db.actionBars.bars or {}
+  if barId then
+    HL.db.actionBars.bars[barId] = nil
+  else
+    HL.db.actionBars.bars = {}
+  end
+  self:RefreshStyles()
+  return true
+end
+
+function ActionBars:GetBarBackdrop(barId)
+  local container = ResolveBarContainer(barId)
+  return container and barLayoutState.backdrops[container] or nil
+end
+
 function ActionBars:RefreshStyles()
   local cfg = HL.db and HL.db.actionBars
   if not cfg then
@@ -1433,6 +1643,9 @@ function ActionBars:RefreshStyles()
     end
   end
 
+  ApplyBarLayouts()
+  ApplyBarBackdrops()
+  ApplyEmptyButtonVisibility()
   StyleHudBars()
   SyncTintTicker()
   self:UpdateButtonTints()
@@ -1828,6 +2041,12 @@ function ActionBars:OnInitialize()
     end)
     HL.Events:Register("ACTIONBAR_UPDATE_USABLE", "HL_ActionBarsTint", function()
       ActionBars:UpdateButtonTints()
+    end)
+    HL.Events:Register("ACTIONBAR_SLOT_CHANGED", "HL_ActionBarsEmpty", function()
+      ApplyEmptyButtonVisibility()
+    end)
+    HL.Events:Register("CURSOR_CHANGED", "HL_ActionBarsEmpty", function()
+      ApplyEmptyButtonVisibility()
     end)
     HL.Events:Register("PLAYER_TARGET_CHANGED", "HL_ActionBarsTint", function()
       ActionBars:UpdateButtonTints()
