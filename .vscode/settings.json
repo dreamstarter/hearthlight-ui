@@ -34,7 +34,8 @@
     "describe",
     "it",
     "loadfile",
-    "require"
+    "require",
+    "CATEGORIES"
 ],
   "Lua.type.weakUnionCheck": true
 }
