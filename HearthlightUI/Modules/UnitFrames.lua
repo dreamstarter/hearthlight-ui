@@ -244,7 +244,7 @@ local function GetUnitPowerColor(unit)
     pType, pToken = UnitPowerType(unit)
   end
   local powerBarColors = rawget(_G, "PowerBarColor")
-  if powerBarColors and pToken and not HL.IsSecret(pToken) and powerBarColors[pToken] then
+  if powerBarColors and not HL.IsSecret(pToken) and pToken ~= nil and powerBarColors[pToken] then
     local c = powerBarColors[pToken]
     return c.r, c.g, c.b
   end
@@ -782,64 +782,209 @@ local function TriggerFiveSecondRule()
   end
 end
 
+local function EnsureHealCalculator(frame)
+  if not frame or frame.healCalc then
+    return frame and frame.healCalc or nil
+  end
+  if type(_G.CreateUnitHealPredictionCalculator) ~= "function" then
+    return nil
+  end
+  local ok, calc = pcall(_G.CreateUnitHealPredictionCalculator)
+  if not ok or not calc then
+    return nil
+  end
+  local enumTbl = rawget(_G, "Enum")
+  if type(enumTbl) == "table" then
+    if calc.SetMaximumHealthMode and type(enumTbl.UnitMaximumHealthMode) == "table" and enumTbl.UnitMaximumHealthMode.Default ~= nil then
+      pcall(calc.SetMaximumHealthMode, calc, enumTbl.UnitMaximumHealthMode.Default)
+    end
+    if calc.SetDamageAbsorbClampMode and type(enumTbl.UnitDamageAbsorbClampMode) == "table" and enumTbl.UnitDamageAbsorbClampMode.MissingHealth ~= nil then
+      pcall(calc.SetDamageAbsorbClampMode, calc, enumTbl.UnitDamageAbsorbClampMode.MissingHealth)
+    end
+  end
+  frame.healCalc = calc
+  return calc
+end
+
+local function AnchorPredictionBars(frame)
+  if not frame or not frame.hpBar then
+    return
+  end
+  local hpBar = frame.hpBar
+  local hpTex = hpBar.GetStatusBarTexture and hpBar:GetStatusBarTexture() or nil
+  if not hpTex then
+    return
+  end
+  local barW = math.max(1, (hpBar.GetWidth and hpBar:GetWidth()) or 1)
+  local healBar = frame.healBar
+  if healBar then
+    healBar:ClearAllPoints()
+    healBar:SetPoint("TOPLEFT", hpTex, "TOPRIGHT", 0, 0)
+    healBar:SetPoint("BOTTOMLEFT", hpTex, "BOTTOMRIGHT", 0, 0)
+    healBar:SetWidth(barW)
+  end
+  local absorbBar = frame.absorbBar
+  if absorbBar then
+    local anchorTex = hpTex
+    if healBar and healBar.IsShown and healBar:IsShown() then
+      local healTex = healBar.GetStatusBarTexture and healBar:GetStatusBarTexture() or nil
+      if healTex then
+        anchorTex = healTex
+      end
+    end
+    absorbBar:ClearAllPoints()
+    absorbBar:SetPoint("TOPLEFT", anchorTex, "TOPRIGHT", 0, 0)
+    absorbBar:SetPoint("BOTTOMLEFT", anchorTex, "BOTTOMRIGHT", 0, 0)
+    absorbBar:SetWidth(barW)
+  end
+end
+
+local function ApplyPredictionBarValue(bar, rawMax, rawVal, enabled, blockFull)
+  if not bar then
+    return false
+  end
+  if not enabled or blockFull or rawMax == nil or rawVal == nil then
+    bar:SetValue(0)
+    bar:Hide()
+    return false
+  end
+  local isSec = HL.IsSecret and HL.IsSecret(rawVal)
+  if not isSec then
+    local num = HL.SafeNumber(rawVal) or 0
+    if num <= 0 then
+      bar:SetValue(0)
+      bar:Hide()
+      return false
+    end
+  end
+  pcall(bar.SetMinMaxValues, bar, 0, rawMax)
+  pcall(bar.SetValue, bar, rawVal)
+  bar:Show()
+  return true
+end
+
 local function UpdatePrediction(frame)
   local unit = frame.unit
+  local healBar = frame.healBar or frame.healTex
+  local absorbBar = frame.absorbBar or frame.absorbTex
   local cfg = HL.db and HL.db.unitFrames
   local allowBase = not cfg or cfg.healPrediction ~= false
   if not allowBase or not UnitExists(unit) then
-    if frame.healTex then frame.healTex:Hide() end
-    if frame.absorbTex then frame.absorbTex:Hide() end
+    if healBar then healBar:Hide() end
+    if absorbBar then absorbBar:Hide() end
     return
   end
   local showHeals = not cfg or cfg.showIncomingHeals ~= false
   local showAbsorbs = not cfg or cfg.showAbsorbs ~= false
 
   local bar = frame.hpBar
-  local barW = bar:GetWidth() or 1
-  local maxHp = HL.SafeNumber(UnitHealthMax and UnitHealthMax(unit))
-  local hp = HL.SafeNumber(UnitHealth and UnitHealth(unit))
-  if not hp or not maxHp or maxHp <= 0 then
-    if frame.healTex then frame.healTex:Hide() end
-    if frame.absorbTex then frame.absorbTex:Hide() end
-    return
-  end
-  local curPct = HL.Clamp(hp / maxHp, 0, 1)
-
-  if frame.healTex then
-    local inc = showHeals and (HL.SafeNumber(UnitGetIncomingHeals and UnitGetIncomingHeals(unit)) or 0) or 0
-    if inc > 0 and hp < maxHp then
-      local incPct = math.min(1 - curPct, inc / maxHp)
-      if incPct > 0.005 then
-        frame.healTex:ClearAllPoints()
-        frame.healTex:SetPoint("TOPLEFT", bar, "TOPLEFT", barW * curPct, 0)
-        frame.healTex:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", barW * curPct, 0)
-        frame.healTex:SetWidth(math.max(1, barW * incPct))
-        frame.healTex:Show()
-      else
-        frame.healTex:Hide()
+  local calc = EnsureHealCalculator(frame)
+  if calc and type(_G.UnitGetDetailedHealPrediction) == "function" then
+    local okDet = pcall(_G.UnitGetDetailedHealPrediction, unit, "player", calc)
+    if okDet then
+      local rawMax = nil
+      if calc.GetMaximumHealth then
+        local okM, valM = pcall(calc.GetMaximumHealth, calc)
+        if okM then rawMax = valM end
       end
-    else
-      frame.healTex:Hide()
+      if rawMax == nil and UnitHealthMax then
+        rawMax = UnitHealthMax(unit)
+      end
+
+      local rawInc = nil
+      if showHeals and calc.GetIncomingHeals then
+        local okH, valH = pcall(calc.GetIncomingHeals, calc)
+        if okH then rawInc = valH end
+      end
+
+      local rawAbs = nil
+      if showAbsorbs then
+        if calc.GetTotalDamageAbsorbs then
+          local okA, valA = pcall(calc.GetTotalDamageAbsorbs, calc)
+          if okA then rawAbs = valA end
+        elseif calc.GetDamageAbsorbs then
+          local okA, valA = pcall(calc.GetDamageAbsorbs, calc)
+          if okA then rawAbs = valA end
+        end
+      end
+
+      ApplyPredictionBarValue(healBar, rawMax, rawInc, showHeals, false)
+      ApplyPredictionBarValue(absorbBar, rawMax, rawAbs, showAbsorbs, false)
+      AnchorPredictionBars(frame)
+      return
     end
   end
 
-  if frame.absorbTex then
-    local abs = showAbsorbs and (HL.SafeNumber(UnitGetTotalAbsorbs and UnitGetTotalAbsorbs(unit)) or 0) or 0
+  local rawMax, rawHp, rawInc, rawAbs
+  if UnitHealthMax then rawMax = UnitHealthMax(unit) end
+  if UnitHealth then rawHp = UnitHealth(unit) end
+  if showHeals and UnitGetIncomingHeals then rawInc = UnitGetIncomingHeals(unit) end
+  if showAbsorbs and UnitGetTotalAbsorbs then rawAbs = UnitGetTotalAbsorbs(unit) end
+  local hpNum = HL.SafeNumber(rawHp)
+  local maxHpNum = HL.SafeNumber(rawMax)
+  local hpTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture() or nil
+
+  if hpTex then
+    if rawMax ~= nil then
+      local atFull = (hpNum ~= nil and maxHpNum ~= nil and maxHpNum > 0 and hpNum >= maxHpNum) or false
+      ApplyPredictionBarValue(healBar, rawMax, rawInc, showHeals, atFull)
+      ApplyPredictionBarValue(absorbBar, rawMax, rawAbs, showAbsorbs, false)
+      AnchorPredictionBars(frame)
+    else
+      if healBar then healBar:Hide() end
+      if absorbBar then absorbBar:Hide() end
+    end
+    return
+  end
+
+  -- Headless fallback when StatusBarTexture anchoring is unavailable
+  local barW = bar:GetWidth() or 1
+  if not hpNum or not maxHpNum or maxHpNum <= 0 then
+    if healBar then healBar:Hide() end
+    if absorbBar then absorbBar:Hide() end
+    return
+  end
+  local curPct = HL.Clamp(hpNum / maxHpNum, 0, 1)
+
+  if healBar then
+    local inc = showHeals and (HL.SafeNumber(rawInc) or 0) or 0
+    if inc > 0 and hpNum < maxHpNum then
+      local incPct = math.min(1 - curPct, inc / maxHpNum)
+      if incPct > 0.005 then
+        healBar:ClearAllPoints()
+        healBar:SetPoint("TOPLEFT", bar, "TOPLEFT", barW * curPct, 0)
+        healBar:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", barW * curPct, 0)
+        healBar:SetWidth(math.max(1, barW * incPct))
+        if healBar.SetMinMaxValues then healBar:SetMinMaxValues(0, maxHpNum) end
+        if healBar.SetValue then healBar:SetValue(inc) end
+        healBar:Show()
+      else
+        healBar:Hide()
+      end
+    else
+      healBar:Hide()
+    end
+  end
+
+  if absorbBar then
+    local abs = showAbsorbs and (HL.SafeNumber(rawAbs) or 0) or 0
     if abs > 0 then
-      local absPct = math.min(1, abs / maxHp)
+      local absPct = math.min(1, abs / maxHpNum)
       if absPct > 0.005 then
         local fillEnd = math.min(1, curPct + absPct)
         local startPct = math.max(0, fillEnd - absPct)
-        frame.absorbTex:ClearAllPoints()
-        frame.absorbTex:SetPoint("TOPLEFT", bar, "TOPLEFT", barW * startPct, 0)
-        frame.absorbTex:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", barW * startPct, 0)
-        frame.absorbTex:SetWidth(math.max(1, barW * (fillEnd - startPct)))
-        frame.absorbTex:Show()
+        absorbBar:ClearAllPoints()
+        absorbBar:SetPoint("TOPLEFT", bar, "TOPLEFT", barW * startPct, 0)
+        absorbBar:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", barW * startPct, 0)
+        absorbBar:SetWidth(math.max(1, barW * (fillEnd - startPct)))
+        if absorbBar.SetMinMaxValues then absorbBar:SetMinMaxValues(0, maxHpNum) end
+        if absorbBar.SetValue then absorbBar:SetValue(abs) end
+        absorbBar:Show()
       else
-        frame.absorbTex:Hide()
+        absorbBar:Hide()
       end
     else
-      frame.absorbTex:Hide()
+      absorbBar:Hide()
     end
   end
 end
@@ -919,7 +1064,7 @@ local function UpdateStatusIcons(frame)
   end
 
   if frame.combatIcon then
-    if UnitAffectingCombat and UnitAffectingCombat(unit) then
+    if SafeBool(UnitAffectingCombat, unit) == true then
       frame.combatIcon:Show()
     else
       frame.combatIcon:Hide()
@@ -927,7 +1072,7 @@ local function UpdateStatusIcons(frame)
   end
 
   if frame.leaderIcon then
-    if UnitIsGroupLeader and UnitIsGroupLeader(unit) then
+    if SafeBool(UnitIsGroupLeader, unit) == true then
       frame.leaderIcon:Show()
     else
       frame.leaderIcon:Hide()
@@ -1079,6 +1224,43 @@ local function UpdateUnitFrame(frame)
       if frame.trailTex then
         frame.trailTex:Hide()
       end
+      local allowPred = not cfg or cfg.healPrediction ~= false
+      local prevHeal = allowPred and (not cfg or cfg.showIncomingHeals ~= false)
+      local prevAbs = allowPred and (not cfg or cfg.showAbsorbs ~= false)
+      local healBar = frame.healBar or frame.healTex
+      local absorbBar = frame.absorbBar or frame.absorbTex
+      if frame.hpBar.GetStatusBarTexture and frame.hpBar:GetStatusBarTexture() then
+        ApplyPredictionBarValue(healBar, preview.maxHp, preview.maxHp * 0.15, prevHeal, preview.hp >= preview.maxHp)
+        ApplyPredictionBarValue(absorbBar, preview.maxHp, preview.maxHp * 0.10, prevAbs, false)
+        AnchorPredictionBars(frame)
+      else
+        local barW = frame.hpBar:GetWidth() or 1
+        local curPct = HL.Clamp(preview.hp / preview.maxHp, 0, 1)
+        if healBar then
+          if prevHeal and preview.hp < preview.maxHp then
+            healBar:ClearAllPoints()
+            healBar:SetPoint("TOPLEFT", frame.hpBar, "TOPLEFT", barW * curPct, 0)
+            healBar:SetPoint("BOTTOMLEFT", frame.hpBar, "BOTTOMLEFT", barW * curPct, 0)
+            healBar:SetWidth(math.max(1, barW * math.min(1 - curPct, 0.15)))
+            healBar:Show()
+          else
+            healBar:Hide()
+          end
+        end
+        if absorbBar then
+          if prevAbs then
+            local fillEnd = math.min(1, curPct + 0.10)
+            local startPct = math.max(0, fillEnd - 0.10)
+            absorbBar:ClearAllPoints()
+            absorbBar:SetPoint("TOPLEFT", frame.hpBar, "TOPLEFT", barW * startPct, 0)
+            absorbBar:SetPoint("BOTTOMLEFT", frame.hpBar, "BOTTOMLEFT", barW * startPct, 0)
+            absorbBar:SetWidth(math.max(1, barW * (fillEnd - startPct)))
+            absorbBar:Show()
+          else
+            absorbBar:Hide()
+          end
+        end
+      end
       ApplyPreviewAuras(frame)
       if frame.raidGroupText and unit == "player" then
         if cfg and cfg.showRaidGroupBadge then
@@ -1115,10 +1297,15 @@ local function UpdateUnitFrame(frame)
   end
 
   local cfg = HL.db and HL.db.unitFrames
-  local hp = (UnitHealth and UnitHealth(unit)) or 0
-  local maxHp = (UnitHealthMax and UnitHealthMax(unit)) or 1
-  local power = (UnitPower and UnitPower(unit)) or 0
-  local maxPower = (UnitPowerMax and UnitPowerMax(unit)) or 1
+  local hp, maxHp, power, maxPower
+  if UnitHealth then hp = UnitHealth(unit) end
+  if hp == nil then hp = 0 end
+  if UnitHealthMax then maxHp = UnitHealthMax(unit) end
+  if maxHp == nil then maxHp = 1 end
+  if UnitPower then power = UnitPower(unit) end
+  if power == nil then power = 0 end
+  if UnitPowerMax then maxPower = UnitPowerMax(unit) end
+  if maxPower == nil then maxPower = 1 end
 
   local hpNum = HL.SafeNumber(hp)
   local maxHpNum = HL.SafeNumber(maxHp)
@@ -1203,11 +1390,15 @@ local function UpdateUnitFrame(frame)
   end
 
   if frame.nameText then
-    local name = (UnitName and UnitName(unit)) or unit
+    local name
+    if UnitName then name = UnitName(unit) end
+    if name == nil then name = unit end
     if HL.IsSecret(name) then
       pcall(frame.nameText.SetText, frame.nameText, name)
     else
-      local classif = (UnitClassification and UnitClassification(unit)) or "normal"
+      local classif
+      if UnitClassification then classif = UnitClassification(unit) end
+      if classif == nil then classif = "normal" end
       local tag = (not HL.IsSecret(classif) and classif) and CLASSIFICATION_LABELS[classif] or nil
       local lvl = HL.SafeNumber(UnitLevel and UnitLevel(unit)) or 0
       local lvlStr = (lvl == -1) and "??" or (lvl > 0 and tostring(lvl) or "")
@@ -1732,6 +1923,7 @@ local function ApplyThemeToUnitFrame(bgFrame, tokens)
   local barTex = HL.Theme:GetBarTexture(HL.db and HL.db.unitFrames and HL.db.unitFrames.barStyle)
   if frame.hpBar then
     frame.hpBar:SetStatusBarTexture(barTex)
+    AnchorPredictionBars(frame)
   end
   if frame.powerBar then
     frame.powerBar:SetStatusBarTexture(barTex)
@@ -1847,19 +2039,50 @@ local function CreateUnitFrame(opts)
   trail:Hide()
   btn.trailTex = trail
 
-  local heal = hpBar:CreateTexture(nil, "ARTWORK", nil, 2)
-  heal:SetTexture("Interface\\Buttons\\WHITE8x8")
-  heal:SetVertexColor(0.28, 0.90, 0.44, 0.42)
-  heal:Hide()
-  btn.healTex = heal
+  local predClip = CreateFrame("Frame", nil, content)
+  predClip:SetAllPoints(hpBar)
+  if predClip.SetClipsChildren then
+    predClip:SetClipsChildren(true)
+  end
+  predClip:SetFrameLevel((hpBar:GetFrameLevel() or 7) + 1)
+  predClip:EnableMouse(false)
+  btn.predClip = predClip
 
-  local absorb = hpBar:CreateTexture(nil, "ARTWORK", nil, 3)
-  absorb:SetTexture("Interface\\Buttons\\WHITE8x8")
-  absorb:SetVertexColor(0.84, 0.92, 1.00, 0.36)
-  absorb:Hide()
-  btn.absorbTex = absorb
+  local healBar = CreateFrame("StatusBar", nil, predClip)
+  healBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+  healBar:SetStatusBarColor(0.28, 0.90, 0.44, 0.48)
+  healBar:SetMinMaxValues(0, 1)
+  healBar:SetValue(0)
+  healBar:SetFrameLevel((predClip:GetFrameLevel() or 8) + 1)
+  healBar:Hide()
+  btn.healBar = healBar
+  btn.healTex = healBar
 
-  local sheen = hpBar:CreateTexture(nil, "OVERLAY")
+  local absorbBar = CreateFrame("StatusBar", nil, predClip)
+  absorbBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8")
+  absorbBar:SetStatusBarColor(0.84, 0.92, 1.00, 0.42)
+  absorbBar:SetMinMaxValues(0, 1)
+  absorbBar:SetValue(0)
+  absorbBar:SetFrameLevel((predClip:GetFrameLevel() or 8) + 2)
+  absorbBar:Hide()
+  btn.absorbBar = absorbBar
+  btn.absorbTex = absorbBar
+
+  local textLayer = CreateFrame("Frame", nil, content)
+  textLayer:SetAllPoints(hpBar)
+  textLayer:SetFrameLevel((predClip:GetFrameLevel() or 8) + 3)
+  textLayer:EnableMouse(false)
+  btn.textLayer = textLayer
+
+  EnsureHealCalculator(btn)
+  AnchorPredictionBars(btn)
+  if hpBar.SetScript then
+    hpBar:SetScript("OnSizeChanged", function()
+      AnchorPredictionBars(btn)
+    end)
+  end
+
+  local sheen = textLayer:CreateTexture(nil, "OVERLAY")
   sheen:SetPoint("TOPLEFT", hpBar, "TOPLEFT", 0, 0)
   sheen:SetPoint("TOPRIGHT", hpBar, "TOPRIGHT", 0, 0)
   sheen:SetHeight(math.max(4, math.floor((opts.height - pad * 2 - powerH) * 0.38)))
@@ -1867,7 +2090,7 @@ local function CreateUnitFrame(opts)
   sheen:SetVertexColor(1, 1, 1, 0.14)
   btn.sheenTex = sheen
 
-  local innerShadow = hpBar:CreateTexture(nil, "OVERLAY")
+  local innerShadow = textLayer:CreateTexture(nil, "OVERLAY")
   innerShadow:SetPoint("BOTTOMLEFT", hpBar, "BOTTOMLEFT", 0, 0)
   innerShadow:SetPoint("BOTTOMRIGHT", hpBar, "BOTTOMRIGHT", 0, 0)
   innerShadow:SetHeight(4)
@@ -1888,7 +2111,7 @@ local function CreateUnitFrame(opts)
   pBg:SetTexture("Interface\\Buttons\\WHITE8x8")
   pBg:SetVertexColor(0.03, 0.03, 0.04, 0.9)
 
-  local nameFS = hpBar:CreateFontString(nil, "OVERLAY", opts.compact and "GameFontHighlightSmall" or "GameFontNormalSmall")
+  local nameFS = textLayer:CreateFontString(nil, "OVERLAY", opts.compact and "GameFontHighlightSmall" or "GameFontNormalSmall")
   nameFS:SetPoint("LEFT", hpBar, "LEFT", 4, 0)
   nameFS:SetPoint("RIGHT", hpBar, "RIGHT", -56, 0)
   nameFS:SetJustifyH("LEFT")
@@ -1896,7 +2119,7 @@ local function CreateUnitFrame(opts)
   nameFS:SetShadowColor(0, 0, 0, 0.95)
   btn.nameText = nameFS
 
-  local hpFS = hpBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  local hpFS = textLayer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   hpFS:SetPoint("RIGHT", hpBar, "RIGHT", -4, 0)
   hpFS:SetJustifyH("RIGHT")
   hpFS:SetShadowOffset(1, -1)

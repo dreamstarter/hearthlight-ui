@@ -162,14 +162,14 @@ local function SafeItemInfo(itemID)
   end
   if _G.C_Item and type(_G.C_Item.GetItemInfo) == "function" then
     local ok, name, _, _, _, _, _, _, _, equipLoc, icon = pcall(_G.C_Item.GetItemInfo, itemID)
-    if ok and name then
+    if ok and not HL.IsSecret(name) and name ~= nil then
       return name, equipLoc, icon
     end
   end
   local getItemInfo = rawget(_G, "GetItemInfo")
   if getItemInfo then
     local ok, name, _, _, _, _, _, _, _, equipLoc, icon = pcall(getItemInfo, itemID)
-    if ok and name then
+    if ok and not HL.IsSecret(name) and name ~= nil then
       return name, equipLoc, icon
     end
   end
@@ -215,7 +215,7 @@ local function IsTorchCandidate(itemID)
     return false, nil, nil
   end
   local name, equipLoc, icon = SafeItemInfo(itemID)
-  if type(name) ~= "string" then
+  if HL.IsSecret(name) or type(name) ~= "string" then
     return false, nil, nil
   end
   local lower = string.lower(name)
@@ -241,7 +241,7 @@ local function IsTorchCandidate(itemID)
 end
 
 local function ScanForTorch()
-  local equippedOffhand = _G.GetInventoryItemID and _G.GetInventoryItemID("player", OFFHAND_SLOT) or nil
+  local equippedOffhand = _G.GetInventoryItemID and HL.SafeNumber(_G.GetInventoryItemID("player", OFFHAND_SLOT)) or nil
   local overrideID = HL.charDB and HL.charDB.torchOverrideItemID
   if overrideID then
     if equippedOffhand == overrideID or SafeItemCount(overrideID) > 0 then
@@ -302,8 +302,32 @@ local function ShouldShowTorchNow(torchID, equippedOffhand)
   return false
 end
 
+local function FindItemBagSlot(targetID)
+  if not targetID then
+    return nil, nil
+  end
+  if _G.C_Container and type(_G.C_Container.GetContainerNumSlots) == "function" and type(_G.C_Container.GetContainerItemID) == "function" then
+    for bag = 0, 4 do
+      local nOk, rawSlots = pcall(_G.C_Container.GetContainerNumSlots, bag)
+      local numSlots = (nOk and HL.SafeNumber(rawSlots)) or 0
+      for slot = 1, numSlots do
+        local iOk, itemID = pcall(_G.C_Container.GetContainerItemID, bag, slot)
+        local safeID = iOk and HL.SafeNumber(itemID) or nil
+        if safeID == targetID then
+          return bag, slot
+        end
+      end
+    end
+  end
+  return nil, nil
+end
+
 local function UpdateTorchState()
   if not torchBtn then
+    return
+  end
+  if _G.InCombatLockdown and _G.InCombatLockdown() then
+    HL.SafeCombatCall("ContextualTray_TorchState", UpdateTorchState)
     return
   end
 
@@ -339,12 +363,36 @@ local function UpdateTorchState()
   end
 
   HL.SafeCombatCall("ContextualTray_TorchState", function()
-    if canRestore then
+    if torchBtn.SetAttribute then
+      torchBtn:SetAttribute("useOnKeyDown", false)
       torchBtn:SetAttribute("type", "item")
-      torchBtn:SetAttribute("item", "item:" .. tostring(prevID))
-    else
-      torchBtn:SetAttribute("type", "item")
-      torchBtn:SetAttribute("item", "item:" .. tostring(torchID))
+      if canRestore then
+        local bag, slot = FindItemBagSlot(prevID)
+        if bag and slot then
+          torchBtn:SetAttribute("item", tostring(bag) .. " " .. tostring(slot))
+          torchBtn:SetAttribute("bag", bag)
+          torchBtn:SetAttribute("slot", slot)
+        else
+          torchBtn:SetAttribute("item", "item:" .. tostring(prevID))
+          torchBtn:SetAttribute("bag", nil)
+          torchBtn:SetAttribute("slot", nil)
+        end
+      elseif isTorchEquipped then
+        torchBtn:SetAttribute("item", tostring(OFFHAND_SLOT))
+        torchBtn:SetAttribute("bag", nil)
+        torchBtn:SetAttribute("slot", nil)
+      else
+        local bag, slot = FindItemBagSlot(torchID)
+        if bag and slot then
+          torchBtn:SetAttribute("item", tostring(bag) .. " " .. tostring(slot))
+          torchBtn:SetAttribute("bag", bag)
+          torchBtn:SetAttribute("slot", slot)
+        else
+          torchBtn:SetAttribute("item", "item:" .. tostring(torchID))
+          torchBtn:SetAttribute("bag", nil)
+          torchBtn:SetAttribute("slot", nil)
+        end
+      end
     end
     if not stateDriverRegistered then
       if _G.RegisterStateDriver then
@@ -577,6 +625,9 @@ local function CreateContextualTray()
   btn:SetFrameLevel(12)
   btn:EnableMouse(true)
   btn:RegisterForClicks("LeftButtonUp")
+  if btn.SetAttribute then
+    btn:SetAttribute("useOnKeyDown", false)
+  end
   btn:Hide()
 
   local bgFrame = HL.CreateBackdropFrame("Frame", nil, btn)
@@ -622,7 +673,7 @@ local function CreateContextualTray()
     if _G.InCombatLockdown and _G.InCombatLockdown() then
       return
     end
-    local equippedOffhand = _G.GetInventoryItemID and _G.GetInventoryItemID("player", OFFHAND_SLOT) or nil
+    local equippedOffhand = _G.GetInventoryItemID and HL.SafeNumber(_G.GetInventoryItemID("player", OFFHAND_SLOT)) or nil
     if activeTorchAction == "equip" and activeTorchID then
       if equippedOffhand and equippedOffhand ~= activeTorchID and HL.charDB then
         HL.charDB.previousOffhand = equippedOffhand
@@ -778,7 +829,7 @@ function ContextualTray:OnInitialize()
     HL.Events:Register("BAG_UPDATE_DELAYED", "HL_ContextualTorch", UpdateTorchState)
     HL.Events:Register("PLAYER_EQUIPMENT_CHANGED", "HL_ContextualTorch", function(_, slot)
       if slot == OFFHAND_SLOT then
-        local equipped = _G.GetInventoryItemID and _G.GetInventoryItemID("player", OFFHAND_SLOT) or nil
+        local equipped = _G.GetInventoryItemID and HL.SafeNumber(_G.GetInventoryItemID("player", OFFHAND_SLOT)) or nil
         if HL.charDB and HL.charDB.previousOffhand and (restoringPrevious or equipped == HL.charDB.previousOffhand) then
           HL.charDB.previousOffhand = nil
           restoringPrevious = false

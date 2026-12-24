@@ -594,12 +594,15 @@ describe("Bags", function()
     local cursorItem = nil
     local shiftHeld = false
     local ctrlHeld = false
+    local slotTemplates = {}
     local bagsFrame
     local baseCreateFrame = _G.CreateFrame
-    _G.CreateFrame = function(frameType, name, ...)
-      local f = baseCreateFrame(frameType, name, ...)
+    _G.CreateFrame = function(frameType, name, parent, template, ...)
+      local f = baseCreateFrame(frameType, name, parent, template, ...)
       if name == "HearthlightBagsFrame" then
         bagsFrame = f
+      elseif type(name) == "string" and string.find(name, "^HearthlightBagSlot") then
+        slotTemplates[name] = template
       end
       return f
     end
@@ -651,51 +654,114 @@ describe("Bags", function()
     end
 
     Bags:OnInitialize()
-    _G.CreateFrame = baseCreateFrame
     Bags:Refresh()
+    _G.CreateFrame = baseCreateFrame
     local slot1 = Bags:GetSlotButtons()[1]
-    local onClick = slot1:GetScript("OnClick")
+    assert.are.equal("SecureActionButtonTemplate", slotTemplates.HearthlightBagSlot1)
+    assert.is_nil(slot1:GetScript("OnClick"))
+    local postClick = slot1:GetScript("PostClick")
+    assert.is_function(postClick)
+    assert.is_false(slot1:GetAttribute("useOnKeyDown"))
+    assert.are.equal("item", slot1:GetAttribute("type2"))
+    assert.are.equal("0 1", slot1:GetAttribute("item"))
+    assert.are.equal(0, slot1:GetAttribute("bag"))
+    assert.are.equal(1, slot1:GetAttribute("slot"))
 
-    -- Right-click sells/uses item
-    onClick(slot1, "RightButton")
+    -- Right-click on normal bag item does NOT invoke insecure UseContainerItem
+    postClick(slot1, "RightButton")
+    assert.are.equal(0, #calls)
+
+    -- Right-click with BankFrame open (bankType ~= nil) clears type2 and deposits via UseContainerItem
+    bankShown = true
+    Bags:Refresh()
+    assert.is_nil(slot1:GetAttribute("type2"))
+    postClick(slot1, "RightButton")
     assert.are.equal("use", calls[1][1])
     assert.are.equal(0, calls[1][2])
     assert.are.equal(1, calls[1][3])
-
-    -- Right-click with BankFrame open passes bankType and reagent flag
-    bankShown = true
-    onClick(slot1, "RightButton")
-    assert.are.equal("use", calls[2][1])
-    assert.are.equal(0, calls[2][5])
-    assert.are.equal(false, calls[2][6])
+    assert.are.equal(0, calls[1][5])
+    assert.are.equal(false, calls[1][6])
 
     -- Plain Left-click picks up item
-    onClick(slot1, "LeftButton")
-    assert.are.equal("pickup", calls[3][1])
-    assert.are.equal(0, calls[3][2])
-    assert.are.equal(1, calls[3][3])
+    postClick(slot1, "LeftButton")
+    assert.are.equal("pickup", calls[2][1])
+    assert.are.equal(0, calls[2][2])
+    assert.are.equal(1, calls[2][3])
 
     -- Shift+Left inserts hyperlink
     shiftHeld = true
-    onClick(slot1, "LeftButton")
-    assert.are.equal("link", calls[4][1])
-    assert.are.equal("|cff1eff00|Hitem:501|h[Test Sword]|h|r", calls[4][2])
+    postClick(slot1, "LeftButton")
+    assert.are.equal("link", calls[3][1])
+    assert.are.equal("|cff1eff00|Hitem:501|h[Test Sword]|h|r", calls[3][2])
     shiftHeld = false
 
     -- Ctrl+Left dresses up item
     ctrlHeld = true
-    onClick(slot1, "LeftButton")
-    assert.are.equal("dressup", calls[5][1])
-    assert.are.equal("|cff1eff00|Hitem:501|h[Test Sword]|h|r", calls[5][2])
+    postClick(slot1, "LeftButton")
+    assert.are.equal("dressup", calls[4][1])
+    assert.are.equal("|cff1eff00|Hitem:501|h[Test Sword]|h|r", calls[4][2])
     ctrlHeld = false
 
     -- Dropping cursor item onto bag frame puts it into first free slot (bag 0, slot 2)
     cursorItem = "item"
     local onMouseUp = bagsFrame:GetScript("OnMouseUp")
     onMouseUp(bagsFrame, "LeftButton")
-    assert.are.equal("pickup", calls[6][1])
-    assert.are.equal(0, calls[6][2])
-    assert.are.equal(2, calls[6][3])
+    assert.are.equal("pickup", calls[5][1])
+    assert.are.equal(0, calls[5][2])
+    assert.are.equal(2, calls[5][3])
+    CleanupGlobals()
+  end)
+
+  it("defers Bags Open, Close, and Refresh safely during combat lockdown", function()
+    local queued = {}
+    HL.SafeCombatCall = function(key, fn)
+      queued[#queued + 1] = { key = key, fn = fn }
+    end
+    local bagsFrame
+    local baseCreateFrame = _G.CreateFrame
+    _G.CreateFrame = function(frameType, name, ...)
+      local f = baseCreateFrame(frameType, name, ...)
+      if name == "HearthlightBagsFrame" then
+        bagsFrame = f
+      end
+      return f
+    end
+    _G.C_Container = {
+      GetContainerNumSlots = function(bag) return bag == 0 and 1 or 0 end,
+      GetContainerItemInfo = function(_, slot)
+        if slot == 1 then
+          return { itemID = 700, iconFileID = 7, quality = 1, stackCount = 1 }
+        end
+        return nil
+      end,
+    }
+    _G.C_Item = {
+      GetItemInfo = function() return "Torch", nil, 1, 1, nil, "Miscellaneous", "Junk" end,
+    }
+
+    Bags:OnInitialize()
+    Bags:Refresh()
+    _G.CreateFrame = baseCreateFrame
+    local slot1 = Bags:GetSlotButtons()[1]
+    assert.are.equal("0 1", slot1:GetAttribute("item"))
+
+    wow.reset({ combat = true })
+    assert.is_false(Bags:Open())
+    assert.is_true(not bagsFrame:IsShown())
+    Bags:Close()
+    Bags:Refresh()
+    -- Existing attribute untouched during combat
+    assert.are.equal("0 1", slot1:GetAttribute("item"))
+
+    local sawOpen, sawClose, sawRefresh = false, false, false
+    for i = 1, #queued do
+      if queued[i].key == "Bags_Open" then sawOpen = true end
+      if queued[i].key == "Bags_Close" then sawClose = true end
+      if queued[i].key == "Bags_CombatRefresh" then sawRefresh = true end
+    end
+    assert.is_true(sawOpen)
+    assert.is_true(sawClose)
+    assert.is_true(sawRefresh)
     CleanupGlobals()
   end)
 

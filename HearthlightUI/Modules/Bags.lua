@@ -1039,17 +1039,17 @@ local function QuickUse(button, mouseButton)
     return
   end
   if mouseButton == "RightButton" then
-    if IsInCombat() then
+    if button._secureRightClick or IsInCombat() then
       return
     end
     if type(cContainer) == "table" and type(cContainer.UseContainerItem) == "function" then
       local bankShown, bankType, isReagentOpen = GetActiveBankContext()
-      if bankShown and bankType ~= nil then
-        pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, bankType, isReagentOpen)
-      elseif bankShown then
-        pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, nil, isReagentOpen)
-      else
-        pcall(cContainer.UseContainerItem, item.bag, item.slot)
+      if bankShown then
+        if bankType ~= nil then
+          pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, bankType, isReagentOpen)
+        else
+          pcall(cContainer.UseContainerItem, item.bag, item.slot, nil, nil, isReagentOpen)
+        end
       end
     end
     return
@@ -1162,6 +1162,22 @@ local function ApplyItemButton(button, item, emptySlot, cfg)
   if button.SetSize then
     button:SetSize(cfg.slotSize, cfg.slotSize)
   end
+  if not IsInCombat() and button.SetAttribute then
+    local bankShown, bankType = GetActiveBankContext()
+    if item and not (bankShown and bankType ~= nil) then
+      button:SetAttribute("type2", "item")
+      button:SetAttribute("item", tostring(item.bag) .. " " .. tostring(item.slot))
+      button:SetAttribute("bag", item.bag)
+      button:SetAttribute("slot", item.slot)
+      button._secureRightClick = true
+    else
+      button:SetAttribute("type2", nil)
+      button:SetAttribute("item", nil)
+      button:SetAttribute("bag", nil)
+      button:SetAttribute("slot", nil)
+      button._secureRightClick = false
+    end
+  end
   if item then
     if button.icon then
       if item.icon and button.icon.SetTexture then
@@ -1233,7 +1249,7 @@ local function EnsureSlotButton(index)
   if not parent then
     return nil
   end
-  local button = CreateFrame("Button", "HearthlightBagSlot" .. tostring(index), parent)
+  local button = CreateFrame("Button", "HearthlightBagSlot" .. tostring(index), parent, "SecureActionButtonTemplate")
   button:SetSize(DEFAULT_CFG.slotSize, DEFAULT_CFG.slotSize)
   button:EnableMouse(true)
   if button.RegisterForClicks then
@@ -1241,6 +1257,9 @@ local function EnsureSlotButton(index)
   end
   if button.RegisterForDrag then
     button:RegisterForDrag("LeftButton")
+  end
+  if button.SetAttribute then
+    button:SetAttribute("useOnKeyDown", false)
   end
 
   local slotBg = button:CreateTexture(nil, "BACKGROUND")
@@ -1285,7 +1304,7 @@ local function EnsureSlotButton(index)
   junkIcon:Hide()
   button.junkIcon = junkIcon
 
-  button:SetScript("OnClick", function(self, mouseButton)
+  button:SetScript("PostClick", function(self, mouseButton)
     QuickUse(self, mouseButton)
   end)
   button:SetScript("OnDragStart", function(self)
@@ -1463,6 +1482,9 @@ local function UpdateScrollThumb(viewportH, contentH)
 end
 
 function Bags:SetScroll(offset)
+  if IsInCombat() then
+    return
+  end
   local target = tonumber(offset) or 0
   if target < 0 then
     target = 0
@@ -1723,12 +1745,28 @@ function Bags:Refresh()
   EnsureFrame()
   local f = state.frame
   if state.yielded or not IsBagsEnabled() then
-    f:Hide()
+    if IsInCombat() then
+      if HL.SafeCombatCall then
+        HL.SafeCombatCall("Bags_Hide", function()
+          if state.frame then state.frame:Hide() end
+        end)
+      end
+    else
+      f:Hide()
+    end
     return
   end
   local cfg = GetBagsConfig()
-  local items, emptySlots = ScanBags(cfg.showEmptySlots ~= false)
-  LayoutContent(items, emptySlots, cfg)
+  if IsInCombat() then
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("Bags_CombatRefresh", function()
+        Bags:Refresh()
+      end)
+    end
+  else
+    local items, emptySlots = ScanBags(cfg.showEmptySlots ~= false)
+    LayoutContent(items, emptySlots, cfg)
+  end
 
   local targetQuery = (HL.charDB and HL.charDB.bags and HL.charDB.bags.search) or ""
   if f.searchText and ((not f.searchText.GetText) or (f.searchText:GetText() ~= targetQuery)) then
@@ -2027,7 +2065,15 @@ function Bags:ApplyOwnership()
   state.yielded = IsThirdPartyBagAddonLoaded()
   if state.yielded or not IsBagsEnabled() then
     if state.frame then
-      state.frame:Hide()
+      if IsInCombat() then
+        if HL.SafeCombatCall then
+          HL.SafeCombatCall("Bags_Hide", function()
+            if state.frame then state.frame:Hide() end
+          end)
+        end
+      else
+        state.frame:Hide()
+      end
     end
     SetBlizzardBagsParked(false)
     RestoreBankSkin()
@@ -2046,6 +2092,14 @@ function Bags:Open()
   if state.yielded or not IsBagsEnabled() then
     return false
   end
+  if IsInCombat() then
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("Bags_Open", function()
+        Bags:Open()
+      end)
+    end
+    return false
+  end
   EnsureFrame()
   state.frame:Show()
   if state.frame.SetAlpha then
@@ -2056,6 +2110,14 @@ function Bags:Open()
 end
 
 function Bags:Close()
+  if IsInCombat() then
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("Bags_Close", function()
+        Bags:Close()
+      end)
+    end
+    return
+  end
   if state.frame and state.frame:IsShown() then
     ClearNewItemsAll()
     state.frame:Hide()
@@ -2120,6 +2182,7 @@ local function HookBlizzardBags()
   if type(rawget(_G, "ToggleBackpack")) == "function" then pcall(hook, "ToggleBackpack", HandleToggle) end
   if type(rawget(_G, "CloseAllBags")) == "function" then pcall(hook, "CloseAllBags", HandleClose) end
   if type(rawget(_G, "CloseBackpack")) == "function" then pcall(hook, "CloseBackpack", HandleClose) end
+  if type(rawget(_G, "CloseAllWindows")) == "function" then pcall(hook, "CloseAllWindows", HandleClose) end
 end
 
 local function MakeToolbarButton(parent, name, width, label, tipText, onClick)
@@ -2192,10 +2255,6 @@ function EnsureFrame()
       end
     end
   end)
-  local special = rawget(_G, "UISpecialFrames")
-  if type(special) == "table" then
-    special[#special + 1] = "HearthlightBagsFrame"
-  end
   f:Hide()
   f:SetScript("OnHide", function()
     ClearNewItemsAll()

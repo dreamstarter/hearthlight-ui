@@ -611,4 +611,239 @@ describe("UnitFrames preview", function()
     _G.UnitExists = nil
     _G.C_UnitAuras = nil
   end)
+
+  it("renders incoming heals and absorbs via Midnight calculator even with secret values", function()
+    local secretMax = { secret = "max" }
+    local secretInc = { secret = "inc" }
+    local secretAbs = { secret = "abs" }
+    local prevSecret = _G.issecretvalue
+    _G.issecretvalue = function(v)
+      return v == secretMax or v == secretInc or v == secretAbs
+    end
+    HL.IsSecret = function(v)
+      return v == secretMax or v == secretInc or v == secretAbs
+    end
+    HL.SafeNumber = function(v)
+      if type(v) == "number" and not HL.IsSecret(v) then return v end
+      return nil
+    end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          border = { 0.4, 0.4, 0.4, 1 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      healPrediction = true,
+      showIncomingHeals = true,
+      showAbsorbs = true,
+      showParty = false,
+      showFocus = false,
+    }
+
+    local createdCalcs = {}
+    _G.CreateUnitHealPredictionCalculator = function()
+      local c = {
+        SetMaximumHealthMode = function(self, mode) self._maxMode = mode end,
+        SetDamageAbsorbClampMode = function(self, mode) self._absMode = mode end,
+        GetMaximumHealth = function() return secretMax end,
+        GetIncomingHeals = function() return secretInc, secretInc, 0, false end,
+        GetTotalDamageAbsorbs = function() return secretAbs end,
+      }
+      createdCalcs[#createdCalcs + 1] = c
+      return c
+    end
+    local detCalls = {}
+    _G.UnitGetDetailedHealPrediction = function(unit, healer, calc)
+      if unit == "player" and healer == "player" then
+        detCalls.player = calc
+      end
+    end
+    _G.Enum = {
+      UnitMaximumHealthMode = { Default = 0 },
+      UnitDamageAbsorbClampMode = { MissingHealth = 1 },
+    }
+    _G.CreateFrame = function(frameType, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      local tex = wow.frame()
+      f._statusBarTex = tex
+      if frameType == "StatusBar" then
+        f.GetStatusBarTexture = function(self) return self._statusBarTex end
+      end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" end
+    _G.UnitHealth = function() return secretMax end
+    _G.UnitHealthMax = function() return secretMax end
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    assert.is_not_nil(pf)
+    assert.are.equal(pf.healCalc, detCalls.player)
+    assert.is_true(pf.healBar:IsShown())
+    assert.is_true(pf.absorbBar:IsShown())
+    assert.are.equal(secretMax, pf.healBar._max)
+    assert.are.equal(secretInc, pf.healBar._value)
+    assert.are.equal(secretAbs, pf.absorbBar._value)
+    assert.are.equal(pf.healBar, pf.healTex)
+
+    -- Respect toggles
+    HL.db.unitFrames.showIncomingHeals = false
+    UnitFrames:RefreshUnit("player")
+    assert.is_false(pf.healBar:IsShown())
+    assert.is_true(pf.absorbBar:IsShown())
+
+    HL.db.unitFrames.showAbsorbs = false
+    UnitFrames:RefreshUnit("player")
+    assert.is_false(pf.absorbBar:IsShown())
+
+    HL.db.unitFrames.showIncomingHeals = true
+    HL.db.unitFrames.showAbsorbs = true
+    HL.db.unitFrames.healPrediction = false
+    UnitFrames:RefreshUnit("player")
+    assert.is_false(pf.healBar:IsShown())
+    assert.is_false(pf.absorbBar:IsShown())
+
+    _G.CreateUnitHealPredictionCalculator = nil
+    _G.UnitGetDetailedHealPrediction = nil
+    _G.Enum = nil
+    _G.issecretvalue = prevSecret
+    _G.UnitExists = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+  end)
+
+  it("supports direct UnitGetIncomingHeals fallback for both secret and numeric values", function()
+    local secretInc = { secret = "inc" }
+    local prevSecret = _G.issecretvalue
+    _G.issecretvalue = function(v) return v == secretInc end
+    HL.IsSecret = function(v) return v == secretInc end
+    HL.SafeNumber = function(v)
+      if type(v) == "number" and not HL.IsSecret(v) then return v end
+      return nil
+    end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          border = { 0.4, 0.4, 0.4, 1 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    HL.db.unitFrames = {
+      enabled = true,
+      healPrediction = true,
+      showIncomingHeals = true,
+      showAbsorbs = true,
+      showParty = false,
+      showFocus = false,
+    }
+
+    local hpVal, maxVal, incVal, absVal = 60, 100, 25, 15
+    _G.UnitExists = function(u) return u == "player" end
+    _G.UnitHealth = function() return hpVal end
+    _G.UnitHealthMax = function() return maxVal end
+    _G.UnitGetIncomingHeals = function() return incVal end
+    _G.UnitGetTotalAbsorbs = function() return absVal end
+    _G.CreateFrame = function(frameType, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      local tex = wow.frame()
+      f._statusBarTex = tex
+      if frameType == "StatusBar" then
+        f.GetStatusBarTexture = function(self) return self._statusBarTex end
+      end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        return fs
+      end
+      return f
+    end
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    assert.is_true(pf.healBar:IsShown())
+    assert.is_true(pf.absorbBar:IsShown())
+    assert.are.equal(25, pf.healBar._value)
+    assert.are.equal(15, pf.absorbBar._value)
+
+    -- At full HP numeric incoming heal hides
+    hpVal = 100
+    UnitFrames:RefreshUnit("player")
+    assert.is_false(pf.healBar:IsShown())
+    assert.is_true(pf.absorbBar:IsShown())
+
+    -- Zero values hide both
+    incVal = 0
+    absVal = 0
+    UnitFrames:RefreshUnit("player")
+    assert.is_false(pf.healBar:IsShown())
+    assert.is_false(pf.absorbBar:IsShown())
+
+    -- Secret incoming heal passes directly to StatusBar and shows
+    hpVal = 60
+    incVal = secretInc
+    UnitFrames:RefreshUnit("player")
+    assert.is_true(pf.healBar:IsShown())
+    assert.are.equal(secretInc, pf.healBar._value)
+
+    _G.issecretvalue = prevSecret
+    _G.UnitExists = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+    _G.UnitGetIncomingHeals = nil
+    _G.UnitGetTotalAbsorbs = nil
+  end)
 end)

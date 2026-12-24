@@ -110,10 +110,37 @@ local function NewFrame()
   function frame:SetAllPoints()
   end
 
-  function frame:SetMinMaxValues()
+  function frame:SetMinMaxValues(minV, maxV)
+    self._min = minV
+    self._max = maxV
   end
 
-  function frame:SetValue()
+  function frame:GetMinMaxValues()
+    return self._min, self._max
+  end
+
+  function frame:SetValue(v)
+    self._value = v
+  end
+
+  function frame:GetValue()
+    return self._value
+  end
+
+  function frame:SetAttribute(k, v)
+    self._attrs = self._attrs or {}
+    self._attrs[k] = v
+  end
+
+  function frame:GetAttribute(k)
+    if self._attrs then
+      return self._attrs[k]
+    end
+    return nil
+  end
+
+  function frame:SetClipsChildren(flag)
+    self._clipsChildren = flag
   end
 
   function frame:SetStatusBarTexture()
