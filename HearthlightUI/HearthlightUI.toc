@@ -6,6 +6,9 @@
 ## Version: @project-version@
 ## SavedVariables: HearthlightDB
 ## SavedVariablesPerCharacter: HearthlightCharDB
+## X-Category: Interface Enhancements
+## X-License: MIT
+## X-Website: https://github.com/dreamstarter/hearthlight-ui
 ## X-Curse-Project-ID: 1901116
 
 Core\Init.lua

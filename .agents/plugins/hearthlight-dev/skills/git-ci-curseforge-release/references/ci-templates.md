@@ -21,7 +21,7 @@ ignore:
   - docs
   - tests
 ```
-> Verified with `BigWigsMods/packager@v2` (`-d -z` dry-run): because the repository is copied into `.release/<package-as>/`, nested addon folders require `<package-as>/<subdir>: <subdir>`.
+> Verified with `BigWigsMods/packager@v2` (`with: args: -d -e` dry-run): because the repository is copied into `.release/<package-as>/`, nested addon folders require `<package-as>/<subdir>: <subdir>`. Leave root `LICENSE` unignored so it ships as `<package-as>/LICENSE`.
 
 ## `.github/workflows/ci.yml`
 ```yaml
@@ -59,8 +59,8 @@ jobs:
 
       - name: Packager dry-run
         uses: BigWigsMods/packager@v2
-        env:
-          ARGS: "-d -z"
+        with:
+          args: -d -e
 ```
 
 ## `.github/workflows/release.yml`
@@ -88,6 +88,8 @@ jobs:
 
       - name: Package & Publish
         uses: BigWigsMods/packager@v2
+        with:
+          args: -e
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

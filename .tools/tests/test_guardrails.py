@@ -116,6 +116,48 @@ class GuardrailTests(unittest.TestCase):
             )
             self.assertEqual(GUARDRAILS.check_combat_deferral([path]), [])
 
+    def test_packaging_accepts_valid_toc_and_clean_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "Core").mkdir()
+            (root / "Core" / "Init.lua").write_text("", encoding="utf-8")
+            (root / "HearthlightUI.toc").write_text(
+                "\n".join(
+                    [
+                        "## Interface: 16001",
+                        "## Version: @project-version@",
+                        "## X-License: MIT",
+                        "## X-Curse-Project-ID: 1901116",
+                        "Core\\Init.lua",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(GUARDRAILS.check_packaging(root), [])
+
+    def test_packaging_rejects_forbidden_extensions_and_invalid_toc_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "install.ps1").write_text("", encoding="utf-8")
+            (root / "HearthlightUI.toc").write_text(
+                "\n".join(
+                    [
+                        "## Interface: 110000",
+                        "## Version: @project-version@",
+                        "## X-Curse-Project-ID: 000000",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            errors = GUARDRAILS.check_packaging(root)
+            self.assertEqual(len(errors), 4)
+            self.assertTrue(any(".ps1" in error for error in errors))
+            self.assertTrue(any("Interface" in error for error in errors))
+            self.assertTrue(any("X-Curse-Project-ID" in error for error in errors))
+            self.assertTrue(any("X-License" in error for error in errors))
+
 
 if __name__ == "__main__":
     unittest.main()

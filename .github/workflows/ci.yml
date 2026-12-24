@@ -6,6 +6,10 @@ name: CI
     branches: [main]
   workflow_call:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
@@ -37,5 +41,40 @@ jobs:
 
       - name: Packager dry-run
         uses: BigWigsMods/packager@v2
-        env:
-          ARGS: "-d -z"
+        with:
+          args: -d -e
+
+      - name: Verify packaged CurseForge archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(.release/HearthlightUI-*-forever.zip)
+          if [[ "${#zips[@]}" -ne 1 ]]; then
+            echo "Expected exactly 1 forever zip in .release/, found ${#zips[@]}: ${zips[*]:-none}"
+            ls -la .release || true
+            exit 1
+          fi
+          zip="${zips[0]}"
+          entries="$(unzip -Z1 "$zip")"
+          echo "Verified archive: $zip ($(printf '%s\n' "$entries" | wc -l) entries)"
+          if printf '%s\n' "$entries" | grep -qv '^HearthlightUI/'; then
+            echo "Archive contains entries outside HearthlightUI/:"
+            printf '%s\n' "$entries" | grep -v '^HearthlightUI/'
+            exit 1
+          fi
+          if printf '%s\n' "$entries" | grep -q '^HearthlightUI/HearthlightUI/'; then
+            echo "Archive contains nested HearthlightUI/HearthlightUI/ folder"
+            exit 1
+          fi
+          for req in HearthlightUI/HearthlightUI.toc HearthlightUI/Bindings.xml HearthlightUI/LICENSE; do
+            if ! printf '%s\n' "$entries" | grep -qx "$req"; then
+              echo "Missing required file in archive: $req"
+              exit 1
+            fi
+          done
+          if printf '%s\n' "$entries" | grep -Eq '\.(exe|bat|ps1|sh|py)$|^HearthlightUI/(\.agents|\.github|\.tools|\.vscode|\.token-counter|docs|tests|AGENTS\.md|README\.md|\.gitignore|\.luacheckrc|\.wowluarc\.json)'; then
+            echo "Forbidden dev or script file leaked into archive:"
+            printf '%s\n' "$entries" | grep -E '\.(exe|bat|ps1|sh|py)$|^HearthlightUI/(\.agents|\.github|\.tools|\.vscode|\.token-counter|docs|tests|AGENTS\.md|README\.md|\.gitignore|\.luacheckrc|\.wowluarc\.json)'
+            exit 1
+          fi

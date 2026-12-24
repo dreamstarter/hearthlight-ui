@@ -15,7 +15,7 @@ Every PR and push to `main` must pass:
 2. `python .tools/guardrails.py` (Lua 5.1 compile, 200-local/60-upvalue limits, TOC integrity, deprecated API & raw combat-queue check)
 3. `python .tools/tests/test_guardrails.py`
 4. `busted --lua=lua --output=plainTerminal tests` (`leafo/gh-actions-lua@v10` exposes `lua`, not `lua5.1`)
-5. `BigWigsMods/packager@v2` dry-run (`ARGS: "-d -z"`) with `.pkgmeta` `move-folders: HearthlightUI/HearthlightUI: HearthlightUI` to confirm a clean archive with zero dev/CI files leaked.
+5. `BigWigsMods/packager@v2` dry-run (`with: args: -d -e`) with `.pkgmeta` `move-folders: HearthlightUI/HearthlightUI: HearthlightUI`, followed by zip archive verification confirming required files (`HearthlightUI.toc`, `Bindings.xml`, `LICENSE`) and zero dev/CI/script files leaked.
 
 ## 3. Release Tagging Convention
 - **Alpha:** `v1.0.0-alpha.1` (auto-tagged Alpha on CurseForge)
@@ -27,11 +27,15 @@ Every PR and push to `main` must pass:
    ```toc
    ## Interface: 16001
    ## Version: @project-version@
+   ## X-Category: Interface Enhancements
+   ## X-License: MIT
+   ## X-Website: https://github.com/dreamstarter/hearthlight-ui
    ## X-Curse-Project-ID: <YOUR_PROJECT_ID>
    ```
-2. Add `CF_API_KEY` in GitHub Repo **Settings → Secrets and variables → Actions**.
-3. Set `enable-nolib-creation: no` in `.pkgmeta` (zero external libraries).
-4. **First-upload check:** Verify on CurseForge how *WoW: Forever* `1.60.1` (`16001`) maps to CurseForge's game-version taxonomy during the first `-alpha.1` upload, and adjust packager/TOC metadata if CurseForge requires a specific flavor tag.
+2. Keep a root `LICENSE` file unignored in `.pkgmeta` so `BigWigsMods/packager@v2` bundles `HearthlightUI/LICENSE` into release zips.
+3. Add `CF_API_KEY` in GitHub Repo **Settings → Secrets and variables → Actions**.
+4. Set `enable-nolib-creation: no` in `.pkgmeta` (zero external libraries).
+5. **First-upload check:** Verify on CurseForge how *WoW: Forever* `1.60.1` (`16001`) maps to CurseForge's game-version taxonomy during the first `-alpha.1` upload, and adjust packager/TOC metadata if CurseForge requires a specific flavor tag.
 
 ## 5. Templates
 Read [ci-templates.md](./references/ci-templates.md) only when creating or updating `.pkgmeta`, `.github/workflows/ci.yml`, or `.github/workflows/release.yml`.

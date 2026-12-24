@@ -4,6 +4,12 @@ name: Release
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run packager in dry-run mode (do not upload)"
+        type: boolean
+        default: true
 
 jobs:
   gate:
@@ -19,8 +25,28 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check CurseForge publishing configuration
+        id: cf-config
+        shell: bash
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
+        run: |
+          if [[ "$IS_DRY_RUN" == "true" ]]; then
+            echo "packager_args=-d -e" >> "$GITHUB_OUTPUT"
+            echo "Dry-run enabled; skipping upload to CurseForge and GitHub Releases."
+          else
+            if [[ -z "$CF_API_KEY" ]]; then
+              echo "ERROR: CF_API_KEY secret is not configured. Set it in Settings -> Secrets and variables -> Actions."
+              exit 1
+            fi
+            echo "packager_args=-e" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Package and publish
         uses: BigWigsMods/packager@v2
+        with:
+          args: ${{ steps.cf-config.outputs.packager_args }}
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

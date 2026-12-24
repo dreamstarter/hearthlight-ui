@@ -48,6 +48,7 @@ DEPRECATED_GLOBALS = {
 
 MAX_LOCALS = 200
 MAX_UPVALUES = 60
+FORBIDDEN_ADDON_EXTENSIONS = {".exe", ".bat", ".ps1", ".sh", ".py", ".md"}
 
 ALLOW_RE = re.compile(
     r"guardrails-allow:\s*(?P<check>[\w-]+)\s+by\s+[^:]+:\s*\S"
@@ -342,6 +343,48 @@ def check_toc(root: Path) -> list[str]:
     return errors
 
 
+def check_packaging(root: Path) -> list[str]:
+    errors = []
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        if path.suffix.lower() in FORBIDDEN_ADDON_EXTENSIONS:
+            errors.append(
+                f"{path}: forbidden extension '{path.suffix.lower()}' inside addon runtime folder"
+            )
+
+    toc = root / "HearthlightUI.toc"
+    if not toc.is_file():
+        return errors
+
+    headers: dict[str, str] = {}
+    for line in toc.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("##"):
+            continue
+        body = stripped[2:].strip()
+        if ":" not in body:
+            continue
+        key, value = body.split(":", 1)
+        headers[key.strip()] = value.strip()
+
+    interface = headers.get("Interface", "")
+    if interface != "16001":
+        errors.append(f"{toc}: expected ## Interface: 16001, got '{interface}'")
+
+    if not headers.get("Version"):
+        errors.append(f"{toc}: missing or empty ## Version:")
+
+    project_id = headers.get("X-Curse-Project-ID", "")
+    if not project_id.isdigit() or int(project_id) <= 0:
+        errors.append(
+            f"{toc}: invalid ## X-Curse-Project-ID: '{project_id}' (must be a positive integer)"
+        )
+
+    if not headers.get("X-License"):
+        errors.append(f"{toc}: missing or empty ## X-License:")
+
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -370,6 +413,7 @@ def main(argv: list[str] | None = None) -> int:
         errors.extend(check_compile(files, luac))
         errors.extend(check_limits(files, luac))
     errors.extend(check_toc(root))
+    errors.extend(check_packaging(root))
     errors.extend(check_deprecated_globals(files))
     errors.extend(check_combat_deferral(files))
 

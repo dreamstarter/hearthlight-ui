@@ -13,10 +13,12 @@ hearthlight-ui/
 ├── HearthlightUI/          # Addon runtime folder (the ONLY folder shipped to CurseForge)
 ├── tests/                  # Headless Lua 5.1 Busted unit tests & WoW API mocks
 ├── docs/project/           # Blueprint, API probe results, and this workflow guide
+├── docs/curseforge/        # CurseForge listing copy, categories, and submission notes
 ├── .github/workflows/      # ci.yml (PRs/main) and release.yml (tag -> CurseForge)
 ├── .agents/                # Project plugin, subagents, and on-demand skills
 ├── .luacheckrc             # Lua 5.1 + WoW 1.60.1 global lint rules
 ├── .pkgmeta                # BigWigsMods/packager packaging, changelog & ignore rules
+├── LICENSE                 # MIT license (bundled into HearthlightUI/LICENSE in zips)
 ├── CHANGELOG.md            # Release changelog read by BigWigsMods/packager
 ├── README.md               # Public GitHub & CurseForge overview
 └── AGENTS.md               # Ultra-compact always-on workspace invariants
@@ -96,13 +98,14 @@ python .tools/tests/test_guardrails.py
 1. **Pull Requests & `main` Pushes (`.github/workflows/ci.yml`):**
    * Installs Lua 5.1, `luacheck`, and `busted`.
    * Runs `luacheck`, repository guardrails/TOC integrity, guardrail unit tests, and `busted` unit tests.
-   * Runs `BigWigsMods/packager@v2` in dry-run mode (`ARGS: "-d -z"`) to verify `.pkgmeta` (`move-folders: HearthlightUI/HearthlightUI: HearthlightUI`) excludes all non-addon files.
+   * Runs `BigWigsMods/packager@v2` in dry-run mode (`with: args: -d -e`) and verifies `.release/HearthlightUI-*-forever.zip` contains `HearthlightUI/HearthlightUI.toc`, `HearthlightUI/Bindings.xml`, and `HearthlightUI/LICENSE` with no nested folder or leaked dev/script files.
    * Check CI runs from CLI with `gh run list --repo dreamstarter/hearthlight-ui --limit 5` and `gh run watch <run_id> --repo dreamstarter/hearthlight-ui --exit-status`.
 2. **Tag Releases (`.github/workflows/release.yml`):**
-   * Re-runs the CI gate job first; if green, executes `BigWigsMods/packager@v2` with `CF_API_KEY` and `GITHUB_TOKEN`.
+   * Re-runs the CI gate job first; validates `CF_API_KEY` is configured (manual `workflow_dispatch` defaults to `dry_run: true` → `-d -e`), then executes `BigWigsMods/packager@v2` (`with: args: -e`) with `CF_API_KEY` and `GITHUB_TOKEN`.
    * Publishes the zipped addon to **CurseForge** and creates a matching **GitHub Release** with auto-generated notes.
 3. **One-Time CurseForge Setup:**
-   * Set `## X-Curse-Project-ID: 1901116` and keep `## Version: @project-version@` in `HearthlightUI/HearthlightUI.toc`.
+   * Keep `## X-Curse-Project-ID: 1901116`, `## X-Category: Interface Enhancements`, `## X-License: MIT`, `## X-Website: https://github.com/dreamstarter/hearthlight-ui`, and `## Version: @project-version@` in `HearthlightUI/HearthlightUI.toc`.
+   * Keep root `LICENSE` unignored in `.pkgmeta` so `BigWigsMods/packager` bundles `HearthlightUI/LICENSE` in release zips.
    * Add `CF_API_KEY` under GitHub **Settings → Secrets and variables → Actions**.
    * Keep `CHANGELOG.md` updated before tagging; `.pkgmeta` declares `manual-changelog` and excludes `README.md`/`CHANGELOG.md` from the shipped addon zip.
    * Verify on the first `-alpha.1` upload how CurseForge maps `## Interface: 16001` (*WoW: Forever* `1.60.1`).
