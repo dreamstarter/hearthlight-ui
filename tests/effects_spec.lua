@@ -196,4 +196,167 @@ describe("Effects", function()
     Effects:Refresh()
     assert.is_false(Effects:IsActive())
   end)
+
+  it("runs weather and state particle channels concurrently without clobbering", function()
+    local tokens = {
+      weatherType = "rain",
+      weatherIntensity = 0.85,
+      timePhase = "day",
+      biomeId = "lush_forest",
+      indoors = false,
+      submerged = false,
+      manualDimFog = false,
+    }
+    HL.Theme.GetTokens = function() return tokens end
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(_, idx)
+        if idx == 1 then return { name = "Food", icon = 1, spellId = 1 } end
+        return nil
+      end,
+    }
+    handlers.UNIT_AURA("UNIT_AURA", "player")
+    Effects:Refresh()
+
+    local st = Effects:GetState()
+    assert.are.equal("rain", st.env.channels.weather.kind)
+    assert.are.equal("eating", st.env.channels.state.kind)
+
+    for _ = 1, 8 do
+      Effects._OnUpdate(nil, 0.08)
+    end
+    local seenWeather, seenState = false, false
+    for _, pos in ipairs(Effects:GetParticlePositions()) do
+      if pos.kind == "rain" then seenWeather = true end
+      if pos.kind == "eating" then seenState = true end
+    end
+    assert.is_true(seenWeather)
+    assert.is_true(seenState)
+  end)
+
+  it("selects After Dark biome phenomena at night and respects per-effect toggles", function()
+    local tokens = {
+      weatherType = "clear",
+      weatherIntensity = 0,
+      timePhase = "night",
+      biomeId = "coastal",
+      indoors = false,
+      submerged = false,
+      manualDimFog = false,
+    }
+    HL.Theme.GetTokens = function() return tokens end
+    HL.db.effects.afterDark = true
+    HL.db.effects.afterDarkFX = {
+      shootingstar = true,
+      nightmist = true,
+      seaspray = true,
+      spores = true,
+      bats = true,
+      meteor = true,
+      lunar = true,
+    }
+
+    local st = Effects:GetState()
+    assert.are.equal("seaspray", st.env.channels.ambient.kind)
+    assert.is_true(st.env.wantNightMist)
+    assert.is_true(st.env.wantShootingStar)
+
+    tokens.biomeId = "lush_forest"
+    st = Effects:GetState()
+    assert.are.equal("spores", st.env.channels.ambient.kind)
+
+    tokens.biomeId = "blighted_undead"
+    st = Effects:GetState()
+    assert.are.equal("bats", st.env.channels.ambient.kind)
+
+    HL.db.effects.afterDarkFX.bats = false
+    st = Effects:GetState()
+    assert.are.equal("lunar", st.env.channels.ambient.kind)
+  end)
+
+  it("decays condensation gradually when stepping indoors from rain", function()
+    local tokens = {
+      weatherType = "rain",
+      weatherIntensity = 0.90,
+      timePhase = "day",
+      biomeId = "temperate_neutral",
+      indoors = false,
+      submerged = false,
+      manualDimFog = false,
+    }
+    HL.Theme.GetTokens = function() return tokens end
+    Effects:Refresh()
+    Effects._OnUpdate(nil, 0.1)
+
+    tokens.indoors = true
+    Effects:Refresh()
+    local st = Effects:GetState()
+    assert.is_true(st.dryingRemaining > 4.0)
+    assert.is_true(st.rainAccum > 0.5)
+
+    Effects._OnUpdate(nil, 0.1)
+    st = Effects:GetState()
+    assert.is_true(st.dryingRemaining > 0)
+    assert.is_true(st.rainAccum > 0.5)
+  end)
+
+  it("supports all Wave 2 previews and micro-state triggers with clean cleanup", function()
+    local newModes = {
+      "shootingstar", "nightmist", "seaspray", "spores", "bats",
+      "meteor", "lunar", "breath", "heat", "wind", "stealth", "ghost",
+    }
+    for _, mode in ipairs(newModes) do
+      Effects:SetPreview("clear")
+      Effects:SetPreview(mode)
+      local st = Effects:GetState()
+      assert.is_true(st.active, mode .. " should activate OnUpdate")
+      Effects._OnUpdate(nil, 0.08)
+    end
+
+    _G.IsStealthed = function() return true end
+    _G.UnitIsGhost = function() return false end
+    _G.IsMounted = function() return true end
+    _G.GetUnitSpeed = function() return 14 end
+    Effects:SetPreview("clear")
+    handlers.PLAYER_MOUNT_DISPLAY_CHANGED()
+    handlers.UPDATE_STEALTH()
+    local st = Effects:GetState()
+    assert.is_true(st.isStealthed)
+    assert.is_true(st.isFastMoving)
+    assert.are.equal("stealth", st.env.wantStateTint)
+    assert.are.equal("wind", st.env.channels.state.kind)
+
+    HL.db.effects.weatherIntensity = 0
+    st = Effects:GetState()
+    assert.are.equal(0, st.env.weatherIntensity)
+    assert.are.equal(1.0, st.env.stateIntensity)
+
+    _G.IsStealthed = nil
+    _G.UnitIsGhost = nil
+    _G.IsMounted = nil
+    _G.GetUnitSpeed = nil
+  end)
+
+  it("does not false-trigger eating on substring words like Greater, Water Breathing, or Feather Fall", function()
+    local auras = {
+      { name = "Greater Blessing of Wisdom", icon = 1, spellId = 1 },
+      { name = "Water Breathing", icon = 1, spellId = 1 },
+      { name = "Feather Fall", icon = 1, spellId = 1 },
+      { name = "Leatherworking", icon = 1, spellId = 1 },
+    }
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(_, idx)
+        return auras[idx]
+      end,
+    }
+    handlers.UNIT_AURA("UNIT_AURA", "player")
+    local st = Effects:GetState()
+    assert.is_false(st.isEating)
+    assert.is_false(st.isDrinking)
+
+    -- Whole word "Eating" still matches cleanly
+    auras = { { name = "Eating", icon = 1, spellId = 1 } }
+    handlers.UNIT_AURA("UNIT_AURA", "player")
+    st = Effects:GetState()
+    assert.is_true(st.isEating)
+  end)
 end)

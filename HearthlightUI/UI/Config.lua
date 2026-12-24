@@ -3189,55 +3189,122 @@ local function BuildCompatResetPage(page, idx)
 end
 
 local function BuildEffectsPage(page, idx)
+  local function EnsureFXDb()
+    HL.db.effects = HL.db.effects or {}
+    HL.db.effects.afterDarkFX = HL.db.effects.afterDarkFX or {}
+    return HL.db.effects
+  end
+
   local y = CreateSectionHeader(page, -10, "Peripheral Atmosphere & State FX")
-  y = CreateCheckbox(page, idx, 14, y, "Enable Peripheral Atmosphere FX", "Renders weather, corner frost, phenomena & crafting FX strictly around screen edges.", function()
-    return HL.db.effects.enabled
+  y = CreateCheckbox(page, idx, 14, y, "Enable Peripheral Atmosphere FX", "Renders weather, nocturnal, corner frost & state FX strictly around screen edges.", function()
+    return EnsureFXDb().enabled
   end, function(v)
-    HL.db.effects.enabled = v
+    EnsureFXDb().enabled = v
     if HL.Effects then HL.Effects:Refresh() end
   end)
 
   CreateCheckbox(page, idx, 252, y + 24, "Soften FX During Combat", "Dims edge FX while fighting for crisp combat visibility.", function()
-    return HL.db.effects.combatDim
+    return EnsureFXDb().combatDim
   end, function(v)
-    HL.db.effects.combatDim = v
+    EnsureFXDb().combatDim = v
     if HL.Effects then HL.Effects:Refresh() end
   end)
 
-  y = CreateSlider(page, idx, 14, y - 2, 230, "Peripheral FX Intensity", 0.0, 1.5, 0.05, function(v)
+  y = CreateSlider(page, idx, 14, y - 2, 224, "Master FX Intensity", 0.0, 1.5, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
-  end, function() return HL.db.effects.intensity end, function(v)
-    HL.db.effects.intensity = v
+  end, function() return EnsureFXDb().intensity or 0.85 end, function(v)
+    EnsureFXDb().intensity = v
+    if HL.Effects then HL.Effects:Refresh() end
+  end)
+
+  local rowY = y
+  CreateSlider(page, idx, 14, rowY, 224, "Weather FX Strength", 0.0, 1.5, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() local d = EnsureFXDb(); return (d.weatherIntensity ~= nil) and d.weatherIntensity or 1.0 end, function(v)
+    EnsureFXDb().weatherIntensity = v
+    if HL.Effects then HL.Effects:Refresh() end
+  end)
+  y = CreateSlider(page, idx, 252, rowY, 224, "After Dark Strength", 0.0, 1.5, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() local d = EnsureFXDb(); return (d.afterDarkIntensity ~= nil) and d.afterDarkIntensity or 1.0 end, function(v)
+    EnsureFXDb().afterDarkIntensity = v
+    if HL.Effects then HL.Effects:Refresh() end
+  end)
+
+  rowY = y
+  CreateSlider(page, idx, 14, rowY, 224, "State & Life FX Strength", 0.0, 1.5, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() local d = EnsureFXDb(); return (d.stateIntensity ~= nil) and d.stateIntensity or 1.0 end, function(v)
+    EnsureFXDb().stateIntensity = v
+    if HL.Effects then HL.Effects:Refresh() end
+  end)
+  y = CreateSlider(page, idx, 252, rowY, 224, "Mist, Fog & Glow Strength", 0.0, 1.5, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() local d = EnsureFXDb(); return (d.mistIntensity ~= nil) and d.mistIntensity or 1.0 end, function(v)
+    EnsureFXDb().mistIntensity = v
     if HL.Effects then HL.Effects:Refresh() end
   end)
 
   local toggles = {
-    { k = "weatherFX", label = "Weather Streaks & Flakes" },
-    { k = "cornerFrost", label = "Corner Frost & Condensation" },
+    { k = "weatherFX", label = "Weather Drops & Snowflakes" },
+    { k = "cornerFrost", label = "Corner Frost & Wet Runoff" },
     { k = "mistAndFog", label = "Mist, Fog & Hearth Glow" },
     { k = "lightning", label = "Storm Lightning Flashes" },
     { k = "sunbreak", label = "Dawn / Dusk Sunbreak Glow" },
     { k = "rarePhenomena", label = "Biome Phenomena (Fireflies/Embers)" },
     { k = "stateFX", label = "Life & Water FX (Food/Drink/Swim)" },
-    { k = "professionFX", label = "Profession Sparks & Arcane Dust" },
+    { k = "professionFX", label = "Profession Sparks & Arcane Runes" },
+    { k = "mountedWind", label = "Mounted Wind Streaks" },
+    { k = "tempCues", label = "Biome Temp Cues (Breath/Heat)" },
+    { k = "stateEdgeTints", label = "Stealth, Ghost & Drunk Edge Tints" },
   }
   for i = 1, #toggles do
     local item = toggles[i]
     local colX = ((i % 2) == 1) and 14 or 252
     CreateCheckbox(page, idx, colX, y, item.label, nil, function()
-      return HL.db.effects[item.k]
+      return EnsureFXDb()[item.k] ~= false
     end, function(v)
-      HL.db.effects[item.k] = v
+      EnsureFXDb()[item.k] = v
       if HL.Effects then HL.Effects:Refresh() end
     end)
-    if (i % 2) == 0 then y = y - 24 end
+    if (i % 2) == 0 or i == #toggles then y = y - 24 end
   end
 
-  y = CreateSectionHeader(page, y - 6, "Live Effect Previews (8s)")
+  y = CreateSectionHeader(page, y - 6, "After Dark — Nocturnal Phenomena")
+  y = CreateCheckbox(page, idx, 14, y, "Enable After Dark Phenomena", "Subtle biome-aware nocturnal sky, mist, and wildlife FX at dusk & night.", function()
+    return EnsureFXDb().afterDark ~= false
+  end, function(v)
+    EnsureFXDb().afterDark = v
+    if HL.Effects then HL.Effects:Refresh() end
+  end)
+
+  local darkToggles = {
+    { k = "shootingstar", label = "Shooting Stars" },
+    { k = "nightmist", label = "Drifting Night Mist" },
+    { k = "seaspray", label = "Coastal Bioluminescent Spray" },
+    { k = "spores", label = "Luminous Forest Spores" },
+    { k = "bats", label = "Passing Bat Silhouettes" },
+    { k = "meteor", label = "Rare Meteor Showers" },
+    { k = "lunar", label = "Lunar Shimmer" },
+  }
+  for i = 1, #darkToggles do
+    local item = darkToggles[i]
+    local colX = ((i % 2) == 1) and 14 or 252
+    CreateCheckbox(page, idx, colX, y, item.label, nil, function()
+      return EnsureFXDb().afterDarkFX[item.k] ~= false
+    end, function(v)
+      EnsureFXDb().afterDarkFX[item.k] = v
+      if HL.Effects then HL.Effects:Refresh() end
+    end)
+    if (i % 2) == 0 or i == #darkToggles then y = y - 24 end
+  end
+
+  y = CreateSectionHeader(page, y - 6, "Live Previews — Weather & State (8s)")
   local previews = {
     "rain", "snow", "sandstorm", "fog", "sunbreak",
     "lightning", "fireflies", "embers", "bubbles", "sparks",
-    "arcane", "hearth", "eating", "drinking", "clear",
+    "arcane", "hearth", "eating", "drinking", "breath",
+    "heat", "wind", "stealth", "ghost",
   }
   local bx = 14
   for i = 1, #previews do
@@ -3246,13 +3313,40 @@ local function BuildEffectsPage(page, idx)
     local b = CreateButton(page, 86, 22, label, function()
       if HL.Effects then HL.Effects:SetPreview(mode) end
     end)
-    if i == 6 or i == 11 then
+    if i > 1 and ((i - 1) % 5) == 0 then
       bx = 14
       y = y - 26
     end
     b:SetPoint("TOPLEFT", page, "TOPLEFT", bx, y)
     bx = bx + 92
   end
+
+  y = CreateSectionHeader(page, y - 34, "Live Previews — After Dark (8s)")
+  local darkPreviews = {
+    { mode = "shootingstar", label = "Star" },
+    { mode = "nightmist", label = "Night Mist" },
+    { mode = "seaspray", label = "Sea Spray" },
+    { mode = "spores", label = "Spores" },
+    { mode = "bats", label = "Bats" },
+    { mode = "meteor", label = "Meteor" },
+    { mode = "lunar", label = "Lunar" },
+    { mode = "clear", label = "Clear All" },
+  }
+  bx = 14
+  for i = 1, #darkPreviews do
+    local item = darkPreviews[i]
+    local b = CreateButton(page, 86, 22, item.label, function()
+      if HL.Effects then HL.Effects:SetPreview(item.mode) end
+    end)
+    if i > 1 and ((i - 1) % 5) == 0 then
+      bx = 14
+      y = y - 26
+    end
+    b:SetPoint("TOPLEFT", page, "TOPLEFT", bx, y)
+    bx = bx + 92
+  end
+
+  return math.abs(y) + 48
 end
 
 local CATEGORIES = {

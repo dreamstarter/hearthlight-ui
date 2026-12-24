@@ -31,6 +31,14 @@ HL.Media = {
   fxParticle = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_particle.tga",
   fxMist = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_mist.tga",
   fxFrostCorner = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_frost_corner.tga",
+  fxSnowflake = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_snowflake.tga",
+  fxRaindrop = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_raindrop.tga",
+  fxEmber = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_ember.tga",
+  fxRune = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_rune.tga",
+  fxBubble = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_bubble.tga",
+  fxPetal = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_petal.tga",
+  fxStar = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_star.tga",
+  fxBat = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_bat.tga",
 }
 
 local CHAT_PREFIX = "|cFFD4A054[Hearthlight]|r "
@@ -439,15 +447,32 @@ local DEFAULTS_DB = {
   effects = {
     enabled = true,
     intensity = 0.85,
+    weatherIntensity = 1.0,
+    afterDarkIntensity = 1.0,
+    stateIntensity = 1.0,
+    mistIntensity = 1.0,
     weatherFX = true,
     cornerFrost = true,
     mistAndFog = true,
     lightning = true,
     sunbreak = true,
     rarePhenomena = true,
+    afterDark = true,
+    mountedWind = true,
+    tempCues = true,
+    stateEdgeTints = true,
     stateFX = true,
     professionFX = true,
     combatDim = true,
+    afterDarkFX = {
+      shootingstar = true,
+      nightmist = true,
+      seaspray = true,
+      spores = true,
+      bats = true,
+      meteor = true,
+      lunar = true,
+    },
   },
   skinning = {
     enabled = false,
@@ -961,7 +986,7 @@ local function PrintHelp()
   HL.Print("  /hl raidtest - Toggle solo 10-unit Raid Frame preview")
   HL.Print("  /hl spec [save|status] - Save or inspect active specialization profile")
   HL.Print("  /hl clickcast <slot> [spellName] - Bind raid click-cast (e.g. shiftleft)")
-  HL.Print("  /hl fx <rain|snow|sandstorm|fog|sunbreak|lightning|fireflies|embers|bubbles|sparks|arcane|hearth|eating|drinking|clear> - Preview peripheral FX")
+  HL.Print("  /hl fx <rain|snow|sandstorm|fog|sunbreak|lightning|fireflies|embers|bubbles|sparks|arcane|hearth|eating|drinking|breath|heat|wind|stealth|ghost|shootingstar|nightmist|seaspray|spores|bats|meteor|lunar|clear> - Preview FX")
   HL.Print("  /hl move - Toggle Edit Mode frame mover")
   HL.Print("  /hl fade [on|off|toggle] - Toggle dynamic HUD fader")
   HL.Print("  /hl mono - Toggle Monochrome / Dark Bar mode on unit frames")

@@ -23,7 +23,7 @@ Clean-room 4-wave engineering and immersion roadmap synthesized from direct audi
 | Wave | Focus | Status |
 | :--- | :--- | :--- |
 | **Wave 1** | Engine Hygiene, Perf & Diagnostics | `Done` |
-| **Wave 2** | "After Dark" & Living Atmosphere 2.0 | `Planned` |
+| **Wave 2** | "After Dark" & Living Atmosphere 2.0 | `Done` |
 | **Wave 3** | Attention Budget Fader & Exploration Mode | `Planned` |
 | **Wave 4** | Visual Material Craft & Architecture Polish | `Planned` |
 
@@ -61,7 +61,7 @@ Eliminates per-frame GC churn, always-on idle polling, missing secret-value guar
 
 ---
 
-## Wave 2 — "After Dark" & Living Atmosphere 2.0 (`Planned`)
+## Wave 2 — "After Dark" & Living Atmosphere 2.0 (`Done`)
 
 Evolves `Effects.lua` and `Media/Textures/` from a single-channel overlay into a multi-layered living environment reacting to weather, time, biome, and player state.
 
