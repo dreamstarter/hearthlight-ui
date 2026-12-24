@@ -115,6 +115,15 @@ local function NewFrame()
     self._max = maxV
   end
 
+  function frame:SetOrientation()
+  end
+
+  function frame:SetValueStep()
+  end
+
+  function frame:SetThumbTexture()
+  end
+
   function frame:GetMinMaxValues()
     return self._min, self._max
   end

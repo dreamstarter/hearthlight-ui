@@ -196,7 +196,7 @@ local DEFAULTS_DB = {
     focusRarityBorder = true,
     focusHpTextFormat = "percent",
     focusTextSize = 10,
-    focusShowBuffs = false,
+    focusShowBuffs = true,
     focusShowDebuffs = true,
     focusMaxBuffs = 6,
     focusMaxDebuffs = 6,
@@ -1200,6 +1200,9 @@ local function HandleSlashCommand(input)
       HL.Print(string.format("PlayerFrame: shown=%s alpha=%.2f", tostring(pf:IsShown()), pf:GetAlpha() or 1))
     else
       HL.Print("PlayerFrame: |cFFFF5555missing|r (new files require full WoW client restart)")
+    end
+    if HL.UnitFrames and HL.UnitFrames.GetAuraDebugSummary then
+      HL.Print("Auras: " .. HL.UnitFrames:GetAuraDebugSummary())
     end
     local mm = _G.HearthlightMinimapAnchor
     local med = _G.HearthlightMedallion

@@ -14,6 +14,30 @@ local CreateCheckbox = UI.CreateCheckbox
 local CreateSlider = UI.CreateSlider
 local CreateToggleGroup = UI.CreateToggleGroup
 
+local PER_UNIT_AURA_KEYS = {
+  playerShowBuffs = true,
+  playerShowDebuffs = true,
+  targetShowBuffs = true,
+  targetShowDebuffs = true,
+  focusShowBuffs = true,
+  focusShowDebuffs = true,
+}
+
+local function SetUnitAuraToggle(key, value, pageIdx, refreshFn)
+  HL.db.unitFrames[key] = value
+  local reactivated = false
+  if HL.db.unitFrames.showAuras == false then
+    HL.db.unitFrames.showAuras = true
+    reactivated = true
+  end
+  if reactivated and pageIdx then
+    RefreshPage(pageIdx)
+  end
+  if refreshFn then
+    refreshFn()
+  end
+end
+
 local function BuildPlayerCastPage(page, idx)
   local y = CreateSectionHeader(page, -10, "Unit Frames & Bar Styles")
   y = CreateToggleGroup(page, idx, 14, y, "Bar Texture:", {
@@ -62,14 +86,16 @@ local function BuildPlayerCastPage(page, idx)
     { k = "smoothBars", label = "Smooth Bar Lerp" },
     { k = "trailingLoss", label = "Trailing Health Loss" },
     { k = "healPrediction", label = "Heal & Absorb Prediction" },
-    { k = "showAuras", label = "Show Buffs & Debuffs" },
+    { k = "showAuras", label = "Show Buffs & Debuffs", def = true },
     { k = "showFocus", label = "Show Focus Frame" },
   }
   for i = 1, #ufToggles do
     local item = ufToggles[i]
     local colX = ((i % 2) == 1) and 14 or 252
     CreateCheckbox(page, idx, colX, y, item.label, nil, function()
-      return HL.db.unitFrames[item.k]
+      local v = HL.db.unitFrames[item.k]
+      if v == nil and item.def ~= nil then return item.def end
+      return v
     end, function(v)
       HL.db.unitFrames[item.k] = v
       ufRefresh()
@@ -181,14 +207,12 @@ local function BuildPlayerCastPage(page, idx)
   y = CreateCheckbox(page, idx, 14, y, "Show Player Buffs", "Toggle buff icons on the player frame.", function()
     return HL.db.unitFrames.playerShowBuffs ~= false
   end, function(v)
-    HL.db.unitFrames.playerShowBuffs = v
-    ufRefresh()
+    SetUnitAuraToggle("playerShowBuffs", v, idx, ufRefresh)
   end)
   CreateCheckbox(page, idx, 252, y + 24, "Show Player Debuffs", "Toggle debuff icons on the player frame.", function()
     return HL.db.unitFrames.playerShowDebuffs ~= false
   end, function(v)
-    HL.db.unitFrames.playerShowDebuffs = v
-    ufRefresh()
+    SetUnitAuraToggle("playerShowDebuffs", v, idx, ufRefresh)
   end)
   y = CreateCheckbox(page, idx, 14, y, "Hide Long Buffs (>2m until <60s)", "Hides long maintenance buffs on Player/Target until under 60s remain.", function()
     return HL.db.unitFrames.hideLongBuffs == true
@@ -435,8 +459,12 @@ local function BuildTargetFocusPage(page, idx)
         if v == nil then return it.def end
         return v
       end, function(v)
-        HL.db[tblName][it.k] = v
-        refreshFn()
+        if tblName == "unitFrames" and PER_UNIT_AURA_KEYS[it.k] then
+          SetUnitAuraToggle(it.k, v, idx, refreshFn)
+        else
+          HL.db[tblName][it.k] = v
+          refreshFn()
+        end
       end)
       if (i % 2) == 0 or i == #items then curY = curY - 24 end
     end
@@ -562,7 +590,7 @@ local function BuildTargetFocusPage(page, idx)
     { k = "showFocus", label = "Show Focus Frame", def = true },
     { k = "focusClassColor", label = "Focus Class Color", def = true },
     { k = "focusRarityBorder", label = "Focus Rarity Border", def = true },
-    { k = "focusShowBuffs", label = "Show Focus Buffs", def = false },
+    { k = "focusShowBuffs", label = "Show Focus Buffs", def = true },
     { k = "focusShowDebuffs", label = "Show Focus Debuffs", def = true },
   }, "unitFrames", ufRefresh)
   y = CreateSlider(page, idx, 14, y, 160, "Focus Width", 120, 320, 4, function(v) return v .. "px" end,

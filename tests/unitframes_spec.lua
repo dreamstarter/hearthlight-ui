@@ -846,4 +846,153 @@ describe("UnitFrames preview", function()
     _G.UnitGetIncomingHeals = nil
     _G.UnitGetTotalAbsorbs = nil
   end)
+
+  it("displays Player, Target, and Focus auras when showAuras is nil, with secret aura fields, GetAuraSlots fallback, and hidden frames", function()
+    local secretIcon = { secret = "icon" }
+    local secretDur = { secret = "dur" }
+    local secretExp = { secret = "exp" }
+    local secretApps = { secret = "apps" }
+    local durObj = { kind = "duration" }
+    local prevSecret = _G.issecretvalue
+    _G.issecretvalue = function(v)
+      return v == secretIcon or v == secretDur or v == secretExp or v == secretApps
+    end
+    HL.IsSecret = function(v)
+      return v == secretIcon or v == secretDur or v == secretExp or v == secretApps
+    end
+    HL.SafeNumber = function(v)
+      if type(v) == "number" and not HL.IsSecret(v) then return v end
+      return nil
+    end
+    HL.Clamp = function(v, lo, hi)
+      if v < lo then return lo end
+      if v > hi then return hi end
+      return v
+    end
+    HL.Theme = {
+      GetBarTexture = function() return "Interface\\Buttons\\WHITE8x8" end,
+      GetTokens = function()
+        return {
+          style = "minimal",
+          barSheen = { 1, 1, 1, 0.2 },
+          border = { 0.4, 0.4, 0.4, 1 },
+          textPrimary = { 0.95, 0.95, 0.95, 1 },
+          textMuted = { 0.7, 0.7, 0.7, 1 },
+        }
+      end,
+      RegisterFrame = function() end,
+    }
+    HL.CreateBackdropFrame = function()
+      local f = wow.frame()
+      f.SetBackdropBorderColor = function() end
+      return f
+    end
+    -- Note: showAuras and focusShowBuffs intentionally left nil to verify default-ON behavior
+    HL.db.unitFrames = {
+      enabled = true,
+      showParty = false,
+      showFocus = true,
+    }
+    _G.CreateFrame = function(_, name)
+      local f = wow.frame()
+      if name then _G[name] = f end
+      f.SetAttribute = function() end
+      f.SetClampedToScreen = function() end
+      f.SetDrawEdge = function() end
+      f.SetHideCountdownNumbers = function() end
+      f.SetCooldownFromDurationObject = function(self, obj) self._durObj = obj end
+      local origFS = f.CreateFontString
+      f.CreateFontString = function(self, ...)
+        local fs = origFS(self, ...)
+        fs.SetShadowOffset = function() end
+        fs.SetShadowColor = function() end
+        return fs
+      end
+      return f
+    end
+    _G.UnitExists = function(u) return u == "player" or u == "target" or u == "focus" end
+    _G.UnitHealth = function() return 100 end
+    _G.UnitHealthMax = function() return 100 end
+    _G.UnitPower = function() return 50 end
+    _G.UnitPowerMax = function() return 100 end
+    _G.UnitPowerType = function() return 0 end
+
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(unit, idx, filter)
+        if idx ~= 1 then return nil end
+        if unit == "player" and filter == "HELPFUL" then
+          return { auraInstanceID = 11, icon = secretIcon, duration = secretDur, expirationTime = secretExp, applications = secretApps }
+        elseif unit == "target" and filter == "HARMFUL" then
+          return { auraInstanceID = 22, icon = 135806, duration = 0, expirationTime = 0, applications = 1 }
+        elseif unit == "focus" and filter == "HELPFUL" then
+          return { auraInstanceID = 33, icon = 136096, duration = 0, expirationTime = 0, applications = 1 }
+        end
+        return nil
+      end,
+      GetAuraDuration = function(_, id)
+        if id == 11 then return durObj end
+        return nil
+      end,
+      GetAuraApplicationDisplayCount = function(_, id)
+        if id == 11 then return "3" end
+        return nil
+      end,
+    }
+
+    UnitFrames:OnEnable()
+    local pf = UnitFrames:GetUnitFrame("player")
+    local tf = UnitFrames:GetUnitFrame("target")
+    local ff = UnitFrames:GetUnitFrame("focus")
+
+    -- target/focus are NOT shown yet (simulating before RegisterUnitWatch fires), yet auras still populate
+    tf:Hide()
+    ff:Hide()
+    UnitFrames:RefreshUnit("player")
+    UnitFrames:RefreshUnit("target")
+    UnitFrames:RefreshUnit("focus")
+
+    assert.is_true(pf.buffPool[1]:IsShown())
+    assert.are.equal(secretIcon, pf.buffPool[1].icon:GetTexture())
+    assert.are.equal("3", pf.buffPool[1].count:GetText())
+    assert.is_true(pf.buffPool[1].cooldown:IsShown())
+    assert.are.equal(durObj, pf.buffPool[1].cooldown._durObj)
+    assert.is_true(tf.debuffPool[1]:IsShown())
+    assert.is_true(ff.buffPool[1]:IsShown())
+
+    local summary = UnitFrames:GetAuraDebugSummary()
+    assert.is_true(string.find(summary, "show=true", 1, true) ~= nil)
+    assert.is_true(string.find(summary, "api=GetAuraDataByIndex", 1, true) ~= nil)
+    assert.is_true(string.find(summary, "P(b=1,d=0)", 1, true) ~= nil)
+    assert.is_true(string.find(summary, "T(b=0,d=1)", 1, true) ~= nil)
+    assert.is_true(string.find(summary, "F(b=1,d=0)", 1, true) ~= nil)
+
+    -- Fallback to GetAuraSlots + GetAuraDataBySlot when GetAuraDataByIndex is missing
+    _G.C_UnitAuras = {
+      GetAuraSlots = function(unit, filter)
+        if unit == "target" and filter == "HELPFUL" then
+          return nil, 77
+        end
+        return nil
+      end,
+      GetAuraDataBySlot = function(unit, slot)
+        if unit == "target" and slot == 77 then
+          return { auraInstanceID = 77, icon = 134400, duration = 0, expirationTime = 0, applications = 1 }
+        end
+        return nil
+      end,
+    }
+    UnitFrames:RefreshUnit("target")
+    assert.is_true(tf.buffPool[1]:IsShown())
+    assert.are.equal(134400, tf.buffPool[1].icon:GetTexture())
+    assert.is_false(tf.debuffPool[1]:IsShown())
+
+    _G.issecretvalue = prevSecret
+    _G.C_UnitAuras = nil
+    _G.UnitExists = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+    _G.UnitPower = nil
+    _G.UnitPowerMax = nil
+    _G.UnitPowerType = nil
+  end)
 end)

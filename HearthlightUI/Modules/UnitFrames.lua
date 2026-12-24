@@ -370,10 +370,19 @@ local function CreateAuraIcon(parent, size)
       return
     end
     _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    if self.auraInstanceID and _G.GameTooltip.SetUnitAuraByAuraInstanceID then
-      _G.GameTooltip:SetUnitAuraByAuraInstanceID(self.unit, self.auraInstanceID)
-    elseif self.spellId and _G.GameTooltip.SetSpellByID then
-      _G.GameTooltip:SetSpellByID(self.spellId)
+    local shown = false
+    if self.auraInstanceID ~= nil and _G.GameTooltip.SetUnitAuraByAuraInstanceID then
+      shown = pcall(_G.GameTooltip.SetUnitAuraByAuraInstanceID, _G.GameTooltip, self.unit, self.auraInstanceID)
+    end
+    if not shown and self.auraIndex and self.auraFilter then
+      if self.auraFilter == "HELPFUL" and _G.GameTooltip.SetUnitBuff then
+        shown = pcall(_G.GameTooltip.SetUnitBuff, _G.GameTooltip, self.unit, self.auraIndex)
+      elseif self.auraFilter == "HARMFUL" and _G.GameTooltip.SetUnitDebuff then
+        shown = pcall(_G.GameTooltip.SetUnitDebuff, _G.GameTooltip, self.unit, self.auraIndex)
+      end
+    end
+    if not shown and self.spellId ~= nil and _G.GameTooltip.SetSpellByID then
+      pcall(_G.GameTooltip.SetSpellByID, _G.GameTooltip, self.spellId)
     end
     _G.GameTooltip:Show()
   end)
@@ -388,15 +397,84 @@ local function CreateAuraIcon(parent, size)
   return btn
 end
 
+local function DetectAuraAPI()
+  local cua = rawget(_G, "C_UnitAuras")
+  if type(cua) == "table" then
+    if type(cua.GetAuraDataByIndex) == "function" then
+      return "GetAuraDataByIndex"
+    end
+    if type(cua.GetAuraSlots) == "function" and type(cua.GetAuraDataBySlot) == "function" then
+      return "GetAuraSlots"
+    end
+  end
+  if type(rawget(_G, "UnitAura")) == "function" then
+    return "UnitAura"
+  end
+  return "none"
+end
+
+local function CollectUnitAuras(unit, filter)
+  local results = {}
+  local cua = rawget(_G, "C_UnitAuras")
+  if type(cua) == "table" and type(cua.GetAuraDataByIndex) == "function" then
+    for idx = 1, 40 do
+      local ok, aura = pcall(cua.GetAuraDataByIndex, unit, idx, filter)
+      if not ok or aura == nil or type(aura) ~= "table" then
+        break
+      end
+      results[#results + 1] = { data = aura, index = idx }
+    end
+  end
+
+  if #results == 0 and type(cua) == "table"
+    and type(cua.GetAuraSlots) == "function"
+    and type(cua.GetAuraDataBySlot) == "function" then
+    local packed = { pcall(cua.GetAuraSlots, unit, filter) }
+    if packed[1] then
+      for i = 3, #packed do
+        local slot = packed[i]
+        if slot ~= nil then
+          local okS, aura = pcall(cua.GetAuraDataBySlot, unit, slot)
+          if okS and aura ~= nil and type(aura) == "table" then
+            results[#results + 1] = { data = aura, index = #results + 1 }
+          end
+        end
+      end
+    end
+  end
+
+  if #results == 0 and type(cua) ~= "table" and type(rawget(_G, "UnitAura")) == "function" then
+    local unitAura = rawget(_G, "UnitAura")
+    for idx = 1, 40 do
+      local ok, name, icon, count, debuffType, duration, expirationTime, _, _, _, spellId = pcall(unitAura, unit, idx, filter)
+      if not ok or name == nil then
+        break
+      end
+      results[#results + 1] = {
+        data = {
+          name = name,
+          icon = icon,
+          applications = count,
+          dispelName = debuffType,
+          duration = duration,
+          expirationTime = expirationTime,
+          spellId = spellId,
+        },
+        index = idx,
+      }
+    end
+  end
+
+  return results
+end
+
 local function UpdateAuraPool(frame, pool, filter, maxCount)
   if not pool then
     return
   end
   local unit = frame.unit
-  local showAuras = HL.db and HL.db.unitFrames and HL.db.unitFrames.showAuras
-  local getAura = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-
-  if not showAuras or not getAura or not UnitExists(unit) then
+  local showAuras = not (HL.db and HL.db.unitFrames and HL.db.unitFrames.showAuras == false)
+  if not showAuras or maxCount <= 0 or SafeBool(UnitExists, unit) ~= true then
     for i = 1, #pool do
       pool[i]:Hide()
     end
@@ -418,15 +496,16 @@ local function UpdateAuraPool(frame, pool, filter, maxCount)
     end
   end
 
+  local cua = rawget(_G, "C_UnitAuras")
+  local auras = CollectUnitAuras(unit, filter)
   local shownCount = 0
-  local idx = 1
   local nextRevealDelay = nil
-  while shownCount < maxCount and idx <= 40 do
-    local aura = getAura(unit, idx, filter)
-    if HL.IsSecret(aura) or not aura then
+  for aIdx = 1, #auras do
+    if shownCount >= maxCount then
       break
     end
-    idx = idx + 1
+    local entry = auras[aIdx]
+    local aura = entry.data
     local dur = HL.SafeNumber(aura.duration)
     local expTime = HL.SafeNumber(aura.expirationTime)
     local rem = (expTime and expTime > 0) and (expTime - now) or nil
@@ -444,24 +523,60 @@ local function UpdateAuraPool(frame, pool, filter, maxCount)
         btn.unit = unit
         btn.auraInstanceID = aura.auraInstanceID
         btn.spellId = aura.spellId
-        btn.icon:SetTexture(aura.icon)
+        btn.auraFilter = filter
+        btn.auraIndex = entry.index
 
-        local apps = HL.SafeNumber(aura.applications)
+        local iconVal = aura.icon
+        if iconVal ~= nil and btn.icon and btn.icon.SetTexture then
+          pcall(btn.icon.SetTexture, btn.icon, iconVal)
+        end
+
+        local appsRaw = aura.applications
+        local apps = HL.SafeNumber(appsRaw)
         if apps and apps > 1 then
-          btn.count:SetText(apps)
+          btn.count:SetText(tostring(apps))
           btn.count:Show()
+        elseif appsRaw ~= nil and HL.IsSecret(appsRaw)
+          and type(cua) == "table" and type(cua.GetAuraApplicationDisplayCount) == "function"
+          and aura.auraInstanceID ~= nil then
+          local okA, disp = pcall(cua.GetAuraApplicationDisplayCount, unit, aura.auraInstanceID, 2)
+          if okA and disp ~= nil then
+            pcall(btn.count.SetText, btn.count, disp)
+            btn.count:Show()
+          else
+            btn.count:Hide()
+          end
         else
           btn.count:Hide()
         end
 
-        if _G.CooldownFrame_Set and dur and dur > 0 and expTime then
-          _G.CooldownFrame_Set(btn.cooldown, expTime - dur, dur, true)
+        local cdShown = false
+        if dur and dur > 0 and expTime then
+          if _G.CooldownFrame_Set then
+            pcall(_G.CooldownFrame_Set, btn.cooldown, expTime - dur, dur, true)
+            cdShown = true
+          elseif btn.cooldown and btn.cooldown.SetCooldown then
+            pcall(btn.cooldown.SetCooldown, btn.cooldown, expTime - dur, dur)
+            cdShown = true
+          end
+        elseif aura.auraInstanceID ~= nil and type(cua) == "table"
+          and type(cua.GetAuraDuration) == "function"
+          and btn.cooldown and type(btn.cooldown.SetCooldownFromDurationObject) == "function" then
+          local okD, durObj = pcall(cua.GetAuraDuration, unit, aura.auraInstanceID)
+          if okD and durObj ~= nil then
+            pcall(btn.cooldown.SetCooldownFromDurationObject, btn.cooldown, durObj)
+            cdShown = true
+          end
+        end
+        if cdShown then
+          btn.cooldown:Show()
         else
           btn.cooldown:Hide()
         end
 
         if filter == "HARMFUL" then
-          local dc = (not HL.IsSecret(aura.dispelName) and aura.dispelName) and _G.DebuffTypeColor and _G.DebuffTypeColor[aura.dispelName]
+          local dispelName = aura.dispelName
+          local dc = (not HL.IsSecret(dispelName) and dispelName ~= nil) and _G.DebuffTypeColor and _G.DebuffTypeColor[dispelName]
           if dc then
             btn.border:SetVertexColor(dc.r, dc.g, dc.b, 1)
           else
@@ -509,7 +624,7 @@ local function ApplyPreviewAuras(frame)
     if cfg.targetShowBuffs == false then showBuff = false end
     if cfg.targetShowDebuffs == false then showDebuff = false end
   elseif frame.unit == "focus" then
-    if cfg.focusShowBuffs ~= true then showBuff = false end
+    if cfg.focusShowBuffs == false then showBuff = false end
     if cfg.focusShowDebuffs == false then showDebuff = false end
   end
   local pools = { frame.buffPool, frame.debuffPool }
@@ -575,7 +690,7 @@ local function ApplyFontSize(fs, size)
 end
 
 local function UpdateUnitAuras(frame)
-  if not frame or not frame:IsShown() then
+  if not frame then
     return
   end
   local cfg = HL.db and HL.db.unitFrames or {}
@@ -589,7 +704,7 @@ local function UpdateUnitAuras(frame)
     elseif frame.unit == "target" then
       maxB = (cfg.targetShowBuffs == false) and 0 or (tonumber(cfg.targetMaxBuffs) or maxB)
     elseif frame.unit == "focus" then
-      maxB = (cfg.focusShowBuffs ~= true) and 0 or (tonumber(cfg.focusMaxBuffs) or maxB)
+      maxB = (cfg.focusShowBuffs == false) and 0 or (tonumber(cfg.focusMaxBuffs) or maxB)
     end
     UpdateAuraPool(frame, frame.buffPool, "HELPFUL", maxB)
   end
@@ -2644,6 +2759,34 @@ function UnitFrames:OnEnable()
   ApplyPetLayout()
   lastPlayerMana = HL.SafeNumber(UnitPower and UnitPower("player"))
   UpdateUnitFrame(player)
+end
+
+function UnitFrames:GetAuraDebugSummary()
+  local showAuras = not (HL.db and HL.db.unitFrames and HL.db.unitFrames.showAuras == false)
+  local function CountShown(pool)
+    if not pool then return 0 end
+    local n = 0
+    for i = 1, #pool do
+      if pool[i] and pool[i]:IsShown() then
+        n = n + 1
+      end
+    end
+    return n
+  end
+  local pf = unitFrames.player
+  local tf = unitFrames.target
+  local ff = unitFrames.focus
+  return string.format(
+    "show=%s api=%s P(b=%d,d=%d) T(b=%d,d=%d) F(b=%d,d=%d)",
+    tostring(showAuras),
+    DetectAuraAPI(),
+    CountShown(pf and pf.buffPool),
+    CountShown(pf and pf.debuffPool),
+    CountShown(tf and tf.buffPool),
+    CountShown(tf and tf.debuffPool),
+    CountShown(ff and ff.buffPool),
+    CountShown(ff and ff.debuffPool)
+  )
 end
 
 function UnitFrames:GetFSRState()
