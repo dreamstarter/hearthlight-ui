@@ -97,4 +97,54 @@ describe("Events", function()
     dispatch(eventFrame, "PLAYER_REGEN_ENABLED")
     assert.are.equal(1, HL.flushed)
   end)
+
+  it("exposes HasThrottle/GetThrottleCount and safely handles self-unregistering callbacks", function()
+    local calls = { a = 0, b = 0 }
+    assert.are.equal(0, Events:GetThrottleCount())
+    assert.is_false(Events:HasThrottle("a"))
+
+    Events:RegisterThrottle("a", 0.1, function()
+      calls.a = calls.a + 1
+      Events:UnregisterThrottle("a")
+    end)
+    Events:RegisterThrottle("b", 0.1, function()
+      calls.b = calls.b + 1
+    end)
+    assert.are.equal(2, Events:GetThrottleCount())
+    assert.is_true(Events:HasThrottle("a"))
+
+    local onUpdate = eventFrame:GetScript("OnUpdate")
+    onUpdate(eventFrame, 0.2)
+    assert.are.equal(1, calls.a)
+    assert.are.equal(1, calls.b)
+    assert.is_false(Events:HasThrottle("a"))
+    assert.are.equal(1, Events:GetThrottleCount())
+
+    Events:UnregisterThrottle("b")
+    assert.are.equal(0, Events:GetThrottleCount())
+    assert.is_nil(eventFrame:GetScript("OnUpdate"))
+  end)
+
+  it("records throttle profiling stats when profiling is enabled", function()
+    local now = 0
+    _G.debugprofilestop = function()
+      now = now + 2.5
+      return now
+    end
+
+    Events:SetProfiling(true)
+    Events:RegisterThrottle("prof", 0.1, function() end)
+    local onUpdate = eventFrame:GetScript("OnUpdate")
+    onUpdate(eventFrame, 0.2)
+
+    local stats = Events:GetProfilingStats()
+    assert.is_not_nil(stats.prof)
+    assert.are.equal(1, stats.prof.calls)
+    assert.are.equal(2.5, stats.prof.totalMs)
+    assert.are.equal(2.5, stats.prof.maxMs)
+
+    Events:SetProfiling(false)
+    Events:UnregisterThrottle("prof")
+    _G.debugprofilestop = nil
+  end)
 end)

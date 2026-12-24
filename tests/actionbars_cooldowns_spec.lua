@@ -300,6 +300,8 @@ describe("ActionBars and Cooldowns preview", function()
     local inRange = true
     local usable = true
     local oom = false
+    local prevUnitExists = _G.UnitExists
+    _G.UnitExists = function(u) return u == "target" end
     _G.IsActionInRange = function() return inRange end
     _G.IsUsableAction = function() return usable, oom end
     HL.IsSecret = function(v) return v == "__SECRET__" end
@@ -361,6 +363,7 @@ describe("ActionBars and Cooldowns preview", function()
 
     -- Zero custom fields added to Blizzard button
     assert.are.equal(baseKeys, countKeys(btn))
+    _G.UnitExists = prevUnitExists
   end)
 
   it("applies square, rounded, circle, and hex button shapes cleanly without mutating Blizzard button", function()
@@ -724,5 +727,97 @@ describe("ActionBars and Cooldowns preview", function()
     _G.MicroMenuContainer = nil
     _G.BagsBar = nil
     _G.hooksecurefunc = nil
+  end)
+
+  it("gates HL_ActionBarTint on active target and skips invisible, empty, and pet/stance buttons", function()
+    local handlers = {}
+    local tintActive = false
+    local hasTarget = false
+    local rangeCalls = 0
+    local usableCalls = 0
+
+    local hiddenBtn = wow.frame()
+    hiddenBtn.action = 1
+    hiddenBtn.icon = wow.frame()
+    function hiddenBtn:IsVisible() return false end
+
+    local emptyBtn = wow.frame()
+    emptyBtn.action = 2
+    emptyBtn.icon = wow.frame()
+    function emptyBtn:IsVisible() return true end
+
+    local activeBtn = wow.frame()
+    activeBtn.action = 3
+    activeBtn.icon = wow.frame()
+    function activeBtn:IsVisible() return true end
+
+    local petBtn = wow.frame()
+    petBtn.action = 4
+    petBtn.icon = wow.frame()
+    function petBtn:IsVisible() return true end
+
+    _G.ActionButton1 = hiddenBtn
+    _G.ActionButton2 = emptyBtn
+    _G.ActionButton3 = activeBtn
+    _G.PetActionButton1 = petBtn
+    _G.UnitExists = function(u) return u == "target" and hasTarget end
+    _G.HasAction = function(slot) return slot == 3 or slot == 4 end
+    _G.IsActionInRange = function()
+      rangeCalls = rangeCalls + 1
+      return true
+    end
+    _G.IsUsableAction = function()
+      usableCalls = usableCalls + 1
+      return true, false
+    end
+
+    HL.Events = {
+      Register = function(_, ev, _, fn)
+        handlers[ev] = fn
+      end,
+      RegisterThrottle = function(_, key)
+        if key == "HL_ActionBarTint" then tintActive = true end
+      end,
+      UnregisterThrottle = function(_, key)
+        if key == "HL_ActionBarTint" then tintActive = false end
+      end,
+    }
+    HL.db.actionBars.enabled = true
+    HL.db.actionBars.rangeManaTint = true
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ab = HL.ActionBars
+    ab:OnInitialize()
+    ab:RefreshStyles()
+
+    -- No target: throttle stays off, range check skipped, only active slot calls IsUsableAction
+    assert.is_false(tintActive)
+    assert.are.equal(0, rangeCalls)
+    assert.are.equal(1, usableCalls)
+
+    -- Acquire target: throttle turns on, range check runs only for active visible populated action button
+    hasTarget = true
+    rangeCalls = 0
+    usableCalls = 0
+    handlers.PLAYER_TARGET_CHANGED()
+    assert.is_true(tintActive)
+    assert.are.equal(1, rangeCalls)
+    assert.are.equal(1, usableCalls)
+
+    -- Clear target: throttle turns off cleanly
+    hasTarget = false
+    handlers.PLAYER_TARGET_CHANGED()
+    assert.is_false(tintActive)
+
+    -- Cleanup globals
+    _G.ActionButton1 = nil
+    _G.ActionButton2 = nil
+    _G.ActionButton3 = nil
+    _G.PetActionButton1 = nil
+    _G.UnitExists = nil
+    _G.HasAction = nil
+    _G.IsActionInRange = nil
+    _G.IsUsableAction = nil
   end)
 end)

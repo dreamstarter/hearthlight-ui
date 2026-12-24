@@ -237,31 +237,53 @@ local function GetPresetPosition(id, presetName)
   return { point = "CENTER", relativePoint = "CENTER", x = 0, y = 0 }
 end
 
+local function SafeGeo(obj, method)
+  if not obj or type(obj[method]) ~= "function" then
+    return nil
+  end
+  local ok, a, b = pcall(obj[method], obj)
+  if not ok then
+    return nil
+  end
+  if HL.SafeNumber then
+    return HL.SafeNumber(a), HL.SafeNumber(b)
+  end
+  if HL.IsSecret and (HL.IsSecret(a) or HL.IsSecret(b)) then
+    return nil
+  end
+  return (type(a) == "number") and a or nil, (type(b) == "number") and b or nil
+end
+
 local function ComputeQuadrantAnchor(overlay, snap)
   local uiParent = _G.UIParent
   local scale = GetFrameScale(overlay)
-  local parentW, parentH = uiParent:GetWidth(), uiParent:GetHeight()
+  local parentW = SafeGeo(uiParent, "GetWidth")
+  local parentH = SafeGeo(uiParent, "GetHeight")
   if not parentW or not parentH or parentW == 0 or parentH == 0 then
     return "CENTER", "CENTER", 0, 0
   end
   local screenW, screenH = parentW / scale, parentH / scale
-  local cx, cy = overlay:GetCenter()
+  local cx, cy = SafeGeo(overlay, "GetCenter")
   if not cx or not cy or screenW == 0 or screenH == 0 then
     return "CENTER", "CENTER", 0, 0
   end
 
-  local left, right = overlay:GetLeft(), overlay:GetRight()
-  local top, bottom = overlay:GetTop(), overlay:GetBottom()
+  local left = SafeGeo(overlay, "GetLeft")
+  local right = SafeGeo(overlay, "GetRight")
+  local top = SafeGeo(overlay, "GetTop")
+  local bottom = SafeGeo(overlay, "GetBottom")
+  local ovW = SafeGeo(overlay, "GetWidth") or 0
+  local ovH = SafeGeo(overlay, "GetHeight") or 0
   local rx = cx / screenW
   local ry = cy / screenH
 
   local hZone, xOffset
   if rx < 0.36 then
     hZone = "LEFT"
-    xOffset = left or (cx - overlay:GetWidth() * 0.5)
+    xOffset = left or (cx - ovW * 0.5)
   elseif rx > 0.64 then
     hZone = "RIGHT"
-    xOffset = (right or (cx + overlay:GetWidth() * 0.5)) - screenW
+    xOffset = (right or (cx + ovW * 0.5)) - screenW
   else
     hZone = "CENTER"
     xOffset = cx - screenW * 0.5
@@ -270,10 +292,10 @@ local function ComputeQuadrantAnchor(overlay, snap)
   local vZone, yOffset
   if ry > 0.64 then
     vZone = "TOP"
-    yOffset = (top or (cy + overlay:GetHeight() * 0.5)) - screenH
+    yOffset = (top or (cy + ovH * 0.5)) - screenH
   elseif ry < 0.36 then
     vZone = "BOTTOM"
-    yOffset = bottom or (cy - overlay:GetHeight() * 0.5)
+    yOffset = bottom or (cy - ovH * 0.5)
   else
     vZone = "CENTER"
     yOffset = cy - screenH * 0.5

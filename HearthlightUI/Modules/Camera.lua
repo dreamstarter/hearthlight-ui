@@ -26,8 +26,6 @@ local currentShoulder = nil
 local targetShoulder = 0
 local dialogueOpen = false
 local inCombat = false
-local lastIndoors = false
-local lastMounted = false
 local cameraEventsHooked = false
 local popupHookInstalled = false
 local warningUnregistered = false
@@ -117,22 +115,36 @@ function Camera:ApplyMaxZoom()
   WriteCVar(CVAR_MAX_ZOOM, string.format("%.1f", factor))
 end
 
+local function SafeBool(fn, ...)
+  if HL.SafeBool then
+    return HL.SafeBool(fn, ...)
+  end
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, res = pcall(fn, ...)
+  if not ok or (HL.IsSecret and HL.IsSecret(res)) or res == nil then
+    return nil
+  end
+  return res and true or false
+end
+
 local function ComputeTargetShoulder()
   local cfg = HL.db and HL.db.camera
   if not cfg then
     return 0
   end
-  local indoors = (_G.IsIndoors and _G.IsIndoors()) and true or false
-  local mounted = (_G.IsMounted and _G.IsMounted()) and true or false
-  local combat = inCombat or ((_G.InCombatLockdown and _G.InCombatLockdown()) and true or false)
+  local indoors = SafeBool(rawget(_G, "IsIndoors")) == true
+  local mounted = SafeBool(rawget(_G, "IsMounted")) == true
+  local combat = inCombat or (SafeBool(rawget(_G, "InCombatLockdown")) == true)
 
   local sign = (cfg.shoulderSide == "left") and -1 or 1
   if indoors then
     return (cfg.indoorsShoulder or 0.0) * sign
-  elseif dialogueOpen then
-    return (cfg.overShoulder or 0.85) * 1.1 * sign
   elseif combat then
     return (cfg.combatShoulder or 1.15) * sign
+  elseif dialogueOpen then
+    return (cfg.overShoulder or 0.85) * 1.1 * sign
   elseif mounted then
     return (cfg.mountedShoulder or 0.45) * sign
   end
@@ -201,23 +213,12 @@ local function UpdateTargetShoulder(immediate)
   end
 end
 
-local function PollCameraEnvironment()
-  local cfg = HL.db and HL.db.camera
-  if not cfg or not cfg.enabled then
-    return
-  end
-  local indoors = (_G.IsIndoors and _G.IsIndoors()) and true or false
-  local mounted = (_G.IsMounted and _G.IsMounted()) and true or false
-  if indoors ~= lastIndoors or mounted ~= lastMounted then
-    lastIndoors = indoors
-    lastMounted = mounted
-    UpdateTargetShoulder(false)
-  end
-end
-
 local function OnCameraEvent(event)
   if event == "PLAYER_REGEN_DISABLED" then
     inCombat = true
+    if HL.Fader and HL.Fader.SetDialogueFade then
+      HL.Fader:SetDialogueFade(false)
+    end
   elseif event == "PLAYER_REGEN_ENABLED" then
     inCombat = false
   elseif event == "GOSSIP_SHOW" or event == "QUEST_DETAIL" or event == "QUEST_PROGRESS" or event == "QUEST_COMPLETE" or event == "MERCHANT_SHOW" then
@@ -238,11 +239,17 @@ local function ActivateCameraHooks()
     HL.Events:Register("PLAYER_REGEN_ENABLED", "HL_Camera", OnCameraEvent)
     HL.Events:Register("PLAYER_MOUNT_DISPLAY_CHANGED", "HL_Camera", OnCameraEvent)
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Camera", OnCameraEvent)
+    HL.Events:Register("ZONE_CHANGED_INDOORS", "HL_Camera", OnCameraEvent)
+    HL.Events:Register("ZONE_CHANGED", "HL_Camera", OnCameraEvent)
+    HL.Events:Register("ZONE_CHANGED_NEW_AREA", "HL_Camera", OnCameraEvent)
+    HL.Events:Register("UPDATE_SHAPESHIFT_FORM", "HL_Camera", OnCameraEvent)
     for i = 1, #DIALOGUE_EVENTS do
       HL.Events:Register(DIALOGUE_EVENTS[i], "HL_Camera", OnCameraEvent)
     end
   end
-  HL.Events:RegisterThrottle("HL_CameraPoll", 0.5, PollCameraEnvironment)
+  if HL.Events.UnregisterThrottle then
+    HL.Events:UnregisterThrottle("HL_CameraPoll")
+  end
 end
 
 local function DeactivateCameraHooks()
@@ -251,13 +258,19 @@ local function DeactivateCameraHooks()
     lerping = false
   end
   if HL.Events then
-    HL.Events:UnregisterThrottle("HL_CameraPoll")
+    if HL.Events.UnregisterThrottle then
+      HL.Events:UnregisterThrottle("HL_CameraPoll")
+    end
     if cameraEventsHooked then
       cameraEventsHooked = false
       HL.Events:Unregister("PLAYER_REGEN_DISABLED", "HL_Camera")
       HL.Events:Unregister("PLAYER_REGEN_ENABLED", "HL_Camera")
       HL.Events:Unregister("PLAYER_MOUNT_DISPLAY_CHANGED", "HL_Camera")
       HL.Events:Unregister("PLAYER_ENTERING_WORLD", "HL_Camera")
+      HL.Events:Unregister("ZONE_CHANGED_INDOORS", "HL_Camera")
+      HL.Events:Unregister("ZONE_CHANGED", "HL_Camera")
+      HL.Events:Unregister("ZONE_CHANGED_NEW_AREA", "HL_Camera")
+      HL.Events:Unregister("UPDATE_SHAPESHIFT_FORM", "HL_Camera")
       for i = 1, #DIALOGUE_EVENTS do
         HL.Events:Unregister(DIALOGUE_EVENTS[i], "HL_Camera")
       end
@@ -337,23 +350,26 @@ local function InstallWarningHook()
     return
   end
   popupHookInstalled = true
-  if _G.hooksecurefunc and type(_G.StaticPopup_Show) == "function" then
-    _G.hooksecurefunc("StaticPopup_Show", function(which)
-      if which ~= "EXPERIMENTAL_CVAR_WARNING" then
-        return
-      end
-      local cfg = HL.db and HL.db.camera
-      if cfg and cfg.enabled then
-        if cfg.warningAcknowledged then
-          local hidePopup = rawget(_G, "StaticPopup_Hide")
-          if type(hidePopup) == "function" then
-            pcall(hidePopup, "EXPERIMENTAL_CVAR_WARNING")
-          end
-        else
-          BindExperimentalPopupButtons()
+  local function OnStaticPopupShow(which)
+    if which ~= "EXPERIMENTAL_CVAR_WARNING" then
+      return
+    end
+    local cfg = HL.db and HL.db.camera
+    if cfg and cfg.enabled then
+      if cfg.warningAcknowledged then
+        local hidePopup = rawget(_G, "StaticPopup_Hide")
+        if type(hidePopup) == "function" then
+          pcall(hidePopup, "EXPERIMENTAL_CVAR_WARNING")
         end
+      else
+        BindExperimentalPopupButtons()
       end
-    end)
+    end
+  end
+  if HL.HookSecure then
+    HL.HookSecure("StaticPopup_Show", "Camera_ExperimentalCVarPopup", OnStaticPopupShow)
+  elseif _G.hooksecurefunc and type(_G.StaticPopup_Show) == "function" then
+    _G.hooksecurefunc("StaticPopup_Show", OnStaticPopupShow)
   end
   if HL.Events and HL.Events.Register then
     HL.Events:Register("EXPERIMENTAL_CVAR_WARNING", "HL_CamWarn", function()
@@ -405,9 +421,7 @@ function Camera:SetEnabled(enabled, silent)
     WriteCVar(CVAR_HEAD_MOVE, cfg.headMovement and "1" or "0")
     WriteCVar(CVAR_TARGET_FOCUS, cfg.targetFocus and "1" or "0")
     self:ApplyMaxZoom()
-    lastIndoors = (_G.IsIndoors and _G.IsIndoors()) and true or false
-    lastMounted = (_G.IsMounted and _G.IsMounted()) and true or false
-    inCombat = (_G.InCombatLockdown and _G.InCombatLockdown()) and true or false
+    inCombat = SafeBool(rawget(_G, "InCombatLockdown")) == true
     currentShoulder = tonumber(ReadCVar(CVAR_SHOULDER)) or 0
     ActivateCameraHooks()
     SyncWarningSuppression()

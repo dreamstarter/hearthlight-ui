@@ -18,5 +18,6 @@
 ## Index
 - Architecture & roadmap: [HEARTHLIGHT_BLUEPRINT.MD](docs/project/HEARTHLIGHT_BLUEPRINT.MD)
 - Phased implementation plan: [DEVELOPMENT_PLAN.md](docs/project/DEVELOPMENT_PLAN.md)
+- Next-gen immersion & engine roadmap: [IMMERSION_ENGINE_ROADMAP.md](docs/project/IMMERSION_ENGINE_ROADMAP.md)
 - Git, CI/CD & CurseForge workflow: [WORKFLOW.md](docs/project/WORKFLOW.md)
 - Project plugin, agents & skills: `.agents/plugins/hearthlight-dev/`

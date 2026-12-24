@@ -542,6 +542,11 @@ local modules = {}
 local moduleOrder = {}
 local combatQueue = {}
 local combatQueueOrder = {}
+local hookRegistry = {}
+local hookOrder = {}
+local hookDisabled = {}
+local hookStats = {}
+local perfActive = false
 local initialized = false
 local loggedIn = false
 HL.bootErrors = {}
@@ -653,6 +658,243 @@ function HL:FlushCombatQueue()
   end
 end
 
+local function RecordHookStat(key, elapsedMs)
+  local stat = hookStats[key]
+  if not stat then
+    stat = { calls = 0, totalMs = 0, maxMs = 0 }
+    hookStats[key] = stat
+  end
+  stat.calls = stat.calls + 1
+  stat.totalMs = stat.totalMs + elapsedMs
+  if elapsedMs > stat.maxMs then
+    stat.maxMs = elapsedMs
+  end
+end
+
+function HL.HookSecure(targetOrName, methodOrKey, keyOrFn, maybeFn)
+  local target, method, key, fn
+  local isGlobal = false
+  if type(targetOrName) == "string" and type(keyOrFn) == "function" and maybeFn == nil then
+    isGlobal = true
+    target = nil
+    method = targetOrName
+    key = methodOrKey
+    fn = keyOrFn
+  else
+    if targetOrName == nil then
+      return false, "missing_target"
+    end
+    target = targetOrName
+    method = methodOrKey
+    key = keyOrFn
+    fn = maybeFn
+  end
+
+  if type(key) ~= "string" or key == "" or type(fn) ~= "function" or type(method) ~= "string" or method == "" then
+    return false, "invalid"
+  end
+  if hookRegistry[key] then
+    return false, "duplicate"
+  end
+  local hsf = rawget(_G, "hooksecurefunc")
+  if type(hsf) ~= "function" then
+    return false, "unavailable"
+  end
+
+  local wrapped = function(...)
+    if hookDisabled[key] then
+      return
+    end
+    if perfActive then
+      local profileStop = rawget(_G, "debugprofilestop")
+      if type(profileStop) == "function" then
+        local okStart, t0 = pcall(profileStop)
+        local okCall, callErr = pcall(fn, ...)
+        if okStart and type(t0) == "number" then
+          local okEnd, t1 = pcall(profileStop)
+          if okEnd and type(t1) == "number" and t1 >= t0 then
+            RecordHookStat(key, t1 - t0)
+          end
+        end
+        if not okCall then
+          error(callErr, 0)
+        end
+        return
+      end
+    end
+    fn(...)
+  end
+
+  local ok
+  if not isGlobal then
+    if type(target) ~= "table" or type(target[method]) ~= "function" then
+      return false, "missing_method"
+    end
+    ok = pcall(hsf, target, method, wrapped)
+  else
+    ok = pcall(hsf, method, wrapped)
+  end
+  if not ok then
+    return false, "hook_failed"
+  end
+
+  hookRegistry[key] = {
+    method = method,
+    isGlobal = isGlobal,
+  }
+  hookOrder[#hookOrder + 1] = key
+  return true
+end
+
+function HL:SetHookDisabled(key, disabled)
+  if type(key) ~= "string" or key == "" then
+    return false
+  end
+  hookDisabled[key] = disabled and true or nil
+  return true
+end
+
+function HL:GetHookCount()
+  return #hookOrder
+end
+
+function HL:GetHookStats()
+  return hookStats
+end
+
+local function CollectTopStats(statsTable, limit)
+  local rows = {}
+  for key, stat in pairs(statsTable) do
+    rows[#rows + 1] = {
+      key = key,
+      calls = stat.calls or 0,
+      totalMs = stat.totalMs or 0,
+      maxMs = stat.maxMs or 0,
+    }
+  end
+  table.sort(rows, function(a, b)
+    return a.totalMs > b.totalMs
+  end)
+  local out = {}
+  local count = math.min(#rows, limit or 5)
+  for i = 1, count do
+    out[i] = rows[i]
+  end
+  return out
+end
+
+function HL:StartPerf(seconds)
+  local dur = HL.Clamp(tonumber(seconds) or 5, 0, 30)
+  hookStats = {}
+  perfActive = true
+  if HL.Events and HL.Events.SetProfiling then
+    HL.Events:SetProfiling(true)
+  end
+
+  local function FinishPerf()
+    perfActive = false
+    local throttleStats = {}
+    local throttleCount = 0
+    if HL.Events then
+      if HL.Events.GetProfilingStats then
+        throttleStats = HL.Events:GetProfilingStats() or {}
+      end
+      if HL.Events.GetThrottleCount then
+        throttleCount = HL.Events:GetThrottleCount() or 0
+      end
+      if HL.Events.SetProfiling then
+        HL.Events:SetProfiling(false)
+      end
+    end
+
+    HL.Print(string.format("Perf summary: throttles=%d hooks=%d", throttleCount, #hookOrder))
+    local topThrottles = CollectTopStats(throttleStats, 5)
+    for i = 1, #topThrottles do
+      local r = topThrottles[i]
+      HL.Print(string.format("  [throttle] %s: %d calls, %.2fms total, %.2fms max", r.key, r.calls, r.totalMs, r.maxMs))
+    end
+    local topHooks = CollectTopStats(hookStats, 5)
+    for i = 1, #topHooks do
+      local r = topHooks[i]
+      HL.Print(string.format("  [hook] %s: %d calls, %.2fms total, %.2fms max", r.key, r.calls, r.totalMs, r.maxMs))
+    end
+    local profiler = rawget(_G, "C_AddOnProfiler")
+    local enumTbl = rawget(_G, "Enum")
+    if type(profiler) == "table" and type(profiler.GetAddOnMetric) == "function"
+      and type(enumTbl) == "table" and type(enumTbl.AddOnMetric) == "table" then
+      local metric = enumTbl.AddOnMetric.SessionAverageTime
+      if metric ~= nil then
+        local ok, val = pcall(profiler.GetAddOnMetric, HL.addonName or "HearthlightUI", metric)
+        if ok and HL.SafeNumber(val) then
+          HL.Print(string.format("  [addonProfiler] sessionAvg=%.3fms", val))
+        end
+      end
+    end
+    return topThrottles, topHooks
+  end
+
+  local cTimer = rawget(_G, "C_Timer")
+  if dur == 0 or type(cTimer) ~= "table" or type(cTimer.After) ~= "function" then
+    return FinishPerf()
+  end
+  HL.Print(string.format("Profiling started for %.1fs...", dur))
+  cTimer.After(dur, FinishPerf)
+  return true
+end
+
+local TAINT_SCAN_GLOBALS = {
+  "UIParent",
+  "MainMenuBar",
+  "ActionButton1",
+  "MultiBarBottomLeftButton1",
+  "ContainerFrameCombinedBags",
+  "CharacterFrame",
+  "SpellBookFrame",
+  "ChatFrame1",
+  "WorldMapFrame",
+  "GameTooltip",
+  "Minimap",
+  "StaticPopup1",
+  "StatusTrackingBarManager",
+}
+
+function HL:RunTaintScan()
+  local isSecureVar = rawget(_G, "issecurevariable")
+  if type(isSecureVar) ~= "function" then
+    HL.Print("Taint scan unavailable (issecurevariable missing).")
+    return 0, {}
+  end
+  local results = {}
+  local tainted = 0
+  local hlName = HL.addonName or "HearthlightUI"
+  for i = 1, #TAINT_SCAN_GLOBALS do
+    local gName = TAINT_SCAN_GLOBALS[i]
+    if rawget(_G, gName) ~= nil then
+      local ok, isSecure, source = pcall(isSecureVar, gName)
+      if ok and isSecure == false then
+        tainted = tainted + 1
+        local src = tostring(source or "unknown")
+        results[#results + 1] = {
+          name = gName,
+          source = src,
+          isSelf = (src == hlName or src == "HearthlightUI"),
+        }
+      end
+    end
+  end
+  if tainted == 0 then
+    HL.Print("Taint scan: |cFF88EE880 tainted|r across " .. tostring(#TAINT_SCAN_GLOBALS) .. " checked globals.")
+  else
+    HL.Print(string.format("Taint scan: |cFFFFAA44%d tainted|r global%s:", tainted, tainted == 1 and "" or "s"))
+    for i = 1, #results do
+      local r = results[i]
+      local tag = r.isSelf and "|cFFFF5555" or "|cFFFFCC66"
+      HL.Print("  " .. tag .. r.name .. "|r <- " .. r.source)
+    end
+  end
+  return tainted, results
+end
+
 function HL:RegisterModule(name, mod)
   if not modules[name] then
     moduleOrder[#moduleOrder + 1] = name
@@ -737,6 +979,8 @@ local function PrintHelp()
   HL.Print("  /hl sim [on|off|idle|resting|moving|busy|damage|cast|target|lowhealth|lowpower] - Preview representative HUD data")
   HL.Print("  /hl test biome <biomeId> - Simulate a biome (e.g. lush_forest, alpine_snow, blighted_undead)")
   HL.Print("  /hl probe - Inspect WoW: Forever 1.60.1 client APIs & save results")
+  HL.Print("  /hl perf [seconds] - Profile active throttles and hooks (default 5s)")
+  HL.Print("  /hl taintscan - Check critical Blizzard globals for taint")
   HL.Print("  /hl pill - Toggle draggable debug pill")
   HL.Print("  /hl status - Print loaded modules, errors & frame diagnostics")
   HL.Print("  /hl reset [all|positions|pill] - Reset positions, debug pill & clear simulation")
@@ -855,6 +1099,16 @@ local function HandleSlashCommand(input)
     return
   end
 
+  if cmd == "perf" then
+    HL:StartPerf(arg1)
+    return
+  end
+
+  if cmd == "taintscan" then
+    HL:RunTaintScan()
+    return
+  end
+
   if cmd == "pill" then
     if HL.Theme and HL.Theme.ToggleDebugPill then
       HL.Theme:ToggleDebugPill()
@@ -914,6 +1168,8 @@ local function HandleSlashCommand(input)
     local fxOn = (HL.db and HL.db.effects and HL.db.effects.enabled) and "on" or "off"
     local fxActive = (HL.Effects and HL.Effects.IsActive and HL.Effects:IsActive()) and "true" or "false"
     HL.Print(string.format("Phase6A: Effects=%s(active=%s)", fxOn, fxActive))
+    local throttleCount = (HL.Events and HL.Events.GetThrottleCount and HL.Events:GetThrottleCount()) or 0
+    HL.Print(string.format("Diagnostics: Throttles=%d Hooks=%d", throttleCount, #hookOrder))
     return
   end
 

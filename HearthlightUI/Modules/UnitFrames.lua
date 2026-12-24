@@ -16,6 +16,31 @@ local partyFrames = {}
 local animDriver = CreateFrame("Frame")
 local animatingBars = false
 local previewActive = false
+local slowPollActive = false
+
+local function SafeBool(fn, ...)
+  if HL.SafeBool then
+    return HL.SafeBool(fn, ...)
+  end
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, res = pcall(fn, ...)
+  if not ok or (HL.IsSecret and HL.IsSecret(res)) or res == nil then
+    return nil
+  end
+  return res and true or false
+end
+
+local function SafeNumber(val)
+  if HL.SafeNumber then
+    return HL.SafeNumber(val)
+  end
+  if type(val) ~= "number" or (HL.IsSecret and HL.IsSecret(val)) then
+    return nil
+  end
+  return val
+end
 
 local fsrDriver = CreateFrame("Frame")
 local fsrActive = false
@@ -171,28 +196,31 @@ local function GetUnitHealthColor(unit)
   if cfg and cfg.monochrome then
     return 0.24, 0.26, 0.30
   end
-  if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then
+  if SafeBool(rawget(_G, "UnitIsDeadOrGhost"), unit) == true then
     return 0.42, 0.42, 0.44
   end
-  if UnitIsConnected and not UnitIsConnected(unit) then
+  if SafeBool(rawget(_G, "UnitIsConnected"), unit) == false then
     return 0.45, 0.45, 0.48
   end
-  if UnitIsPlayer and UnitIsPlayer(unit) then
+  if SafeBool(rawget(_G, "UnitIsPlayer"), unit) == true then
     local allowClassColor = not (cfg and (
       (unit == "player" and cfg.playerClassColor == false)
       or (unit == "target" and cfg.targetClassColor == false)
       or (unit == "focus" and cfg.focusClassColor == false)
     ))
     if allowClassColor and UnitClass and _G.RAID_CLASS_COLORS then
-      local _, classToken = UnitClass(unit)
-      local cc = classToken and _G.RAID_CLASS_COLORS[classToken]
-      if cc then
-        return cc.r, cc.g, cc.b
+      local okClass, _, classToken = pcall(UnitClass, unit)
+      if okClass and type(classToken) == "string" and not (HL.IsSecret and HL.IsSecret(classToken)) then
+        local cc = _G.RAID_CLASS_COLORS[classToken]
+        if cc then
+          return cc.r, cc.g, cc.b
+        end
       end
     end
   end
   if UnitReaction then
-    local reaction = UnitReaction(unit, "player")
+    local okReact, rawReaction = pcall(UnitReaction, unit, "player")
+    local reaction = okReact and SafeNumber(rawReaction) or nil
     if reaction then
       if reaction >= 5 then
         return 0.24, 0.74, 0.34
@@ -408,7 +436,7 @@ local function UpdateAuraPool(frame, pool, filter, maxCount)
       end
 
       if filter == "HARMFUL" then
-        local dc = (aura.dispelName and not HL.IsSecret(aura.dispelName)) and _G.DebuffTypeColor and _G.DebuffTypeColor[aura.dispelName]
+        local dc = (not HL.IsSecret(aura.dispelName) and aura.dispelName) and _G.DebuffTypeColor and _G.DebuffTypeColor[aura.dispelName]
         if dc then
           btn.border:SetVertexColor(dc.r, dc.g, dc.b, 1)
         else
@@ -548,20 +576,17 @@ local function EstimateUnitRange(unit)
   local isCombat = _G.InCombatLockdown and _G.InCombatLockdown()
   if not isCombat and _G.CheckInteractDistance then
     local ok3, close = pcall(_G.CheckInteractDistance, unit, 3)
-    if ok3 and close and not HL.IsSecret(close) then
+    if ok3 and not HL.IsSecret(close) and close then
       return "0-10 yd"
     end
     local ok4, mid = pcall(_G.CheckInteractDistance, unit, 4)
-    if ok4 and mid and not HL.IsSecret(mid) then
-      return "10-28 yd"
-    end
-    if ok4 and not mid and not HL.IsSecret(mid) then
-      return ">28 yd"
+    if ok4 and not HL.IsSecret(mid) then
+      return mid and "10-28 yd" or ">28 yd"
     end
   end
   if _G.UnitInRange then
     local ok, inRange, checked = pcall(_G.UnitInRange, unit)
-    if ok and checked and not HL.IsSecret(checked) and not HL.IsSecret(inRange) then
+    if ok and not HL.IsSecret(checked) and not HL.IsSecret(inRange) and checked then
       return inRange and "<40 yd" or ">40 yd"
     end
   end
@@ -597,7 +622,7 @@ local function UpdateUnitThreatBadge(frame)
   end
   local rounded = math.min(100, math.floor(pct + 0.5))
   frame.threatPctText:SetText(tostring(rounded) .. "%")
-  if (isTanking and not HL.IsSecret(isTanking)) or rounded >= 95 then
+  if (not HL.IsSecret(isTanking) and isTanking) or rounded >= 95 then
     frame.threatPctText:SetTextColor(0.96, 0.26, 0.22, 1)
   elseif rounded >= 70 then
     frame.threatPctText:SetTextColor(0.96, 0.76, 0.24, 1)
@@ -906,10 +931,10 @@ local function UpdateStatusIcons(frame)
     if cfg and cfg.showRaidGroupBadge then
       if _G.IsInRaid and _G.IsInRaid() and _G.GetRaidRosterInfo and _G.UnitName then
         local myName = _G.UnitName("player")
-        if myName and not HL.IsSecret(myName) then
+        if not HL.IsSecret(myName) and myName then
           for i = 1, 40 do
             local name, _, grp = _G.GetRaidRosterInfo(i)
-            if name and not HL.IsSecret(name) and name == myName then
+            if not HL.IsSecret(name) and name and name == myName then
               subgroup = HL.SafeNumber(grp)
               break
             end
@@ -951,7 +976,7 @@ local function UpdateStatusIcons(frame)
   end
   if tokens and tokens.style == "fantasy" and bgTarget.SetBackdropBorderColor and UnitClassification then
     local classif = UnitClassification(unit)
-    if classif and not HL.IsSecret(classif) then
+    if not HL.IsSecret(classif) and classif then
       if rarityAllowed and (classif == "worldboss" or classif == "rareelite" or classif == "elite") then
         bgTarget:SetBackdropBorderColor(0.96, 0.78, 0.30, 1)
       elseif rarityAllowed and classif == "rare" then
@@ -1144,7 +1169,7 @@ local function UpdateUnitFrame(frame)
       pcall(frame.nameText.SetText, frame.nameText, name)
     else
       local classif = (UnitClassification and UnitClassification(unit)) or "normal"
-      local tag = (classif and not HL.IsSecret(classif)) and CLASSIFICATION_LABELS[classif] or nil
+      local tag = (not HL.IsSecret(classif) and classif) and CLASSIFICATION_LABELS[classif] or nil
       local lvl = HL.SafeNumber(UnitLevel and UnitLevel(unit)) or 0
       local lvlStr = (lvl == -1) and "??" or (lvl > 0 and tostring(lvl) or "")
 
@@ -1161,9 +1186,9 @@ local function UpdateUnitFrame(frame)
   end
 
   if frame.hpText then
-    if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then
-      frame.hpText:SetText((UnitIsGhost and UnitIsGhost(unit)) and "Ghost" or "Dead")
-    elseif UnitIsConnected and not UnitIsConnected(unit) then
+    if SafeBool(rawget(_G, "UnitIsDeadOrGhost"), unit) == true then
+      frame.hpText:SetText((SafeBool(rawget(_G, "UnitIsGhost"), unit) == true) and "Ghost" or "Dead")
+    elseif SafeBool(rawget(_G, "UnitIsConnected"), unit) == false then
       frame.hpText:SetText("Offline")
     elseif hpNum and maxHpNum then
       local fmt = cfg and cfg.hpTextFormat
@@ -1208,7 +1233,7 @@ local function UpdateUnitFrame(frame)
   end
 
   if frame.powerText then
-    if UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit) then
+    if SafeBool(rawget(_G, "UnitIsDeadOrGhost"), unit) == true then
       frame.powerText:SetText("")
     elseif pNum and maxPNum then
       frame.powerText:SetText(FormatPowerText(pNum, maxPNum, cfg and cfg.powerTextFormat))
@@ -1233,21 +1258,26 @@ local function UpdateUnitFrame(frame)
 end
 
 local function UpdatePartyRange()
-  if not IsInGroup or not IsInGroup() then
+  if SafeBool(rawget(_G, "IsInGroup")) ~= true then
     return
   end
   for i = 1, 4 do
     local pf = partyFrames[i]
     if pf and pf:IsShown() and pf.content then
       local inRange = true
-      if UnitIsConnected and not UnitIsConnected(pf.unit) then
+      if SafeBool(rawget(_G, "UnitIsConnected"), pf.unit) == false then
         inRange = false
       elseif UnitInRange then
-        local ok, checked = UnitInRange(pf.unit)
-        if checked then
-          inRange = ok
-        elseif CheckInteractDistance and not (InCombatLockdown and InCombatLockdown()) then
-          inRange = CheckInteractDistance(pf.unit, 4)
+        local callOk, ok, checked = pcall(UnitInRange, pf.unit)
+        if callOk and not (HL.IsSecret and (HL.IsSecret(ok) or HL.IsSecret(checked))) then
+          if checked then
+            inRange = ok and true or false
+          elseif CheckInteractDistance and SafeBool(rawget(_G, "InCombatLockdown")) ~= true then
+            local interact = SafeBool(CheckInteractDistance, pf.unit, 4)
+            if interact ~= nil then
+              inRange = interact
+            end
+          end
         end
       end
       pf.content:SetAlpha(inRange and 1.0 or 0.45)
@@ -1695,7 +1725,7 @@ local function ApplyThemeToUnitFrame(bgFrame, tokens)
   end
   if rarityAllowed and frame.unit and UnitExists and UnitExists(frame.unit) and UnitClassification and bgFrame.SetBackdropBorderColor then
     local classif = UnitClassification(frame.unit)
-    if classif and not HL.IsSecret(classif) then
+    if not HL.IsSecret(classif) and classif then
       if classif == "worldboss" or classif == "rareelite" or classif == "elite" then
         bgFrame:SetBackdropBorderColor(0.96, 0.78, 0.30, 1)
         specialBorder = true
@@ -1956,32 +1986,6 @@ local function CreateUnitFrame(opts)
     end
   end
 
-  if opts.unit == "target" then
-    local gFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    gFS:SetPoint("BOTTOMLEFT", btn, "TOPLEFT", 2, 16)
-    gFS:SetTextColor(0.76, 0.78, 0.80, 0.92)
-    gFS:Hide()
-    btn.guildText = gFS
-
-    local dFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    dFS:SetPoint("RIGHT", btn, "LEFT", -6, 0)
-    dFS:SetTextColor(0.86, 0.86, 0.88, 0.95)
-    dFS:Hide()
-    btn.distanceText = dFS
-  end
-
-  if opts.unit == "target" or opts.unit == "focus" then
-    local tFS = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    tFS:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", -2, 3)
-    tFS:SetJustifyH("RIGHT")
-    if tFS.SetShadowOffset then
-      tFS:SetShadowOffset(1, -1)
-      tFS:SetShadowColor(0, 0, 0, 0.95)
-    end
-    tFS:Hide()
-    btn.threatPctText = tFS
-  end
-
   if opts.unit == "player" or opts.unit == "target" then
     local pips = {}
     for i = 1, 5 do
@@ -2084,6 +2088,42 @@ function UnitFrames:RefreshUnit(unit)
   end
 end
 
+local function OnSlowPoll()
+  if SafeBool(rawget(_G, "UnitExists"), "target") == true then
+    if unitFrames.targettarget then
+      UpdateUnitFrame(unitFrames.targettarget)
+    end
+    if unitFrames.target then
+      UpdateTargetMeta(unitFrames.target)
+    end
+  end
+  if SafeBool(rawget(_G, "UnitExists"), "focus") == true and unitFrames.focus then
+    UpdateUnitThreatBadge(unitFrames.focus)
+  end
+  UpdatePartyRange()
+end
+
+local function SyncSlowPoll()
+  if not HL.Events then
+    return
+  end
+  local needed = previewActive
+    or SafeBool(rawget(_G, "UnitExists"), "target") == true
+    or SafeBool(rawget(_G, "UnitExists"), "focus") == true
+    or SafeBool(rawget(_G, "IsInGroup")) == true
+  if needed and not slowPollActive then
+    if type(HL.Events.RegisterThrottle) == "function" then
+      slowPollActive = true
+      HL.Events:RegisterThrottle("HL_UF_SlowPoll", 0.20, OnSlowPoll)
+    end
+  elseif not needed and slowPollActive then
+    slowPollActive = false
+    if type(HL.Events.UnregisterThrottle) == "function" then
+      HL.Events:UnregisterThrottle("HL_UF_SlowPoll")
+    end
+  end
+end
+
 function UnitFrames:SetPreview(enabled)
   previewActive = not not enabled
   if HL.SafeCombatCall then
@@ -2099,6 +2139,7 @@ function UnitFrames:SetPreview(enabled)
     end)
   end
   self:RefreshAllStyles()
+  SyncSlowPoll()
   return previewActive
 end
 
@@ -2261,12 +2302,14 @@ function UnitFrames:OnEnable()
       UpdateUnitFrame(unitFrames.target)
       UpdateUnitFrame(unitFrames.targettarget)
       UpdateComboPoints(unitFrames.target)
+      SyncSlowPoll()
     end)
 
     HL.Events:Register("PLAYER_FOCUS_CHANGED", "HL_UnitFrames", function()
       if unitFrames.focus then
         UpdateUnitFrame(unitFrames.focus)
       end
+      SyncSlowPoll()
     end)
 
     HL.Events:Register("UNIT_PET", "HL_UnitFrames", function(_, unit)
@@ -2286,6 +2329,7 @@ function UnitFrames:OnEnable()
           UpdateUnitFrame(partyFrames[i])
         end
       end
+      SyncSlowPoll()
     end)
 
     HL.Events:Register("RAID_TARGET_UPDATE", "HL_UnitFrames", function()
@@ -2311,6 +2355,7 @@ function UnitFrames:OnEnable()
       for i = 1, #allFramesList do
         UpdateUnitFrame(allFramesList[i])
       end
+      SyncSlowPoll()
     end)
 
     HL.Events:Register("UNIT_POWER_UPDATE", "HL_UnitFrames_FSR", function(_, unit)
@@ -2327,20 +2372,7 @@ function UnitFrames:OnEnable()
       end
     end)
 
-    HL.Events:RegisterThrottle("HL_UF_SlowPoll", 0.20, function()
-      if UnitExists("target") then
-        if unitFrames.targettarget then
-          UpdateUnitFrame(unitFrames.targettarget)
-        end
-        if unitFrames.target then
-          UpdateTargetMeta(unitFrames.target)
-        end
-      end
-      if UnitExists("focus") and unitFrames.focus then
-        UpdateUnitThreatBadge(unitFrames.focus)
-      end
-      UpdatePartyRange()
-    end)
+    SyncSlowPoll()
   end
 
   ApplyPlayerLayout()

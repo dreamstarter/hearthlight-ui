@@ -271,10 +271,10 @@ local function CreateSlider(parent, pageIdx, x, yOffset, width, label, minV, max
   slider:SetScript("OnValueChanged", function(_, rawVal)
     local snapped = math.floor((rawVal / step) + 0.5) * step
     snapped = HL.Clamp(snapped, minV, maxV)
-    UpdateText(snapped)
     if not updating then
       setter(snapped)
     end
+    UpdateText(snapped)
   end)
 
   AddRefresh(pageIdx, Refresh)
@@ -3810,6 +3810,9 @@ function Config:SetSimulationMode(enabled)
   end
   if HL.CastBar and HL.CastBar.SetPreview then
     HL.CastBar:SetPreview(simModeActive)
+  end
+  if HL.ActionBars and HL.ActionBars.SetPreview then
+    HL.ActionBars:SetPreview(simModeActive)
   end
   if HL.Nameplates and HL.Nameplates.SetPreview then
     HL.Nameplates:SetPreview(simModeActive)

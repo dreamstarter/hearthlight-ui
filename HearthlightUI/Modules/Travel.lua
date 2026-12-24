@@ -9,6 +9,38 @@ local flightElapsed = 0
 local flightActive = false
 local flightPendingUntil = nil
 local arrivalTriggered = false
+local throttleActive = false
+
+local function SyncTravelThrottle(hasWaypoint)
+  if not HL.Events then
+    return
+  end
+  local cfg = HL.db and HL.db.travel
+  local wpActive = hasWaypoint
+  if wpActive == nil then
+    wpActive = (Travel:GetWaypointInfo() ~= nil)
+  end
+  local shouldPoll = (cfg and cfg.enabled) and (flightActive or flightPendingUntil ~= nil or wpActive)
+  if cfg and cfg.enabled and not shouldPoll and Travel.GetCooldowns then
+    local cd = Travel:GetCooldowns()
+    if cd and (cd.hearthstone ~= nil or cd.recall ~= nil) then
+      shouldPoll = true
+    end
+  end
+  if shouldPoll and not throttleActive then
+    if type(HL.Events.RegisterThrottle) == "function" then
+      throttleActive = true
+      HL.Events:RegisterThrottle("HL_Travel", 0.5, function()
+        Travel:Update()
+      end)
+    end
+  elseif not shouldPoll and throttleActive then
+    throttleActive = false
+    if type(HL.Events.UnregisterThrottle) == "function" then
+      HL.Events:UnregisterThrottle("HL_Travel")
+    end
+  end
+end
 
 local function SafeNumber(value)
   return HL.SafeNumber(value)
@@ -196,6 +228,7 @@ function Travel:StartFlightTimer()
   flightElapsed = 0
   flightActive = true
   flightPendingUntil = nil
+  SyncTravelThrottle(nil)
 end
 
 function Travel:StopFlightTimer()
@@ -204,6 +237,7 @@ function Travel:StopFlightTimer()
   end
   flightActive = false
   flightPendingUntil = nil
+  SyncTravelThrottle(nil)
 end
 
 function Travel:ResetFlightTimer()
@@ -262,11 +296,13 @@ function Travel:Update()
     end
   end
   if not travelFrame or not travelFrame.text then
+    SyncTravelThrottle(nil)
     return
   end
   local cfg = HL.db and HL.db.travel
   if not cfg or not cfg.enabled then
     travelFrame:Hide()
+    SyncTravelThrottle(false)
     return
   end
   local wp = self:GetWaypointInfo()
@@ -290,6 +326,7 @@ function Travel:Update()
   end
   travelFrame:Show()
   travelFrame.text:SetText(BuildText())
+  SyncTravelThrottle(wp ~= nil)
 end
 
 local function EnsureFrame()
@@ -349,6 +386,15 @@ function Travel:OnInitialize()
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Travel", function()
       Travel:Refresh()
     end)
+    HL.Events:Register("USER_WAYPOINT_UPDATED", "HL_Travel", function()
+      Travel:Refresh()
+    end)
+    HL.Events:Register("SPELL_UPDATE_COOLDOWN", "HL_Travel", function()
+      SyncTravelThrottle(nil)
+    end)
+    HL.Events:Register("BAG_UPDATE_COOLDOWN", "HL_Travel", function()
+      SyncTravelThrottle(nil)
+    end)
     HL.Events:Register("TAXIMAP_OPENED", "HL_Travel", function()
       flightPendingUntil = nil
     end)
@@ -356,8 +402,9 @@ function Travel:OnInitialize()
       local onTaxi = IsUnitOnTaxi()
       if onTaxi == true then
         Travel:StartFlightTimer()
-      elseif onTaxi == false then
+      else
         flightPendingUntil = GetNow() + 2.0
+        SyncTravelThrottle(nil)
       end
     end)
     HL.Events:Register("PLAYER_CONTROL_LOST", "HL_Travel", function()
@@ -368,9 +415,7 @@ function Travel:OnInitialize()
     HL.Events:Register("PLAYER_CONTROL_GAINED", "HL_Travel", function()
       Travel:StopFlightTimer()
     end)
-    HL.Events:RegisterThrottle("HL_Travel", 0.5, function()
-      Travel:Update()
-    end)
+    SyncTravelThrottle(nil)
   end
 end
 

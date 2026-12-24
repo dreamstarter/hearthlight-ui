@@ -163,4 +163,52 @@ describe("Travel", function()
     _G.C_Map = nil
     _G.GetUnitSpeed = nil
   end)
+
+  it("gates HL_Travel throttle on active flight or waypoint", function()
+    local handlers = {}
+    local active = false
+    local hasWp = false
+    _G.C_Item = nil
+    _G.GetTime = nil
+    _G.C_Map = {
+      GetUserWaypoint = function()
+        if not hasWp then return nil end
+        return { uiMapID = 1414, position = { x = 0.5, y = 0.5 } }
+      end,
+      GetPlayerMapPosition = function()
+        return { x = 0.4, y = 0.4 }
+      end,
+    }
+    _G.UnitOnTaxi = function() return false end
+    HL.Events = {
+      Register = function(_, event, _, fn)
+        handlers[event] = fn
+      end,
+      RegisterThrottle = function(_, key)
+        if key == "HL_Travel" then active = true end
+      end,
+      UnregisterThrottle = function(_, key)
+        if key == "HL_Travel" then active = false end
+      end,
+    }
+
+    Travel:OnInitialize()
+    assert.is_false(active)
+
+    hasWp = true
+    handlers.USER_WAYPOINT_UPDATED()
+    assert.is_true(active)
+
+    hasWp = false
+    handlers.USER_WAYPOINT_UPDATED()
+    assert.is_false(active)
+
+    Travel:StartFlightTimer()
+    assert.is_true(active)
+    Travel:StopFlightTimer()
+    assert.is_false(active)
+
+    _G.C_Map = nil
+    _G.UnitOnTaxi = nil
+  end)
 end)

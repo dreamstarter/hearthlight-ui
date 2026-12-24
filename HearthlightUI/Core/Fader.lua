@@ -81,6 +81,31 @@ local function IsPlayerCurrentlyMoving()
   return false
 end
 
+local function SafeBool(fn, ...)
+  if HL.SafeBool then
+    return HL.SafeBool(fn, ...)
+  end
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, res = pcall(fn, ...)
+  if not ok or (HL.IsSecret and HL.IsSecret(res)) or res == nil then
+    return nil
+  end
+  return res and true or false
+end
+
+local function SafeNonNil(fn, ...)
+  if type(fn) ~= "function" then
+    return false
+  end
+  local ok, res = pcall(fn, ...)
+  if not ok then
+    return false
+  end
+  return res ~= nil
+end
+
 local function IsPlayerBusy()
   if simulation.active then
     local state = simulation.state
@@ -91,22 +116,22 @@ local function IsPlayerBusy()
       or state == "lowhealth"
       or state == "lowpower"
   end
-  if InCombatLockdown and InCombatLockdown() then
+  if SafeBool(rawget(_G, "InCombatLockdown")) == true then
     return true
   end
-  if UnitAffectingCombat and UnitAffectingCombat("player") then
+  if SafeBool(rawget(_G, "UnitAffectingCombat"), "player") == true then
     return true
   end
-  if UnitExists and UnitExists("target") then
+  if SafeBool(rawget(_G, "UnitExists"), "target") == true then
     return true
   end
   if lastIsCasting then
     return true
   end
-  if UnitCastingInfo and UnitCastingInfo("player") ~= nil then
+  if SafeNonNil(rawget(_G, "UnitCastingInfo"), "player") then
     return true
   end
-  if UnitChannelInfo and UnitChannelInfo("player") ~= nil then
+  if SafeNonNil(rawget(_G, "UnitChannelInfo"), "player") then
     return true
   end
   if holdRemaining > 0 then
@@ -117,7 +142,7 @@ local function IsPlayerBusy()
   end
 
   local faderDb = HL.db and HL.db.fader
-  if faderDb and faderDb.hideInRested and IsResting and IsResting() then
+  if faderDb and faderDb.hideInRested and SafeBool(rawget(_G, "IsResting")) == true then
     return false
   end
   if faderDb and faderDb.hideWhileMoving and IsPlayerCurrentlyMoving() then
@@ -126,7 +151,7 @@ local function IsPlayerBusy()
   local hpThresh = (faderDb and faderDb.hpThreshold) or 0.99
   local powerThresh = (faderDb and faderDb.powerThreshold) or 0.99
 
-  if UnitHealth and UnitHealthMax and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+  if UnitHealth and UnitHealthMax and SafeBool(rawget(_G, "UnitIsDeadOrGhost"), "player") ~= true then
     local hp = HL.SafeNumber(UnitHealth("player"))
     local maxHp = HL.SafeNumber(UnitHealthMax("player"))
     if hp and maxHp and maxHp > 0 and (hp / maxHp) < hpThresh then
@@ -537,6 +562,10 @@ function Fader:OnInitialize()
       else
         Fader:TriggerHold(2.5)
         return
+      end
+    elseif event == "PLAYER_REGEN_DISABLED" then
+      if dialogueFadeActive then
+        dialogueFadeActive = false
       end
     elseif event == "PLAYER_REGEN_ENABLED" then
       Fader:TriggerHold()

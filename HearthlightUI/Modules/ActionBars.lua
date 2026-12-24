@@ -67,6 +67,7 @@ local function GetButtonShapeAssets(shape)
 end
 
 local styledButtons = setmetatable({}, { __mode = "k" })
+local tintButtons = setmetatable({}, { __mode = "k" })
 local hookedHoverButtons = setmetatable({}, { __mode = "k" })
 local buttonToBindCmd = setmetatable({}, { __mode = "k" })
 local styledHudChrome = setmetatable({}, { __mode = "k" })
@@ -458,8 +459,12 @@ local function StyleActionButton(btn, btnName, barId, bindCmd)
   if not state then
     local ov, edges = CreateEdgeBorderOverlay(btn)
     local icon = btn.icon or _G[btnName .. "Icon"]
-    state = { overlay = ov, edges = edges, icon = icon, lastTint = "normal" }
+    local isActionSlot = (barId ~= "petBar" and barId ~= "stanceBar")
+    state = { overlay = ov, edges = edges, icon = icon, lastTint = "normal", isActionSlot = isActionSlot }
     styledButtons[btn] = state
+    if isActionSlot then
+      tintButtons[btn] = state
+    end
 
     if icon and icon.SetTexCoord then
       pcall(icon.SetTexCoord, icon, 0.08, 0.92, 0.08, 0.92)
@@ -673,15 +678,14 @@ function barLayoutState.ResetPosition(barId, container)
   end)
 end
 
-function barLayoutState.HookPosition(container)
+function barLayoutState.HookPosition(container, barIdKey)
   if not container or IsForbiddenSafe(container) or barLayoutState.hookedPositions[container] then
     return
   end
-  if not _G.hooksecurefunc or type(container.SetPoint) ~= "function" then
+  if type(container.SetPoint) ~= "function" then
     return
   end
-  barLayoutState.hookedPositions[container] = true
-  pcall(_G.hooksecurefunc, container, "SetPoint", function(frame)
+  local function OnContainerSetPoint(frame)
     if barLayoutState.applyingFrames[frame] then
       return
     end
@@ -709,7 +713,17 @@ function barLayoutState.HookPosition(container)
     else
       barLayoutState.ApplySavedPosition(barId, frame, saved)
     end
-  end)
+  end
+  local hookKey = "ActionBars_Pos_" .. tostring(barIdKey or (container.GetName and container:GetName()) or tostring(container))
+  if HL.HookSecure then
+    local ok = HL.HookSecure(container, "SetPoint", hookKey, OnContainerSetPoint)
+    if ok then
+      barLayoutState.hookedPositions[container] = true
+    end
+  elseif _G.hooksecurefunc then
+    barLayoutState.hookedPositions[container] = true
+    pcall(_G.hooksecurefunc, container, "SetPoint", OnContainerSetPoint)
+  end
 end
 
 function barLayoutState.IsMoverEligible(barId, frame)
@@ -739,7 +753,7 @@ function barLayoutState.RegisterMovers()
       local meta = barLayoutState.moverMeta[barId]
       local id = barId
       registeredBars[id] = container
-      barLayoutState.HookPosition(container)
+      barLayoutState.HookPosition(container, id)
       HL:RegisterMovable(id, container, {
         label = (meta and meta.label) or id,
         preserveDefault = true,
@@ -1452,13 +1466,30 @@ function ActionBars:GetButtonState(btn)
   return styledButtons[btn]
 end
 
-local function UpdateSingleButtonTint(btn, state)
-  if not btn or not state or IsForbiddenSafe(btn) then
+local function HasActiveTarget()
+  local unitExists = rawget(_G, "UnitExists")
+  if type(unitExists) ~= "function" then
+    return false
+  end
+  if HL.SafeBool then
+    return HL.SafeBool(unitExists, "target") == true
+  end
+  local ok, exists = pcall(unitExists, "target")
+  return ok and not IsSecretSafe(exists) and exists and true or false
+end
+
+local function UpdateSingleButtonTint(btn, state, hasTarget)
+  if not btn or not state or not state.isActionSlot or IsForbiddenSafe(btn) then
     return
   end
-  if btn.IsShown then
+  if btn.IsVisible then
+    local okV, vis = pcall(btn.IsVisible, btn)
+    if okV and not IsSecretSafe(vis) and not vis then
+      return
+    end
+  elseif btn.IsShown then
     local okS, shown = pcall(btn.IsShown, btn)
-    if okS and not shown then
+    if okS and not IsSecretSafe(shown) and not shown then
       return
     end
   end
@@ -1483,9 +1514,20 @@ local function UpdateSingleButtonTint(btn, state)
 
   local nextTint = "normal"
   local r, g, b = 1.0, 1.0, 1.0
+  local hasAction = true
   if enabled and slot and slot > 0 then
+    local hasActionFn = rawget(_G, "HasAction")
+    if type(hasActionFn) == "function" then
+      local okH, rawHas = pcall(hasActionFn, slot)
+      if okH and not IsSecretSafe(rawHas) and not rawHas then
+        hasAction = false
+      end
+    end
+  end
+
+  if enabled and slot and slot > 0 and hasAction then
     local inRangeVal
-    if _G.IsActionInRange then
+    if hasTarget ~= false and _G.IsActionInRange then
       local okR, rawInRange = pcall(_G.IsActionInRange, slot)
       if okR and not IsSecretSafe(rawInRange) then
         inRangeVal = rawInRange
@@ -1519,8 +1561,12 @@ local function UpdateSingleButtonTint(btn, state)
 end
 
 function ActionBars:UpdateButtonTints()
-  for btn, state in pairs(styledButtons) do
-    UpdateSingleButtonTint(btn, state)
+  local hasTarget = true
+  if type(rawget(_G, "UnitExists")) == "function" then
+    hasTarget = HasActiveTarget()
+  end
+  for btn, state in pairs(tintButtons) do
+    UpdateSingleButtonTint(btn, state, hasTarget)
   end
 end
 
@@ -1529,7 +1575,7 @@ local function SyncTintTicker()
     return
   end
   local cfg = HL.db and HL.db.actionBars
-  local want = cfg and cfg.enabled and cfg.rangeManaTint ~= false
+  local want = cfg and cfg.enabled and cfg.rangeManaTint ~= false and HasActiveTarget()
   if want and not tintTickerActive then
     tintTickerActive = true
     HL.Events:RegisterThrottle("HL_ActionBarTint", 0.2, function()
@@ -2204,26 +2250,36 @@ function ActionBars:ToggleKeybindMode()
 end
 
 local function HookStatusTrackingContainers()
-  if not _G.hooksecurefunc then
-    return
-  end
   local containers = {
-    _G.MainStatusTrackingBarContainer,
-    _G.SecondaryStatusTrackingBarContainer,
+    { key = "Main", frame = _G.MainStatusTrackingBarContainer },
+    { key = "Secondary", frame = _G.SecondaryStatusTrackingBarContainer },
   }
   for i = 1, #containers do
-    local c = containers[i]
+    local c = containers[i].frame
+    local k = containers[i].key
     if c and not IsForbiddenSafe(c) and not hookedStatusContainers[c] then
       hookedStatusContainers[c] = true
       if type(c.SetBarSize) == "function" then
-        pcall(_G.hooksecurefunc, c, "SetBarSize", function()
-          StyleHudBars()
-        end)
+        if HL.HookSecure then
+          HL.HookSecure(c, "SetBarSize", "ActionBars_Size_" .. k, function()
+            StyleHudBars()
+          end)
+        elseif _G.hooksecurefunc then
+          pcall(_G.hooksecurefunc, c, "SetBarSize", function()
+            StyleHudBars()
+          end)
+        end
       end
       if type(c.UpdateShownState) == "function" then
-        pcall(_G.hooksecurefunc, c, "UpdateShownState", function()
-          StyleHudBars()
-        end)
+        if HL.HookSecure then
+          HL.HookSecure(c, "UpdateShownState", "ActionBars_Shown_" .. k, function()
+            StyleHudBars()
+          end)
+        elseif _G.hooksecurefunc then
+          pcall(_G.hooksecurefunc, c, "UpdateShownState", function()
+            StyleHudBars()
+          end)
+        end
       end
     end
   end
@@ -2268,6 +2324,7 @@ function ActionBars:OnInitialize()
       ApplyEmptyButtonVisibility()
     end)
     HL.Events:Register("PLAYER_TARGET_CHANGED", "HL_ActionBarsTint", function()
+      SyncTintTicker()
       ActionBars:UpdateButtonTints()
     end)
     HL.Events:Register("UNIT_POWER_UPDATE", "HL_ActionBarsTint", function(_, unit)
@@ -2276,11 +2333,17 @@ function ActionBars:OnInitialize()
       end
     end)
   end
-  if not statusManagerHooked and _G.hooksecurefunc and _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.UpdateBarsShown) == "function" then
+  if not statusManagerHooked and _G.StatusTrackingBarManager and type(_G.StatusTrackingBarManager.UpdateBarsShown) == "function" then
     statusManagerHooked = true
-    pcall(_G.hooksecurefunc, _G.StatusTrackingBarManager, "UpdateBarsShown", function()
-      StyleHudBars()
-    end)
+    if HL.HookSecure then
+      HL.HookSecure(_G.StatusTrackingBarManager, "UpdateBarsShown", "ActionBars_StatusManager", function()
+        StyleHudBars()
+      end)
+    elseif _G.hooksecurefunc then
+      pcall(_G.hooksecurefunc, _G.StatusTrackingBarManager, "UpdateBarsShown", function()
+        StyleHudBars()
+      end)
+    end
   end
   HookStatusTrackingContainers()
 end

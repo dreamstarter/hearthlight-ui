@@ -300,6 +300,13 @@ local function IsThirdPartyBagAddonLoaded()
   return false
 end
 
+local function SanitizeContainerBool(val)
+  if val == nil or (HL.IsSecret and HL.IsSecret(val)) then
+    return false
+  end
+  return val and true or false
+end
+
 local function GetContainerInfo(bag, slot)
   local cContainer = rawget(_G, "C_Container")
   if type(cContainer) ~= "table" then
@@ -309,19 +316,25 @@ local function GetContainerInfo(bag, slot)
     local ok, iconFileID, stackCount, locked, quality, readable, lootable, itemLink,
       isFiltered, noValue, itemID, isBound = pcall(cContainer.GetContainerItemInfo, bag, slot)
     if ok and type(iconFileID) == "table" then
+      if iconFileID.isLocked ~= nil and HL.IsSecret and HL.IsSecret(iconFileID.isLocked) then
+        iconFileID.isLocked = false
+      end
+      if iconFileID.hasNoValue ~= nil and HL.IsSecret and HL.IsSecret(iconFileID.hasNoValue) then
+        iconFileID.hasNoValue = false
+      end
       return iconFileID
     end
     if ok and itemID then
       return {
         iconFileID = iconFileID,
         stackCount = stackCount,
-        isLocked = locked,
+        isLocked = SanitizeContainerBool(locked),
         quality = quality,
         isReadable = readable,
         hasLoot = lootable,
         hyperlink = itemLink,
         isFiltered = isFiltered,
-        hasNoValue = noValue,
+        hasNoValue = SanitizeContainerBool(noValue),
         itemID = itemID,
         isBound = isBound,
       }
@@ -1854,25 +1867,33 @@ function Bags:SetBagBarVisible(shown)
   HL.db.bags.showBagBar = visible
   if HL.ActionBars and HL.ActionBars.SetBagBarVisible then
     HL.ActionBars:SetBagBarVisible(visible)
-  elseif not IsInCombat() then
-    local bagsBar = rawget(_G, "BagsBar")
-    if bagsBar and not (bagsBar.IsForbidden and bagsBar:IsForbidden()) then
-      if visible and bagsBar.Show then
-        pcall(bagsBar.Show, bagsBar)
-      elseif not visible and bagsBar.Hide then
-        pcall(bagsBar.Hide, bagsBar)
-      end
-    else
-      for i = 1, #FALLBACK_BAG_BAR_NAMES do
-        local btn = rawget(_G, FALLBACK_BAG_BAR_NAMES[i])
-        if btn and not (btn.IsForbidden and btn:IsForbidden()) then
-          if visible and btn.Show then
-            pcall(btn.Show, btn)
-          elseif not visible and btn.Hide then
-            pcall(btn.Hide, btn)
+  else
+    local function ApplyBagBarVisibility()
+      local bagsBar = rawget(_G, "BagsBar")
+      local microContainer = rawget(_G, "MicroButtonAndBagsBar")
+      if bagsBar and bagsBar ~= microContainer and not IsForbiddenSafe(bagsBar) then
+        if visible and bagsBar.Show then
+          pcall(bagsBar.Show, bagsBar)
+        elseif not visible and bagsBar.Hide then
+          pcall(bagsBar.Hide, bagsBar)
+        end
+      else
+        for i = 1, #FALLBACK_BAG_BAR_NAMES do
+          local btn = rawget(_G, FALLBACK_BAG_BAR_NAMES[i])
+          if btn and not IsForbiddenSafe(btn) then
+            if visible and btn.Show then
+              pcall(btn.Show, btn)
+            elseif not visible and btn.Hide then
+              pcall(btn.Hide, btn)
+            end
           end
         end
       end
+    end
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("Bags_BagBarVisibility", ApplyBagBarVisibility)
+    elseif not IsInCombat() then
+      ApplyBagBarVisibility()
     end
   end
   if state.frame then

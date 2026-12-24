@@ -558,10 +558,16 @@ local function CreateMirrorBarsAnchor()
   local container = _G.MirrorTimerContainer
   if container and not mirrorHooked then
     mirrorHooked = true
-    if type(container.SetupTimer) == "function" and _G.hooksecurefunc then
-      _G.hooksecurefunc(container, "SetupTimer", function()
-        StyleAllMirrorTimers()
-      end)
+    if type(container.SetupTimer) == "function" then
+      if HL.HookSecure then
+        HL.HookSecure(container, "SetupTimer", "World_MirrorTimerSetup", function()
+          StyleAllMirrorTimers()
+        end)
+      elseif _G.hooksecurefunc then
+        _G.hooksecurefunc(container, "SetupTimer", function()
+          StyleAllMirrorTimers()
+        end)
+      end
     end
   end
 end

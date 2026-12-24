@@ -35,6 +35,30 @@ local VALID_PHASES = {
   night = true,
 }
 
+local function SafeNumber(val)
+  if HL.SafeNumber then
+    return HL.SafeNumber(val)
+  end
+  if type(val) ~= "number" or (HL.IsSecret and HL.IsSecret(val)) then
+    return nil
+  end
+  return val
+end
+
+local function SafeBool(fn, ...)
+  if HL.SafeBool then
+    return HL.SafeBool(fn, ...)
+  end
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, res = pcall(fn, ...)
+  if not ok or (HL.IsSecret and HL.IsSecret(res)) or res == nil then
+    return nil
+  end
+  return res and true or false
+end
+
 local function ClampNum(val, lo, hi)
   if HL.Clamp then
     return HL.Clamp(val, lo, hi)
@@ -219,8 +243,9 @@ local function ComputeTimePhase()
     end
   end
   if _G.GetGameTime then
-    local hour = _G.GetGameTime()
-    if type(hour) == "number" then
+    local okTime, rawHour = pcall(_G.GetGameTime)
+    local hour = okTime and SafeNumber(rawHour) or nil
+    if hour then
       if hour >= 5 and hour <= 7 then
         return "dawn"
       elseif hour >= 8 and hour <= 17 then
@@ -244,6 +269,9 @@ local WEATHER_ID_MAP = {
 }
 
 local function ResolveWeatherType(rawType)
+  if HL.IsSecret and HL.IsSecret(rawType) then
+    return "clear"
+  end
   if type(rawType) == "number" then
     return WEATHER_ID_MAP[rawType] or "clear"
   elseif type(rawType) == "string" then
@@ -261,7 +289,8 @@ local function PollNativeWeather()
     local ok, info = pcall(cWeather.GetCurrentWeather)
     if ok and type(info) == "table" then
       local wType = ResolveWeatherType(info.type)
-      local wIntensity = HL.Clamp(tonumber(info.intensity) or 0, 0, 1)
+      local rawInt = (HL.IsSecret and HL.IsSecret(info.intensity)) and 0 or (SafeNumber(info.intensity) or tonumber(info.intensity) or 0)
+      local wIntensity = ClampNum(rawInt, 0, 1)
       if wType == "clear" or wIntensity <= 0 then
         return "clear", 0.0
       end
@@ -281,8 +310,8 @@ local function NotifyTheme(immediate)
 end
 
 local function CheckMicroEnvironment()
-  local newIndoors = (_G.IsIndoors and _G.IsIndoors()) and true or false
-  local newSubmerged = (_G.IsSubmerged and _G.IsSubmerged()) and true or false
+  local newIndoors = SafeBool(rawget(_G, "IsIndoors")) == true
+  local newSubmerged = SafeBool(rawget(_G, "IsSubmerged")) == true
   if newIndoors ~= state.indoors or newSubmerged ~= state.submerged then
     state.indoors = newIndoors
     state.submerged = newSubmerged
@@ -652,9 +681,13 @@ function Weather:GetTimeToNextPhase(overrideHour, overrideMin)
     hour = math.floor(overrideHour) % 24
     minute = ClampNum(math.floor(tonumber(overrideMin) or 0), 0, 59)
   elseif _G.GetGameTime then
-    local gh, gm = _G.GetGameTime()
-    if type(gh) == "number" then hour = math.floor(gh) % 24 end
-    if type(gm) == "number" then minute = ClampNum(math.floor(gm), 0, 59) end
+    local okTime, rawH, rawM = pcall(_G.GetGameTime)
+    if okTime then
+      local gh = SafeNumber(rawH)
+      local gm = SafeNumber(rawM)
+      if gh then hour = math.floor(gh) % 24 end
+      if gm then minute = ClampNum(math.floor(gm), 0, 59) end
+    end
   end
 
   local curPhase = PhaseForHour(hour)
@@ -976,7 +1009,12 @@ function Weather:RefreshForecastCard()
   if HL.db and HL.db.fader then
     HL.db.fader.elements = HL.db.fader.elements or {}
     HL.db.fader.elements.weatherForecast = HL.db.fader.elements.weatherForecast or {}
-    HL.db.fader.elements.weatherForecast.fade = (atmo.forecastFade ~= false)
+    local wantFade = (atmo.forecastFade ~= false)
+    local prevFade = HL.db.fader.elements.weatherForecast.fade
+    HL.db.fader.elements.weatherForecast.fade = wantFade
+    if prevFade ~= wantFade and HL.Fader and HL.Fader.Evaluate then
+      HL.Fader:Evaluate()
+    end
   end
 
   local fc = self:GetForecast()

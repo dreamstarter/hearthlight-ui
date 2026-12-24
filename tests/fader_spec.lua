@@ -273,4 +273,37 @@ describe("Fader", function()
     _G.UnitHealth = nil
     _G.UnitHealthMax = nil
   end)
+
+  it("handles secret values in IsPlayerBusy safely and detaches OnUpdate when hover converges", function()
+    local secretVal = {}
+    HL.IsSecret = function(v) return v == secretVal end
+    _G.InCombatLockdown = function() return secretVal end
+    _G.UnitAffectingCombat = function() return secretVal end
+    _G.UnitExists = function() return secretVal end
+    _G.UnitIsDeadOrGhost = function() return secretVal end
+    _G.IsResting = function() return secretVal end
+
+    local frame = wow.frame(1)
+    Fader:Register("player", frame)
+    assert.has_no.errors(function()
+      Fader:Evaluate(true)
+    end)
+    assert.are.equal(0, frame:GetAlpha())
+
+    -- Hover until alpha converges -> OnUpdate should detach while mouse stays hovered
+    Fader:AdjustHover("player", 1)
+    Advance(1.0, 0.1)
+    assert.are.equal(1, frame:GetAlpha())
+    assert.is_nil(driver:GetScript("OnUpdate"))
+
+    -- Leaving re-arms OnUpdate for hoverUnfadeDuration countdown
+    Fader:AdjustHover("player", -1)
+    assert.is_not_nil(driver:GetScript("OnUpdate"))
+
+    _G.InCombatLockdown = nil
+    _G.UnitAffectingCombat = nil
+    _G.UnitExists = nil
+    _G.UnitIsDeadOrGhost = nil
+    _G.IsResting = nil
+  end)
 end)
