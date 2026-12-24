@@ -5,6 +5,7 @@ local Config = HL:RegisterModule("Config", {})
 local WINDOW_WIDTH = 900
 local WINDOW_HEIGHT = 650
 local SIDEBAR_WIDTH = 190
+local LOGO_TEXTURE = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_logo"
 
 local configFrame = nil
 local activeTabIndex = 1
@@ -440,8 +441,20 @@ local function EnsureConfigFrame()
     table.insert(_G.UISpecialFrames, "HearthlightConfigFrame")
   end
 
+  local titleBadge = HL.CreateBackdropFrame("Frame", nil, f)
+  titleBadge:SetSize(24, 24)
+  titleBadge:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -10)
+  local titleLogo = titleBadge:CreateTexture(nil, "ARTWORK")
+  titleLogo:SetPoint("TOPLEFT", titleBadge, "TOPLEFT", 2, -2)
+  titleLogo:SetPoint("BOTTOMRIGHT", titleBadge, "BOTTOMRIGHT", -2, 2)
+  titleLogo:SetTexture(LOGO_TEXTURE)
+  titleLogo:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+  if HL.Theme and HL.Theme.RegisterFrame then
+    HL.Theme:RegisterFrame(titleBadge, "button")
+  end
+
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -14)
+  title:SetPoint("LEFT", titleBadge, "RIGHT", 8, 0)
   title:SetText("Hearthlight UI  ·  " .. tostring(HL.version))
   ApplyTextShadow(title)
 
@@ -709,12 +722,18 @@ local function RegisterBlizzardSettingsCanvas()
   end
 
   local canvas = CreateFrame("Frame", "HearthlightBlizzSettingsCanvas")
+  local logo = canvas:CreateTexture(nil, "ARTWORK")
+  logo:SetSize(36, 36)
+  logo:SetPoint("TOPLEFT", canvas, "TOPLEFT", 20, -16)
+  logo:SetTexture(LOGO_TEXTURE)
+  logo:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+
   local title = canvas:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", canvas, "TOPLEFT", 20, -20)
+  title:SetPoint("LEFT", logo, "RIGHT", 10, 0)
   title:SetText("Hearthlight UI  (" .. tostring(HL.version) .. ")")
 
   local desc = canvas:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
+  desc:SetPoint("TOPLEFT", canvas, "TOPLEFT", 20, -64)
   desc:SetWidth(520)
   desc:SetJustifyH("LEFT")
   desc:SetText("Atmosphere-reactive, biome- and weather-driven immersive UI suite.\nUse the buttons below to launch the full categorized Settings window, First-Run Setup Wizard, Frame Edit Mode, or Hover-to-Keybind mode.")
@@ -757,7 +776,7 @@ local function RegisterAddonCompartment()
   end
   pcall(_G.AddonCompartmentFrame.RegisterAddon, _G.AddonCompartmentFrame, {
     text = "Hearthlight UI",
-    icon = "Interface\\Icons\\Spell_Holy_InnerFire",
+    icon = LOGO_TEXTURE,
     notCheckable = true,
     func = function()
       if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then

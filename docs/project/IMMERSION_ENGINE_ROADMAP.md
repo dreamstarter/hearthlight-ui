@@ -107,8 +107,8 @@ Elevates bespoke visual quality and keeps long-term Lua 5.1 maintainability high
 ### Scope & Target Files
 - **`HearthlightUI/Media/Textures/`**: Add procedural painterly/parchment/weathered-stone 9-slice edge plates and extra statusbar fills (woven parchment, frost glass, forged iron, ember glow).
 - **`HearthlightUI/Modules/Skinning.lua`**: Add lightweight time-sliced region walker (`~2–3ms/frame` budget) with weak-keyed caches so deep Blizzard frames (`WorldMapFrame`, `AuctionHouseFrame`, `SettingsPanel`) skin without frame hitches.
-- **`HearthlightUI/UI/Config.lua` -> `HearthlightUI/UI/ConfigPages/*.lua`**: Split monolithic Config page builders into focused modules sharing a compact widget helper API (keeping every file well below Lua 5.1 local/upvalue limits).
+- **`HearthlightUI/UI/Config.lua` -> `HearthlightUI/UI/ConfigPages_World.lua`, `ConfigPages_Combat.lua`, `ConfigPages_Utility.lua`**: Split monolithic Config page builders into focused modules sharing a compact widget helper API (keeping every file well below Lua 5.1 local/upvalue limits).
 
 ### Acceptance Criteria
 - Deep Blizzard frames open smoothly with zero synchronous hitch.
-- Every `ConfigPages/*.lua` file passes `.toc` integrity, `luacheck`, `guardrails.py`, and full unit tests.
+- Every `ConfigPages_*.lua` file passes `.toc` integrity, `luacheck`, `guardrails.py`, and full unit tests.

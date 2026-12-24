@@ -13,7 +13,7 @@ This is a functional synthesis, not a source-port plan. Hearthlight UI remains p
 
 ### Already implemented
 
-- **Runtime footprint:** `35` Lua modules listed in `HearthlightUI/HearthlightUI.toc` (exact match: `0` missing, `0` unlisted, `0` duplicates), `23` bespoke `.tga` textures in `HearthlightUI/Media/Textures/`, `HL.version = "1.2.0-rc1"`, `## X-Curse-Project-ID: 000000`. All `35/35` files compile cleanly with Lua 5.1 `luac -p` and pass `luacheck` with **`0` warnings / `0` errors**.
+- **Runtime footprint:** `38` Lua files listed in `HearthlightUI/HearthlightUI.toc` (`34` registered runtime modules, `0` missing, `0` unlisted, `0` duplicates), `38` bespoke `.tga` textures in `HearthlightUI/Media/Textures/`, packager-aware `HL.version` (`@project-version@` with `"1.2.0"` local fallback), `## X-Curse-Project-ID: 1901116`. All `38/38` files compile cleanly with Lua 5.1 `luac -p` and pass `luacheck` with **`0` warnings / `0` errors**.
 - `Core/Init.lua` provides the `HL` namespace, saved variables, module registration, `OnInitialize`/`OnEnable` lifecycle, slash commands, combat deferral, and public `HL:RegisterMovable` / `HL:RegisterOptionPage` entry points.
 - `Core/Events.lua` centralizes event registration and throttled polling.
 - `Core/Fader.lua` provides alpha-only combat/target/cast/hover fading, dialogue fading, always-visible exceptions, and shared simulation mode.
@@ -21,8 +21,8 @@ This is a functional synthesis, not a source-port plan. Hearthlight UI remains p
 - `Core/Profiles.lua` provides versioned named-profile storage, migration, character/spec assignment, sanitized import/export, and profile activation. All `26` stateful runtime modules (`Atmosphere/ThemeEngine`, `Atmosphere/Weather`, `Core/Fader`, `Core/Init`, all `21` modules under `Modules/`, and `UI/Config`) implement `OnProfileApplied`.
 - `Atmosphere/Biomes.lua`, `Weather.lua`, and `ThemeEngine.lua` provide the core biome/weather/time composition pipeline.
 - `Modules/` contains `23` runtime feature modules: `Vignette`, `Effects`, `UnitFrames`, `CastBar`, `CombatAlerts`, `World`, `Camera`, `Minimap`, `ContextualTray`, `AutoSheathe`, `ActionBars`, `Cooldowns`, `QoL`, `Compat`, `Skinning` (50+ built-in frames, 7 `WINDOW_GROUPS`, `DamageMeter`/`GroupLootFrame1..4`, `biome`/`class`/`gold` accent modes, weak-keyed movable windows), `CharacterPanels` (3-column Character sheet, opaque Professions & clean Talents rework), `Spellbook` (two-page open-book Spellbook with top school tabs & `/hl spellbook`), `DataBar`, `Travel`, `Bags` (with toggleable **Recent** category & combat-safe **Bag Bar toggle**), `Nameplates`, `RaidFrames`, and `SpecProfiles`.
-- `UI/Setup.lua`, `UI/OptionsRegistry.lua`, `UI/StyleCards.lua`, and `UI/Config.lua` provide the first-run wizard, global settings search, reusable style cards, and 15-tab settings dashboard with bottom `Edit & Test` dock.
-- **Tooling & tests:** `.luacheckrc`, `.pkgmeta` (`move-folders: HearthlightUI/HearthlightUI: HearthlightUI`), `24` Busted spec files (`138` passing, `0` failed) plus `tests/mocks/wow_api.lua`, `.tools/guardrails.py`, `.tools/tests/test_guardrails.py` (`7/7` passing), `.github/workflows/ci.yml` (`busted --lua=lua`, **100% green** on `221007a`), and `.github/workflows/release.yml`.
+- `UI/Setup.lua`, `UI/OptionsRegistry.lua`, `UI/StyleCards.lua`, `UI/Config.lua`, `UI/ConfigPages_World.lua`, `UI/ConfigPages_Combat.lua`, and `UI/ConfigPages_Utility.lua` provide the first-run wizard, global settings search, reusable style cards, and modular 15-tab settings dashboard with bottom `Edit & Test` dock.
+- **Tooling & tests:** `.luacheckrc`, `.pkgmeta` (`manual-changelog: CHANGELOG.md`, `move-folders: HearthlightUI/HearthlightUI: HearthlightUI`), `README.md`, `CHANGELOG.md`, `29` Busted spec files (`177` passing, `0` failed) plus `tests/mocks/wow_api.lua`, `.tools/guardrails.py`, `.tools/tests/test_guardrails.py` (`7/7` passing), `.github/workflows/ci.yml` (`busted --lua=lua`, **100% green** on `206f6fd`, run `51645309798`), and `.github/workflows/release.yml`.
 
 ### Important gaps
 
@@ -35,7 +35,8 @@ This is a functional synthesis, not a source-port plan. Hearthlight UI remains p
 - **Nameplates rework & Phase 6D combat depth:** **Live-verified in-game** — reworked `Modules/Nameplates.lua` (`Clean`/`Classic`/`Compact` styles, overlay-only target scale/non-target dimming/gold chevrons, friendly name-only mode, `None`/`%`/`Cur`/`Both` health text, execute highlight, difficulty-colored level/classification/raid markers, interruptible/non-interruptible cast bar with `0.6s` red `"Interrupted"` flash, centered dispel-colored debuffs w/ stacks, updated preview & `ResetDefaults()`); added `Modules/ActionBars.lua` out-of-range/out-of-mana/unusable tint (weak-keyed, secret-safe); added `Modules/RaidFrames.lua` missing class buff badges (`Mage`/`Priest`/`Druid`/`Paladin`, secret-safe); split `UI/Config.lua` into dedicated `Nameplates` and `Raid Frames` tabs.
 - **Minor architectural & polish gaps:** `HL:RegisterOptionPage` is defined in `Core/Init.lua` but not yet consumed by `UI/Config.lua`; `Core/Mover.lua` legacy `Mover:Register` callers are not yet unified onto `HL:RegisterMovable`.
 - **Latest v1.2 polish passes (2026-12-23):** Shipped Weather Forecast & Climate (`Weather.lua` 9-biome climate profiles, phase countdown, 3-slot forecast, movable `HearthlightForecastCard`, `HearthlightWeatherToast`, Medallion tooltip & Alt+Click, `/hl forecast`), silent Biome Zone Title Banners (`World.lua`), `UnitFrames` per-unit name placement (`auto`/`outside`/`inside`/`hidden`) & per-pool buff/debuff hide + X/Y offsets, `CharacterPanels.lua` (3-column Character sheet, opaque Professions & clean Talents rework), `Spellbook.lua` (two-page open-book Spellbook with top school tabs & `/hl spellbook`), `Bags` combat-safe **Bag Bar toggle** + toggleable **Recent** category, and resolved all `luacheck` warnings + CI `busted --lua=lua` + `.pkgmeta` `move-folders` (`100% green` CI run `51451485867`).
-- **Release metadata & live-test checklist:** `HearthlightUI.toc` still has placeholder `## X-Curse-Project-ID: 000000`. Pending final live in-game smoke checks: reworked Character/Professions/Talents/Spellbook panels, `Recent` bags category, and `Travel` waypoints/flight timer.
+- **Immersion Engine Waves 1–4 & post-Wave 4 fixes (2026-12-24):** Completed Waves 1–4 ([IMMERSION_ENGINE_ROADMAP.md](./IMMERSION_ENGINE_ROADMAP.md)): `HL.HookSecure`, `/hl perf`, `/hl taintscan`, idle-poll gating (`0ms` idle `HL_ActionBarTint`), multi-channel After Dark & Player State FX, Attention-Budget Fader & `/hl explore`, `"city"` auto-profiles, painterly/parchment/stone plates + woven/frost/iron/ember fills, async skinning, and modular `ConfigPages_*.lua`. Followed by secure `SecureActionButtonTemplate` Bags & Night Watch Torch (`useOnKeyDown = false`, `type2 = "item"`, `PostClick`), clipped `StatusBar` secret-safe heal/absorb prediction, ActionBars horizontal/vertical orientation & proportional `SetScale` (`24–56px`), `CharacterPanels` `860x510` size-lock + PaperDoll clutter suppression + per-tab titles, and hardened secret-safe `UnitFrames` auras with auto-re-enabling master `showAuras`.
+- **Release metadata:** Ready for CurseForge release packaging (`README.md`, `CHANGELOG.md`, `.pkgmeta` `manual-changelog`, packager-aware `HL.version`, `## X-Curse-Project-ID: 1901116`, and `CF_API_KEY` GitHub Actions secret configured). Push a `v1.2.0*` SemVer tag to publish.
 
 ## 2. Architecture Direction
 
@@ -72,7 +73,7 @@ Do not create a second module lifecycle or a second event bus. Existing modules 
 
 Goal: make every later change mechanically verifiable before adding more feature breadth.
 
-Current status: implemented (`ci.yml`, `release.yml`, `.luacheckrc`, `.pkgmeta`, `16` Busted specs, `.tools/guardrails.py` passing on all `33` runtime files). Remaining: add specs for `Biomes`, `ThemeEngine`, `Events`, and `Effects`.
+Current status: implemented (`ci.yml`, `release.yml`, `.luacheckrc`, `.pkgmeta`, `29` Busted spec files / `177` checks, `.tools/guardrails.py` passing on all `38` runtime Lua files).
 
 Deliverables:
 
@@ -204,7 +205,7 @@ Acceptance gate:
 
 Goal: add the broad feature areas currently planned but absent from the runtime.
 
-Current status: in progress — `Modules/Skinning.lua` (including `NineSlice`/`Bg` fade & restore), `Modules/DataBar.lua` (auto-sizing width), `Modules/Travel.lua`, `Modules/Bags.lua` (full Hearthlight theme, category headers & filter pills, working search, gold/free-slot footer, `B`-key hooks), the `Data, Travel & Bags` & `Blizzard Skins` Config tabs, `/hl bags`, and expanded unit specs are implemented. Remaining for the acceptance gate: live `/console taintLog 1` verification across combat/ESC-menu transitions.
+Current status: complete (`Modules/Skinning.lua` with async time-sliced region walker, `Modules/DataBar.lua`, `Modules/Travel.lua`, `Modules/Bags.lua` with `SecureActionButtonTemplate` slots & vendor/bank/item-use verified taint-free, `Bags` & `Data & Travel` & `Blizzard Skins` Config tabs, `/hl bags`, and full Busted coverage).
 
 Deliverables:
 
@@ -235,7 +236,7 @@ Acceptance gate:
 
 Goal: make the feature-complete addon stable for real users and deployable from CI.
 
-Current status: in progress — `Modules/Compat.lua` opt-in enablement, zone reservation controls, automatic safe-layout application, `.tools/guardrails.py` (passing), CI/release workflows, core unit specs (`Biomes`, `ThemeEngine`, `Events`, `Effects`, `Minimap`), `HL.version = "1.2.0-rc1"`, and refreshed `docs/project/API_PROBE_RESULTS.md` (`1.2.0-rc1` live verification: `32` modules, `0` boot errors) are complete. Remaining gate items: deferred live verification of Blizzard window skinning (`Skinning.lua`) and replacing placeholder `## X-Curse-Project-ID: 000000`.
+Current status: release-ready — `Modules/Compat.lua` opt-in enablement, zone reservation controls, automatic safe-layout application, `.tools/guardrails.py` (passing on `38` Lua files), green CI (`51645309798` on `206f6fd`), `29` Busted spec files (`177` passing), packager-aware `HL.version` (`@project-version@` / `"1.2.0"`), root `README.md` & `CHANGELOG.md`, `## X-Curse-Project-ID: 1901116`, `CF_API_KEY` GitHub Actions secret, and refreshed `docs/project/API_PROBE_RESULTS.md` (`34/34` modules, `0` boot errors, `0` taint) are complete. Push a release tag (`v1.2.0-alpha.1` / `v1.2.0-beta.1` / `v1.2.0`) to trigger `.github/workflows/release.yml`.
 
 Deliverables:
 

@@ -16,7 +16,9 @@ hearthlight-ui/
 ├── .github/workflows/      # ci.yml (PRs/main) and release.yml (tag -> CurseForge)
 ├── .agents/                # Project plugin, subagents, and on-demand skills
 ├── .luacheckrc             # Lua 5.1 + WoW 1.60.1 global lint rules
-├── .pkgmeta                # BigWigsMods/packager packaging & ignore rules
+├── .pkgmeta                # BigWigsMods/packager packaging, changelog & ignore rules
+├── CHANGELOG.md            # Release changelog read by BigWigsMods/packager
+├── README.md               # Public GitHub & CurseForge overview
 └── AGENTS.md               # Ultra-compact always-on workspace invariants
 ```
 
@@ -64,7 +66,7 @@ flowchart LR
 | Tier | Tool / Command | Scope | When Run |
 | :--- | :--- | :--- | :--- |
 | **1. Static & TOC** | `luacheck HearthlightUI --no-color -q` + TOC path check | Lua 5.1 syntax, global leaks, missing/stale `.toc` entries | Every edit & CI |
-| **2. Headless Unit** | `busted --lua=lua tests` | Pure logic across `24` spec files (`138` checks) | Every PR & CI |
+| **2. Headless Unit** | `busted --lua=lua tests` | Pure logic across `29` spec files (`177` checks) | Every PR & CI |
 | **3. In-Game Torture** | `/hl probe`, `/hl test ...`, `/console taintLog 1` | Combat/mount lockdown, stance paging, `IsIndoors()`, Polestar/Questie overlap | Pre-release & milestone gates |
 
 Run the repository guardrails with:
@@ -100,8 +102,9 @@ python .tools/tests/test_guardrails.py
    * Re-runs the CI gate job first; if green, executes `BigWigsMods/packager@v2` with `CF_API_KEY` and `GITHUB_TOKEN`.
    * Publishes the zipped addon to **CurseForge** and creates a matching **GitHub Release** with auto-generated notes.
 3. **One-Time CurseForge Setup:**
-   * Set `## X-Curse-Project-ID: <ID>` and `## Version: @project-version@` in `HearthlightUI/HearthlightUI.toc`.
+   * Set `## X-Curse-Project-ID: 1901116` and keep `## Version: @project-version@` in `HearthlightUI/HearthlightUI.toc`.
    * Add `CF_API_KEY` under GitHub **Settings → Secrets and variables → Actions**.
+   * Keep `CHANGELOG.md` updated before tagging; `.pkgmeta` declares `manual-changelog` and excludes `README.md`/`CHANGELOG.md` from the shipped addon zip.
    * Verify on the first `-alpha.1` upload how CurseForge maps `## Interface: 16001` (*WoW: Forever* `1.60.1`).
 
 ---

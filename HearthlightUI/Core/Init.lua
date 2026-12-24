@@ -4,7 +4,8 @@ _G.BINDING_HEADER_HEARTHLIGHTUI = "Hearthlight UI"
 _G.BINDING_NAME_HEARTHLIGHT_EXPLORE = "Toggle Exploration / Photo Mode"
 
 HL.addonName = addonName
-HL.version = "1.2.0-rc1"
+local PACKAGED_VERSION = "@project-version@"
+HL.version = (PACKAGED_VERSION ~= "@" .. "project-version@") and PACKAGED_VERSION or "1.2.0"
 HL.unpack = table.unpack or unpack
 
 HL.Media = {

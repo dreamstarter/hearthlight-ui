@@ -5,6 +5,7 @@ local Setup = HL:RegisterModule("Setup", {})
 local FRAME_WIDTH = 500
 local FRAME_HEIGHT = 370
 local TOTAL_STEPS = 4
+local LOGO_TEXTURE = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_logo"
 
 local wizardFrame = nil
 local currentStep = 1
@@ -423,10 +424,16 @@ local function EnsureWizardFrame()
   end
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOP", f, "TOP", 0, -14)
+  title:SetPoint("TOP", f, "TOP", 14, -14)
   title:SetText("Hearthlight UI — Setup Wizard")
   ApplyTextShadow(title)
   f.titleText = title
+
+  local titleLogo = f:CreateTexture(nil, "ARTWORK")
+  titleLogo:SetSize(24, 24)
+  titleLogo:SetPoint("RIGHT", title, "LEFT", -8, 0)
+  titleLogo:SetTexture(LOGO_TEXTURE)
+  titleLogo:SetTexCoord(0.06, 0.94, 0.06, 0.94)
 
   local body = CreateFrame("Frame", nil, f)
   body:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -40)

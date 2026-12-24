@@ -1,6 +1,10 @@
 package-as: HearthlightUI
 enable-nolib-creation: no
 
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 move-folders:
   HearthlightUI/HearthlightUI: HearthlightUI
 
@@ -12,6 +16,8 @@ ignore:
   - docs
   - tests
   - AGENTS.md
+  - CHANGELOG.md
+  - README.md
   - .gitignore
   - .luacheckrc
   - .token-counter

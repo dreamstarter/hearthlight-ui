@@ -1,11 +1,12 @@
 ## Interface: 16001
 ## Title: |cFFD4A054Hearthlight UI|r
 ## Notes: Atmosphere-reactive, biome- and weather-driven immersive UI suite for World of Warcraft: Forever.
+## IconTexture: Interface\AddOns\HearthlightUI\Media\Textures\hl_logo
 ## Author: Hearthlight
 ## Version: @project-version@
 ## SavedVariables: HearthlightDB
 ## SavedVariablesPerCharacter: HearthlightCharDB
-## X-Curse-Project-ID: 000000
+## X-Curse-Project-ID: 1901116
 
 Core\Init.lua
 Core\Profiles.lua
