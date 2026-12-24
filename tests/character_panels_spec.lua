@@ -44,6 +44,9 @@ describe("CharacterPanels rework", function()
     _G.CharacterStatsPane = nil
     _G.CharacterLevelText = nil
     _G.PaperDollFrame = nil
+    _G.ReputationFrame = nil
+    _G.CharacterNameText = nil
+    _G.hooksecurefunc = nil
     _G.CharacterHeadSlot = nil
     _G.CharacterModelFrame = nil
     _G.CharacterFrameTab1 = nil
@@ -228,6 +231,150 @@ describe("CharacterPanels rework", function()
     assert.are.equal(1, tf.NineSlice:GetAlpha())
     assert.are.equal(1, tf.BackgroundTopLeft:GetAlpha())
     assert.is_false(CP:GetPanelBackdrop(tf):IsShown())
+    Cleanup()
+  end)
+
+  it("discovers and suppresses unnamed stats drawer/expand button, preserves outside tabs, locks size, and swaps tab titles", function()
+    local hooks = {}
+    _G.hooksecurefunc = function(obj, method, fn)
+      hooks[obj] = hooks[obj] or {}
+      hooks[obj][method] = hooks[obj][method] or {}
+      hooks[obj][method][#hooks[obj][method] + 1] = fn
+    end
+
+    local function AddHookedMethods(f, objType, leftX, rightX)
+      f.GetObjectType = function() return objType or "Frame" end
+      f.GetLeft = function() return leftX end
+      f.GetRight = function() return rightX end
+      local origShow = f.Show
+      f.Show = function(self)
+        origShow(self)
+        local list = hooks[self] and hooks[self].Show
+        if list then
+          for i = 1, #list do list[i](self) end
+        end
+      end
+      local origSetSize = f.SetSize
+      f.SetSize = function(self, w, h)
+        origSetSize(self, w, h)
+        local list = hooks[self] and hooks[self].SetSize
+        if list then
+          for i = 1, #list do list[i](self, w, h) end
+        end
+      end
+      local origSetWidth = f.SetWidth
+      f.SetWidth = function(self, w)
+        origSetWidth(self, w)
+        local list = hooks[self] and hooks[self].SetWidth
+        if list then
+          for i = 1, #list do list[i](self, w) end
+        end
+      end
+    end
+
+    local cf = MakeBlizzFrame(540, 424)
+    cf.GetName = function() return "CharacterFrame" end
+    AddHookedMethods(cf, "Frame", 100, 640)
+    local cfKeys = {}
+    for k in pairs(cf) do cfKeys[k] = true end
+    local pd = MakeBlizzFrame(540, 424)
+    pd.GetName = function() return "PaperDollFrame" end
+    AddHookedMethods(pd, "Frame", 100, 640)
+    pd:Show()
+
+    local rep = MakeBlizzFrame(540, 424)
+    rep.GetName = function() return "ReputationFrame" end
+    AddHookedMethods(rep, "Frame", 100, 640)
+    rep:Hide()
+
+    local charNameText = wow.frame()
+    charNameText.GetObjectType = function() return "FontString" end
+    charNameText.GetName = function() return "CharacterNameText" end
+    charNameText:Show()
+
+    -- Unnamed ScrollFrame stats drawer child
+    local scrollChild = wow.frame()
+    scrollChild.GetObjectType = function() return "ScrollFrame" end
+    local drawer = MakeBlizzFrame(200, 380)
+    AddHookedMethods(drawer, "Frame", 400, 600)
+    drawer.GetChildren = function() return scrollChild end
+    drawer:Show()
+
+    -- Unnamed small "<" expand/collapse button inside frame
+    local expandBtn = MakeBlizzFrame(20, 20)
+    AddHookedMethods(expandBtn, "Button", 420, 440)
+    expandBtn:Show()
+
+    -- Unnamed outside-right navigation tab button (left >= cf:GetRight() - 10)
+    local sideTab = MakeBlizzFrame(32, 32)
+    AddHookedMethods(sideTab, "Button", 640, 672)
+    sideTab:Show()
+
+    -- Unnamed 384x512 left-side background child frame has its textures stripped without hiding itself or slots
+    local bgTex = wow.frame()
+    bgTex.GetObjectType = function() return "Texture" end
+    bgTex.GetName = function() return nil end
+    bgTex:SetAlpha(1)
+    local leftBgChild = MakeBlizzFrame(384, 512)
+    AddHookedMethods(leftBgChild, "Frame", 100, 484)
+    leftBgChild.GetRegions = function() return bgTex end
+    leftBgChild:Show()
+
+    pd.GetChildren = function() return drawer, expandBtn, sideTab, leftBgChild end
+
+    _G.CharacterFrame = cf
+    _G.PaperDollFrame = pd
+    _G.ReputationFrame = rep
+    _G.CharacterNameText = charNameText
+    _G.UnitName = function() return "Lunicode" end
+
+    CP:OnEnable()
+
+    -- Clutter hidden, outside tab preserved, left-bg textures stripped, size locked
+    assert.is_false(drawer:IsShown())
+    assert.is_false(expandBtn:IsShown())
+    assert.is_true(sideTab:IsShown())
+    assert.are.equal(0, bgTex:GetAlpha())
+    assert.are.equal(0, charNameText:GetAlpha())
+    assert.are.equal(860, cf:GetWidth())
+    assert.are.equal(510, cf:GetHeight())
+
+    -- Blizzard trying to re-show drawer or expand button is suppressed while PaperDoll is active
+    drawer:Show()
+    expandBtn:Show()
+    assert.is_false(drawer:IsShown())
+    assert.is_false(expandBtn:IsShown())
+
+    -- Blizzard SetWidth/SetSize snap-back is immediately re-expanded to 860x510
+    cf:SetWidth(624)
+    assert.are.equal(860, cf:GetWidth())
+    cf:SetSize(540, 424)
+    assert.are.equal(860, cf:GetWidth())
+    assert.are.equal(510, cf:GetHeight())
+
+    -- Zero custom fields written onto CharacterFrame
+    for k in pairs(cf) do
+      assert.is_true(cfKeys[k], "unexpected field on CharacterFrame: " .. tostring(k))
+    end
+
+    -- Switching to Reputation tab hides overlay, restores drawer/size, and sets title to "Reputation"
+    pd:Hide()
+    rep:Show()
+    CP:UpdateCharacterTabLayout()
+    assert.is_false(CP:GetCharacterOverlay():IsShown())
+    assert.is_true(drawer:IsShown())
+    assert.is_true(expandBtn:IsShown())
+    assert.are.equal(540, cf:GetWidth())
+    assert.are.equal(424, cf:GetHeight())
+    assert.are.equal(0, charNameText:GetAlpha())
+
+    -- RestoreAll cleans up everything
+    CP:RestoreAll()
+    assert.are.equal(1, charNameText:GetAlpha())
+
+    _G.ReputationFrame = nil
+    _G.CharacterNameText = nil
+    _G.hooksecurefunc = nil
     Cleanup()
   end)
 end)

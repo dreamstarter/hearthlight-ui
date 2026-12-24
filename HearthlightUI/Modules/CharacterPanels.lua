@@ -13,6 +13,7 @@ local CHARACTER_SUBFRAMES = {
   "ReputationFrame",
   "SkillFrame",
   "HonorFrame",
+  "PVPFrame",
   "TokenFrame",
   "CharacterStatsFrame",
 }
@@ -21,9 +22,34 @@ local PAPERDOLL_HIDE_LIST = {
   "CharacterFrameInset",
   "CharacterFrameInsetRight",
   "CharacterStatsPane",
+  "CharacterStatsPaneScrollFrame",
+  "CharacterFrameStatPane",
+  "CharacterFrameStats",
   "PaperDollSidebarTabs",
+  "PaperDollSidebarTab1",
+  "PaperDollSidebarTab2",
+  "PaperDollSidebarTab3",
+  "PaperDollEquipmentManagerPane",
+  "PaperDollTitlesPane",
   "CharacterFrameExpandButton",
   "CharacterLevelText",
+  "CharacterTitleText",
+  "CharacterGuildText",
+}
+
+local CLUTTER_NAME_KEYWORDS = {
+  "stat", "inset", "expand", "collapse", "sidebar",
+  "equipmgr", "equipmentmanager", "titlepane", "titlespane",
+  "attribute", "resistance", "drawer", "rightpane", "paperdollframebg",
+}
+
+local SUBFRAME_TITLES = {
+  ReputationFrame = "Reputation",
+  SkillFrame = "Skills",
+  HonorFrame = "Player vs. Player",
+  PVPFrame = "Player vs. Player",
+  TokenFrame = "Currency",
+  CharacterStatsFrame = "Statistics",
 }
 
 local PROFESSION_FRAMES = {
@@ -85,6 +111,8 @@ local savedGeometry = setmetatable({}, { __mode = "k" })
 local panelBackdrops = setmetatable({}, { __mode = "k" })
 local slotOverlays = setmetatable({}, { __mode = "k" })
 local hookedFrames = setmetatable({}, { __mode = "k" })
+local hookedShowSuppress = setmetatable({}, { __mode = "k" })
+local hookedObjMethods = setmetatable({}, { __mode = "k" })
 local sideTabBorders = setmetatable({}, { __mode = "k" })
 local hookedGlobals = {}
 
@@ -95,6 +123,12 @@ local uiState = {
   statRowsLeft = {},
   statRowsRight = {},
   characterReworked = false,
+  paperDollActive = false,
+  applyingCharSize = false,
+  pendingSizeSync = false,
+  suppressingChild = false,
+  hiddenPaperDollFrames = {},
+  hiddenPaperDollSet = setmetatable({}, { __mode = "k" }),
   talentsReworked = {},
   professionsReworked = {},
   inLayoutSync = false,
@@ -256,7 +290,13 @@ local function HideChildFrame(f)
     hiddenBlizzFrames[f] = wasShown
   end
   if f.SetAlpha then pcall(f.SetAlpha, f, 0) end
-  if f.Hide then pcall(f.Hide, f) end
+  if f.Hide then
+    SafeCombat("HL_CP_Hide_" .. tostring(f), function()
+      if f and not IsForbiddenSafe(f) and f.Hide then
+        pcall(f.Hide, f)
+      end
+    end)
+  end
 end
 
 local function RestoreChildFrame(f)
@@ -381,7 +421,11 @@ end
 
 local function GetBlizzTitleFS(frame)
   if not frame then return nil end
-  local fName = frame.GetName and select(2, pcall(frame.GetName, frame)) or nil
+  local fName = nil
+  if frame.GetName then
+    local ok, n = pcall(frame.GetName, frame)
+    if ok and type(n) == "string" and not IsSecret(n) then fName = n end
+  end
   local tc = frame.TitleContainer
   if tc and tc.TitleText then
     return tc.TitleText
@@ -389,13 +433,9 @@ local function GetBlizzTitleFS(frame)
   if frame.TitleText then
     return frame.TitleText
   end
-  if type(fName) == "string" then
+  if fName then
     local byName = rawget(_G, fName .. "TitleText")
     if byName then return byName end
-    if fName == "CharacterFrame" then
-      local cn = rawget(_G, "CharacterNameText")
-      if cn then return cn end
-    end
   end
   return nil
 end
@@ -403,8 +443,12 @@ end
 local function GetBlizzCloseBtn(frame)
   if not frame then return nil end
   if frame.CloseButton then return frame.CloseButton end
-  local fName = frame.GetName and select(2, pcall(frame.GetName, frame)) or nil
-  if type(fName) == "string" then
+  local fName = nil
+  if frame.GetName then
+    local ok, n = pcall(frame.GetName, frame)
+    if ok and type(n) == "string" and not IsSecret(n) then fName = n end
+  end
+  if fName then
     local byName = rawget(_G, fName .. "CloseButton")
     if byName then return byName end
   end
@@ -462,6 +506,28 @@ local function HideBlizzTitleAndClose(frame, fallbackTitle)
     if ok and fName == "CharacterFrame" then
       local cn = rawget(_G, "CharacterNameText")
       if cn then HideRegion(cn) end
+      local ct = rawget(_G, "CharacterFrameTitleText")
+      if ct then HideRegion(ct) end
+      if frame.GetRegions then
+        local rOk, regions = pcall(function() return { frame:GetRegions() } end)
+        if rOk and regions then
+          for i = 1, #regions do
+            local r = regions[i]
+            if r and r.GetObjectType then
+              local otOk, ot = pcall(r.GetObjectType, r)
+              if otOk and ot == "FontString" and r.GetName then
+                local nOk, rName = pcall(r.GetName, r)
+                if nOk and type(rName) == "string" then
+                  local low = string.lower(rName)
+                  if string.find(low, "title", 1, true) or string.find(low, "nametext", 1, true) then
+                    HideRegion(r)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
     end
   end
   SyncFrameTitle(frame, fallbackTitle)
@@ -721,7 +787,11 @@ local function UpdateEquipSlotOverlays()
       if ov.labelText and ov.labelText.SetTextColor then
         ov.labelText:SetTextColor(c.tm[1], c.tm[2], c.tm[3], 1)
       end
-      local link = (type(getLink) == "function") and select(2, pcall(getLink, "player", entry.id)) or nil
+      local link = nil
+      if type(getLink) == "function" then
+        local okL, lVal = pcall(getLink, "player", entry.id)
+        if okL then link = lVal end
+      end
       if type(link) == "string" and not IsSecret(link) then
         local q = 1
         if type(getQuality) == "function" then
@@ -945,9 +1015,30 @@ function CharacterPanels:RefreshCharacterStats()
   end
 
   local leftLines, rightLines = BuildStatsLines()
-  PopulateStatColumn(ov.statsFrame, uiState.statRowsLeft, leftLines, 0, 148, c)
-  PopulateStatColumn(ov.statsFrame, uiState.statRowsRight, rightLines, 166, 148, c)
+  PopulateStatColumn(ov.statsFrame, uiState.statRowsLeft, leftLines, 10, 144, c)
+  PopulateStatColumn(ov.statsFrame, uiState.statRowsRight, rightLines, 168, 144, c)
   UpdateEquipSlotOverlays()
+end
+
+local function ApplyOverlayTheme(ov, tokensOverride)
+  if not ov then
+    return
+  end
+  local c = ResolveColors(tokensOverride)
+  local cardBg = { c.bg[1] * 0.72, c.bg[2] * 0.72, c.bg[3] * 0.72, 0.72 }
+  local cardBd = { c.bd[1], c.bd[2], c.bd[3], 0.35 }
+  if ov.equipCard then ApplyFlatBackdrop(ov.equipCard, cardBg, cardBd, 0.72) end
+  if ov.modelCard then ApplyFlatBackdrop(ov.modelCard, cardBg, cardBd, 0.42) end
+  if ov.statsFrame then ApplyFlatBackdrop(ov.statsFrame, cardBg, cardBd, 0.72) end
+  if ov.eqHead and ov.eqHead.SetTextColor then ov.eqHead:SetTextColor(c.accent[1], c.accent[2], c.accent[3], 1) end
+  if ov.eqLine and ov.eqLine.SetColorTexture then ov.eqLine:SetColorTexture(c.accent[1], c.accent[2], c.accent[3], 0.45) end
+  if ov.wepLine and ov.wepLine.SetColorTexture then ov.wepLine:SetColorTexture(c.accent[1], c.accent[2], c.accent[3], 0.25) end
+  if ov.statsFrame and ov.statsFrame.stHead and ov.statsFrame.stHead.SetTextColor then
+    ov.statsFrame.stHead:SetTextColor(c.accent[1], c.accent[2], c.accent[3], 1)
+  end
+  if ov.statsFrame and ov.statsFrame.stLine and ov.statsFrame.stLine.SetColorTexture then
+    ov.statsFrame.stLine:SetColorTexture(c.accent[1], c.accent[2], c.accent[3], 0.45)
+  end
 end
 
 local function EnsureCharacterOverlay(charFrame)
@@ -958,53 +1049,358 @@ local function EnsureCharacterOverlay(charFrame)
   local ov = CreateFrame("Frame", "HearthlightCharacterOverlay", parent)
   ov:SetPoint("TOPLEFT", charFrame, "TOPLEFT", 12, -(HEADER_H + 8))
   ov:SetPoint("BOTTOMRIGHT", charFrame, "BOTTOMRIGHT", -12, 12)
+  if ov.SetFrameLevel then
+    local cfLvl = (charFrame.GetFrameLevel and charFrame:GetFrameLevel()) or 2
+    local pd = rawget(_G, "PaperDollFrame")
+    local pdLvl = (pd and not IsForbiddenSafe(pd) and pd.GetFrameLevel and pd:GetFrameLevel()) or 2
+    ov:SetFrameLevel(math.max(cfLvl, pdLvl) + 8)
+  end
   if ov.EnableMouse then ov:EnableMouse(false) end
 
+  local ovLvl = (ov.GetFrameLevel and ov:GetFrameLevel()) or 6
+
+  local equipCard = MakeBackdropFrame("Frame", nil, ov)
+  equipCard:SetPoint("TOPLEFT", ov, "TOPLEFT", 0, 0)
+  equipCard:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 250, 0)
+  if equipCard.SetFrameLevel then equipCard:SetFrameLevel(ovLvl) end
+  if equipCard.EnableMouse then equipCard:EnableMouse(false) end
+  ov.equipCard = equipCard
+
+  local modelCard = MakeBackdropFrame("Frame", nil, ov)
+  modelCard:SetPoint("TOPLEFT", ov, "TOPLEFT", 256, 0)
+  modelCard:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 506, 0)
+  if modelCard.SetFrameLevel then modelCard:SetFrameLevel(ovLvl) end
+  if modelCard.EnableMouse then modelCard:EnableMouse(false) end
+  ov.modelCard = modelCard
+
   local eqHead = ov:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  eqHead:SetPoint("TOPLEFT", ov, "TOPLEFT", 8, -4)
+  eqHead:SetPoint("TOPLEFT", equipCard, "TOPLEFT", 10, -6)
   eqHead:SetText("Equipment")
   ov.eqHead = eqHead
 
   local eqLine = ov:CreateTexture(nil, "ARTWORK")
   eqLine:SetHeight(1)
-  eqLine:SetPoint("TOPLEFT", ov, "TOPLEFT", 4, -22)
-  eqLine:SetPoint("TOPRIGHT", ov, "TOPLEFT", 248, -22)
+  eqLine:SetPoint("TOPLEFT", equipCard, "TOPLEFT", 8, -24)
+  eqLine:SetPoint("TOPRIGHT", equipCard, "TOPRIGHT", -8, -24)
   if eqLine.SetColorTexture then eqLine:SetColorTexture(0.88, 0.66, 0.32, 0.45) end
   ov.eqLine = eqLine
 
   local wepLine = ov:CreateTexture(nil, "ARTWORK")
   wepLine:SetHeight(1)
-  wepLine:SetPoint("TOPLEFT", ov, "TOPLEFT", 4, -280)
-  wepLine:SetPoint("TOPRIGHT", ov, "TOPLEFT", 248, -280)
+  wepLine:SetPoint("TOPLEFT", equipCard, "TOPLEFT", 8, -280)
+  wepLine:SetPoint("TOPRIGHT", equipCard, "TOPRIGHT", -8, -280)
   if wepLine.SetColorTexture then wepLine:SetColorTexture(0.88, 0.66, 0.32, 0.25) end
   ov.wepLine = wepLine
 
   uiState.heroTitleFs = ov:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  uiState.heroTitleFs:SetPoint("TOP", ov, "TOPLEFT", 380, -4)
+  uiState.heroTitleFs:SetPoint("TOP", modelCard, "TOP", 0, -6)
 
   uiState.heroGuildFs = ov:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   uiState.heroGuildFs:SetPoint("TOP", uiState.heroTitleFs, "BOTTOM", 0, -2)
 
-  local statsFrame = CreateFrame("Frame", nil, ov)
-  statsFrame:SetPoint("TOPLEFT", ov, "TOPLEFT", 514, 0)
-  statsFrame:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", -4, 0)
+  local statsFrame = MakeBackdropFrame("Frame", nil, ov)
+  statsFrame:SetPoint("TOPLEFT", ov, "TOPLEFT", 512, 0)
+  statsFrame:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", 0, 0)
+  if statsFrame.SetFrameLevel then statsFrame:SetFrameLevel(ovLvl) end
   if statsFrame.EnableMouse then statsFrame:EnableMouse(false) end
 
   local stHead = statsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  stHead:SetPoint("TOP", statsFrame, "TOP", 0, -4)
+  stHead:SetPoint("TOP", statsFrame, "TOP", 0, -6)
   stHead:SetText("Statistics")
   statsFrame.stHead = stHead
 
   local stLine = statsFrame:CreateTexture(nil, "ARTWORK")
   stLine:SetHeight(1)
-  stLine:SetPoint("TOPLEFT", statsFrame, "TOPLEFT", 0, -22)
-  stLine:SetPoint("TOPRIGHT", statsFrame, "TOPRIGHT", 0, -22)
+  stLine:SetPoint("TOPLEFT", statsFrame, "TOPLEFT", 8, -24)
+  stLine:SetPoint("TOPRIGHT", statsFrame, "TOPRIGHT", -8, -24)
   if stLine.SetColorTexture then stLine:SetColorTexture(0.88, 0.66, 0.32, 0.45) end
   statsFrame.stLine = stLine
 
   ov.statsFrame = statsFrame
   uiState.charOverlay = ov
+  ApplyOverlayTheme(ov)
   return ov
+end
+
+local function HookObjectMethodOnce(obj, method, key, callback)
+  if not obj or type(obj[method]) ~= "function" then
+    return
+  end
+  local seen = hookedObjMethods[obj]
+  if not seen then
+    seen = {}
+    hookedObjMethods[obj] = seen
+  end
+  if seen[method] then
+    return
+  end
+  if HL.HookSecure then
+    local ok = HL.HookSecure(obj, method, key, callback)
+    if ok then
+      seen[method] = true
+    end
+  elseif type(rawget(_G, "hooksecurefunc")) == "function" then
+    seen[method] = true
+    pcall(_G.hooksecurefunc, obj, method, callback)
+  end
+end
+
+local function SuppressPaperDollFrame(f)
+  if not f or IsForbiddenSafe(f) then
+    return
+  end
+  if not uiState.hiddenPaperDollSet[f] then
+    HideChildFrame(f)
+    uiState.hiddenPaperDollSet[f] = true
+    uiState.hiddenPaperDollFrames[#uiState.hiddenPaperDollFrames + 1] = f
+  else
+    if f.SetAlpha then pcall(f.SetAlpha, f, 0) end
+    if f.Hide then
+      SafeCombat("HL_CP_Hide_" .. tostring(f), function()
+        if uiState.characterReworked and uiState.paperDollActive and not IsForbiddenSafe(f) and f.Hide then
+          pcall(f.Hide, f)
+        end
+      end)
+    end
+  end
+  if not hookedShowSuppress[f] and type(f.Show) == "function" then
+    local key = "HL_CP_Hide_" .. tostring(f)
+    local fn = function(self)
+      if uiState.suppressingChild or not uiState.characterReworked or not uiState.paperDollActive then
+        return
+      end
+      if IsForbiddenSafe(self) then
+        return
+      end
+      uiState.suppressingChild = true
+      if self.SetAlpha then pcall(self.SetAlpha, self, 0) end
+      if self.Hide then
+        SafeCombat(key, function()
+          if uiState.characterReworked and uiState.paperDollActive and not IsForbiddenSafe(self) and self.Hide then
+            pcall(self.Hide, self)
+          end
+        end)
+      end
+      uiState.suppressingChild = false
+    end
+    if HL.HookSecure then
+      local ok = HL.HookSecure(f, "Show", key, fn)
+      if ok then hookedShowSuppress[f] = true end
+    elseif type(rawget(_G, "hooksecurefunc")) == "function" then
+      hookedShowSuppress[f] = true
+      pcall(_G.hooksecurefunc, f, "Show", fn)
+    end
+  end
+end
+
+local function RestoreAllPaperDollHidden()
+  for i = 1, #uiState.hiddenPaperDollFrames do
+    local f = uiState.hiddenPaperDollFrames[i]
+    uiState.hiddenPaperDollSet[f] = nil
+    RestoreChildFrame(f)
+  end
+  uiState.hiddenPaperDollFrames = {}
+end
+
+local function FrameContainsScroll(frame)
+  if not frame or IsForbiddenSafe(frame) then
+    return false
+  end
+  if frame.GetObjectType then
+    local okT, ot = pcall(frame.GetObjectType, frame)
+    if okT and (ot == "ScrollFrame" or ot == "Slider") then
+      return true
+    end
+  end
+  if frame.GetChildren then
+    local okC, children = pcall(function() return { frame:GetChildren() } end)
+    if okC and children then
+      for i = 1, #children do
+        local c = children[i]
+        if c and not IsForbiddenSafe(c) and c.GetObjectType then
+          local okT, ot = pcall(c.GetObjectType, c)
+          if okT and (ot == "ScrollFrame" or ot == "Slider") then
+            return true
+          end
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function IsWhitelistedCharacterChild(child, cf, pd, equipSet, subSet)
+  if not child or child == cf or child == pd or child == uiState.charOverlay then
+    return true
+  end
+  local bdEntry = panelBackdrops[cf]
+  if bdEntry and (child == bdEntry.frame or child == bdEntry.closeBtn) then
+    return true
+  end
+  if child == rawget(_G, "PaperDollItemsFrame")
+    or child == rawget(_G, "CharacterModelScene")
+    or child == rawget(_G, "CharacterModelFrame")
+    or child == rawget(_G, "CharacterAmmoSlot") then
+    return true
+  end
+  if equipSet[child] or subSet[child] then
+    return true
+  end
+  local cName = nil
+  if child.GetName then
+    local okN, n = pcall(child.GetName, child)
+    if okN and type(n) == "string" then
+      cName = n
+    end
+  end
+  if cName then
+    if string.sub(cName, 1, 11) == "Hearthlight" then
+      return true
+    end
+    local low = string.lower(cName)
+    if string.find(low, "tab", 1, true) and not string.find(low, "sidebar", 1, true) then
+      return true
+    end
+  end
+  if child.GetLeft and cf.GetRight then
+    local okL, rawL = pcall(child.GetLeft, child)
+    local okR, rawR = pcall(cf.GetRight, cf)
+    local childLeft = okL and SafeNumber(rawL) or nil
+    local cfRight = okR and SafeNumber(rawR) or nil
+    if childLeft and cfRight and childLeft >= (cfRight - 10) then
+      return true
+    end
+  end
+  return false
+end
+
+local function NameMatchesClutter(child)
+  if not child or not child.GetName then
+    return false
+  end
+  local okN, n = pcall(child.GetName, child)
+  if not okN or type(n) ~= "string" then
+    return false
+  end
+  local low = string.lower(n)
+  for i = 1, #CLUTTER_NAME_KEYWORDS do
+    if string.find(low, CLUTTER_NAME_KEYWORDS[i], 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+local function IsSmallButton(child)
+  if not child or not child.GetObjectType then
+    return false
+  end
+  local okT, ot = pcall(child.GetObjectType, child)
+  if not okT or ot ~= "Button" then
+    return false
+  end
+  local okW, rawW = false, nil
+  if child.GetWidth then
+    okW, rawW = pcall(child.GetWidth, child)
+  end
+  local okH, rawH = false, nil
+  if child.GetHeight then
+    okH, rawH = pcall(child.GetHeight, child)
+  end
+  local w = okW and SafeNumber(rawW) or nil
+  local h = okH and SafeNumber(rawH) or nil
+  return (w and h and w <= 36 and h <= 36) or false
+end
+
+local function HidePaperDollClutter(cf, pd)
+  for i = 1, #PAPERDOLL_HIDE_LIST do
+    local sub = rawget(_G, PAPERDOLL_HIDE_LIST[i])
+    if sub then SuppressPaperDollFrame(sub) end
+  end
+
+  local fieldNames = {
+    "Inset", "InsetRight", "RightInset", "StatsPane", "CharacterStatsPane",
+    "ExpandButton", "CollapseButton", "StatsFrame", "RightPane", "SidebarTabs",
+    "LevelText", "TitleText",
+  }
+  local roots = { cf, pd }
+  for r = 1, #roots do
+    local root = roots[r]
+    if root and not IsForbiddenSafe(root) then
+      for i = 1, #fieldNames do
+        local f = root[fieldNames[i]]
+        if f and not IsForbiddenSafe(f) then
+          local isFS = false
+          if f.GetObjectType then
+            local okT, ot = pcall(f.GetObjectType, f)
+            if okT and ot == "FontString" then isFS = true end
+          end
+          if isFS then
+            HideRegion(f)
+          else
+            SuppressPaperDollFrame(f)
+          end
+        end
+      end
+    end
+  end
+
+  local equipSet = {}
+  for i = 1, #EQUIP_GRID do
+    local btn = rawget(_G, EQUIP_GRID[i].name)
+    if btn then equipSet[btn] = true end
+  end
+  local subSet = {}
+  for i = 1, #CHARACTER_SUBFRAMES do
+    local sf = rawget(_G, CHARACTER_SUBFRAMES[i])
+    if sf then subSet[sf] = true end
+  end
+
+  for r = 1, #roots do
+    local root = roots[r]
+    if root and not IsForbiddenSafe(root) and root.GetChildren then
+      local okC, children = pcall(function() return { root:GetChildren() } end)
+      if okC and children then
+        for i = 1, #children do
+          local child = children[i]
+          if child and not IsForbiddenSafe(child) and not IsWhitelistedCharacterChild(child, cf, pd, equipSet, subSet) then
+            if NameMatchesClutter(child) or FrameContainsScroll(child) or IsSmallButton(child) then
+              SuppressPaperDollFrame(child)
+            else
+              StripFrameChrome(child, true)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+local function EnforceCharacterSize(cf)
+  if not cf or IsForbiddenSafe(cf) or not cf.SetSize then
+    return
+  end
+  SafeCombat("HL_CP_EnforceSize", function()
+    if not uiState.characterReworked or not uiState.paperDollActive or IsForbiddenSafe(cf) or not cf.SetSize then
+      return
+    end
+    uiState.applyingCharSize = true
+    pcall(cf.SetSize, cf, CHAR_W, CHAR_H)
+    uiState.applyingCharSize = false
+  end)
+end
+
+local function DetectActiveSubframeTitle()
+  for name, title in pairs(SUBFRAME_TITLES) do
+    local sf = rawget(_G, name)
+    if sf and not IsForbiddenSafe(sf) and sf.IsShown then
+      local ok, shown = pcall(sf.IsShown, sf)
+      if ok and shown then
+        return title
+      end
+    end
+  end
+  return "Character"
 end
 
 local function UpdateCharacterTabLayout()
@@ -1015,44 +1411,59 @@ local function UpdateCharacterTabLayout()
   if not cf or IsForbiddenSafe(cf) then
     return
   end
-  uiState.inLayoutSync = true
   SafeCombat("HL_CP_TabLayout", function()
+    if uiState.inLayoutSync or not uiState.characterReworked or IsForbiddenSafe(cf) then
+      return
+    end
+    uiState.inLayoutSync = true
     local pd = rawget(_G, "PaperDollFrame")
-    local paperDollActive = (pd == nil) or (pd.IsShown and pd:IsShown())
+    local paperDollActive = true
+    if pd and not IsForbiddenSafe(pd) and pd.IsShown then
+      local okS, shown = pcall(pd.IsShown, pd)
+      if okS then paperDollActive = shown and true or false end
+    end
+    local entry = panelBackdrops[cf]
     if paperDollActive then
+      uiState.paperDollActive = true
       SaveGeometry(cf)
-      if cf.SetSize then pcall(cf.SetSize, cf, CHAR_W, CHAR_H) end
-      for i = 1, #PAPERDOLL_HIDE_LIST do
-        local sub = rawget(_G, PAPERDOLL_HIDE_LIST[i])
-        if sub then HideChildFrame(sub) end
-      end
-      if pd and pd.Inset then HideChildFrame(pd.Inset) end
-      if cf.InsetRight then HideChildFrame(cf.InsetRight) end
+      EnforceCharacterSize(cf)
+      HidePaperDollClutter(cf, pd)
       local ov = EnsureCharacterOverlay(cf)
       ov:Show()
       CharacterPanels:RefreshCharacterStats()
-      SyncFrameTitle(cf, StatSafe(_G.UnitName, "player") or "Character")
-    else
-      if uiState.charOverlay then uiState.charOverlay:Hide() end
-      for i = 1, #PAPERDOLL_HIDE_LIST do
-        local sub = rawget(_G, PAPERDOLL_HIDE_LIST[i])
-        if sub then RestoreChildFrame(sub) end
+      if entry and entry.titleText then
+        entry.titleText:SetText(tostring(StatSafe(_G.UnitName, "player") or "Character"))
       end
-      if cf.InsetRight then RestoreChildFrame(cf.InsetRight) end
+    else
+      uiState.paperDollActive = false
+      if uiState.charOverlay then uiState.charOverlay:Hide() end
+      RestoreAllPaperDollHidden()
+      uiState.applyingCharSize = true
       RestoreGeometry(cf)
-      SyncFrameTitle(cf, "Character")
+      uiState.applyingCharSize = false
+      if entry and entry.titleText then
+        entry.titleText:SetText(DetectActiveSubframeTitle())
+      end
     end
     SkinSideTabs(cf)
+    uiState.inLayoutSync = false
   end)
-  uiState.inLayoutSync = false
 end
 
 local function HookGlobalOnce(fnName, callback)
   if hookedGlobals[fnName] then
     return
   end
+  if type(rawget(_G, fnName)) ~= "function" then
+    return
+  end
+  if HL.HookSecure then
+    local ok = HL.HookSecure(_G, fnName, "HL_CP_Global_" .. fnName, callback)
+    if ok then hookedGlobals[fnName] = true end
+    return
+  end
   local hook = rawget(_G, "hooksecurefunc")
-  if type(hook) == "function" and type(rawget(_G, fnName)) == "function" then
+  if type(hook) == "function" then
     hookedGlobals[fnName] = true
     pcall(hook, fnName, callback)
   end
@@ -1063,9 +1474,17 @@ local function ApplyCharacterRework()
   if not cf or IsForbiddenSafe(cf) then
     return
   end
+  if uiState.characterReworked then
+    UpdateCharacterTabLayout()
+    return
+  end
   SafeCombat("HL_CP_ApplyChar", function()
     SaveGeometry(cf)
     StripFrameChrome(cf, true)
+    local pdItems = rawget(_G, "PaperDollItemsFrame")
+    if pdItems and not IsForbiddenSafe(pdItems) then
+      StripFrameChrome(pdItems, true)
+    end
     HideBlizzTitleAndClose(cf, StatSafe(_G.UnitName, "player") or "Character")
     for i = 1, #CHARACTER_SUBFRAMES do
       local sub = rawget(_G, CHARACTER_SUBFRAMES[i])
@@ -1082,6 +1501,9 @@ local function ApplyCharacterRework()
       if btn and not IsForbiddenSafe(btn) then
         SaveGeometry(btn)
         if btn.SetSize then pcall(btn.SetSize, btn, SLOT_SIZE, SLOT_SIZE) end
+        if btn.SetFrameLevel and ov.GetFrameLevel then
+          pcall(btn.SetFrameLevel, btn, (ov:GetFrameLevel() or 6) + 2)
+        end
         if btn.ClearAllPoints and btn.SetPoint then
           local x = 14 + entry.col * SLOT_COL_W
           local y = -32 - entry.row * SLOT_ROW_H
@@ -1103,12 +1525,15 @@ local function ApplyCharacterRework()
     if model and not IsForbiddenSafe(model) then
       SaveGeometry(model)
       StripFrameChrome(model, true)
+      if model.SetFrameLevel and ov.GetFrameLevel then
+        pcall(model.SetFrameLevel, model, (ov:GetFrameLevel() or 6) + 1)
+      end
       if model.ClearAllPoints and model.SetPoint then
         pcall(model.ClearAllPoints, model)
-        pcall(model.SetPoint, model, "TOP", ov, "TOPLEFT", 380, -48)
+        pcall(model.SetPoint, model, "TOP", ov, "TOPLEFT", 381, -46)
       end
       if model.SetSize then
-        pcall(model.SetSize, model, 230, 350)
+        pcall(model.SetSize, model, 236, 380)
       end
     end
 
@@ -1116,12 +1541,51 @@ local function ApplyCharacterRework()
       hookedFrames[cf] = true
       pcall(cf.HookScript, cf, "OnShow", UpdateCharacterTabLayout)
     end
-    local pd = rawget(_G, "PaperDollFrame")
-    if pd and not hookedFrames[pd] and pd.HookScript then
-      hookedFrames[pd] = true
-      pcall(pd.HookScript, pd, "OnShow", UpdateCharacterTabLayout)
-      pcall(pd.HookScript, pd, "OnHide", UpdateCharacterTabLayout)
+    for i = 1, #CHARACTER_SUBFRAMES do
+      local sf = rawget(_G, CHARACTER_SUBFRAMES[i])
+      if sf and not IsForbiddenSafe(sf) and not hookedFrames[sf] and sf.HookScript then
+        hookedFrames[sf] = true
+        pcall(sf.HookScript, sf, "OnShow", UpdateCharacterTabLayout)
+        if CHARACTER_SUBFRAMES[i] == "PaperDollFrame" then
+          pcall(sf.HookScript, sf, "OnHide", UpdateCharacterTabLayout)
+        end
+      end
     end
+
+    local function OnCharSizeChanged()
+      if not uiState.characterReworked or not uiState.paperDollActive or uiState.applyingCharSize then
+        return
+      end
+      local curW, curH = nil, nil
+      if cf.GetWidth then
+        local okW, valW = pcall(cf.GetWidth, cf)
+        if okW then curW = SafeNumber(valW) end
+      end
+      if cf.GetHeight then
+        local okH, valH = pcall(cf.GetHeight, cf)
+        if okH then curH = SafeNumber(valH) end
+      end
+      if (curW and math.abs(curW - CHAR_W) > 1) or (curH and math.abs(curH - CHAR_H) > 1) then
+        if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+          if uiState.pendingSizeSync then return end
+          uiState.pendingSizeSync = true
+          _G.C_Timer.After(0, function()
+            uiState.pendingSizeSync = false
+            if uiState.characterReworked and uiState.paperDollActive then
+              EnforceCharacterSize(cf)
+            end
+          end)
+        else
+          EnforceCharacterSize(cf)
+        end
+      end
+    end
+    HookObjectMethodOnce(cf, "SetSize", "HL_CP_CF_SetSize", OnCharSizeChanged)
+    HookObjectMethodOnce(cf, "SetWidth", "HL_CP_CF_SetWidth", OnCharSizeChanged)
+    HookObjectMethodOnce(cf, "UpdateSize", "HL_CP_CF_UpdateSize", UpdateCharacterTabLayout)
+    HookObjectMethodOnce(cf, "Expand", "HL_CP_CF_Expand", UpdateCharacterTabLayout)
+    HookObjectMethodOnce(cf, "Collapse", "HL_CP_CF_Collapse", UpdateCharacterTabLayout)
+
     HookGlobalOnce("CharacterFrame_Expand", UpdateCharacterTabLayout)
     HookGlobalOnce("CharacterFrame_Collapse", UpdateCharacterTabLayout)
     HookGlobalOnce("CharacterFrame_ShowSubFrame", UpdateCharacterTabLayout)
@@ -1138,7 +1602,9 @@ local function RestoreCharacterRework()
   end
   local cf = rawget(_G, "CharacterFrame")
   SafeCombat("HL_CP_RestoreChar", function()
+    uiState.paperDollActive = false
     if uiState.charOverlay then uiState.charOverlay:Hide() end
+    RestoreAllPaperDollHidden()
     for i = 1, #PAPERDOLL_HIDE_LIST do
       local sub = rawget(_G, PAPERDOLL_HIDE_LIST[i])
       if sub then RestoreChildFrame(sub) end
@@ -1161,7 +1627,9 @@ local function RestoreCharacterRework()
     end
     if cf and not IsForbiddenSafe(cf) then
       if cf.InsetRight then RestoreChildFrame(cf.InsetRight) end
+      uiState.applyingCharSize = true
       RestoreGeometry(cf)
+      uiState.applyingCharSize = false
       RestoreFrameChrome(cf)
       RestoreBlizzTitleAndClose(cf)
       local bd = panelBackdrops[cf]
@@ -1171,6 +1639,10 @@ local function RestoreCharacterRework()
     for i = 1, #CHARACTER_SUBFRAMES do
       local sub = rawget(_G, CHARACTER_SUBFRAMES[i])
       if sub then RestoreFrameChrome(sub) end
+    end
+    local pdItems = rawget(_G, "PaperDollItemsFrame")
+    if pdItems and not IsForbiddenSafe(pdItems) then
+      RestoreFrameChrome(pdItems)
     end
     uiState.characterReworked = false
   end)
@@ -1268,6 +1740,9 @@ end
 function CharacterPanels:RefreshTheme(tokensOverride)
   for _, entry in pairs(panelBackdrops) do
     ApplyPanelBackdropTheme(entry, tokensOverride)
+  end
+  if uiState.charOverlay then
+    ApplyOverlayTheme(uiState.charOverlay, tokensOverride)
   end
   if uiState.characterReworked then
     CharacterPanels:RefreshCharacterStats()
