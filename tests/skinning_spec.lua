@@ -288,4 +288,32 @@ describe("Skinning", function()
     _G.ChatFrame1Tab = nil
     HL.db.qol = nil
   end)
+
+  it("walks nested child regions asynchronously without polluting Blizzard frames", function()
+    local root = wow.frame()
+    local child = wow.frame()
+    local reg = wow.frame()
+    reg:SetAlpha(1)
+    function reg:GetTexture() return "Interface\\DialogFrame\\UI-DialogBox-Border" end
+    function root:GetChildren() return child end
+    function child:GetRegions() return reg end
+
+    local countKeys = function(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+    local baseKeys = countKeys(root)
+    local visited = 0
+
+    assert.is_true(Skinning:WalkFrameRegionsAsync(root, function()
+      visited = visited + 1
+    end, { maxDepth = 2 }))
+    assert.are.equal(1, Skinning:GetPendingWalkCount())
+
+    Skinning:FlushWalkQueue()
+    assert.are.equal(0, Skinning:GetPendingWalkCount())
+    assert.are.equal(1, visited)
+    assert.are.equal(baseKeys, countKeys(root))
+  end)
 end)

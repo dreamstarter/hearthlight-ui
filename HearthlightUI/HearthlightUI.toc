@@ -42,3 +42,6 @@ UI\Setup.lua
 UI\OptionsRegistry.lua
 UI\StyleCards.lua
 UI\Config.lua
+UI\ConfigPages_World.lua
+UI\ConfigPages_Combat.lua
+UI\ConfigPages_Utility.lua

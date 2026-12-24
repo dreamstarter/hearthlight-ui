@@ -25,7 +25,7 @@ Clean-room 4-wave engineering and immersion roadmap synthesized from direct audi
 | **Wave 1** | Engine Hygiene, Perf & Diagnostics | `Done` |
 | **Wave 2** | "After Dark" & Living Atmosphere 2.0 | `Done` |
 | **Wave 3** | Attention Budget Fader & Exploration Mode | `Done` |
-| **Wave 4** | Visual Material Craft & Architecture Polish | `Planned` |
+| **Wave 4** | Visual Material Craft & Architecture Polish | `Done` |
 
 ---
 
@@ -100,7 +100,7 @@ Replaces binary HUD waking with priority-tiered fading, scoped micro-reveals, an
 
 ---
 
-## Wave 4 — Visual Material Craft & Architecture Polish (`Planned`)
+## Wave 4 — Visual Material Craft & Architecture Polish (`Done`)
 
 Elevates bespoke visual quality and keeps long-term Lua 5.1 maintainability high.
 

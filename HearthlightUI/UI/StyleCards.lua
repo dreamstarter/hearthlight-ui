@@ -33,6 +33,11 @@ local SKIN_CARDS = {
     label = "Ornate",
     title = "Ornate",
   },
+  {
+    id = "painterly",
+    label = "Painterly",
+    title = "Painterly",
+  },
 }
 
 local function CopyCards(cards)
@@ -63,7 +68,7 @@ function StyleCards:GetStyleOptions()
     options[i] = {
       label = STYLE_CARDS[i].label,
       value = STYLE_CARDS[i].id,
-      width = (STYLE_CARDS[i].id == "fantasy") and 84 or 84,
+      width = 84,
     }
   end
   return options
@@ -71,7 +76,7 @@ end
 
 function StyleCards:GetSkinOptions()
   local options = {}
-  local widths = { 86, 72, 76 }
+  local widths = { 82, 68, 72, 82 }
   for i = 1, #SKIN_CARDS do
     options[i] = {
       label = SKIN_CARDS[i].label,
@@ -96,7 +101,7 @@ function StyleCards:ApplyStyle(style)
 end
 
 function StyleCards:ApplySkin(skin)
-  if skin ~= "parchment" and skin ~= "stone" and skin ~= "ornate" then
+  if skin ~= "parchment" and skin ~= "stone" and skin ~= "ornate" and skin ~= "painterly" then
     return false
   end
   if HL.db then

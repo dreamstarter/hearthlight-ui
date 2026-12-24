@@ -170,6 +170,138 @@ local equipOverlays = setmetatable({}, { __mode = "k" })
 local paperDollHooked = setmetatable({}, { __mode = "k" })
 local skinThemeDriver = nil
 local pendingThemeRefresh = false
+local IsForbiddenSafe
+
+-- Time-sliced child-region walker for deep Blizzard windows (zero idle cost)
+local WALK_BUDGET_MS = 2.5
+local WALK_MAX_STEPS = 40
+local walkQueue = {}
+local walkDriver = CreateFrame("Frame")
+local walkRunning = false
+
+local function ShouldFadeResidueRegion(region)
+  if not region or not region.SetAlpha or not region.GetAlpha then
+    return false
+  end
+  local parts = ""
+  local getters = { "GetTexture", "GetAtlas", "GetName" }
+  for i = 1, #getters do
+    local fn = region[getters[i]]
+    if type(fn) == "function" then
+      local ok, val = pcall(fn, region)
+      if ok and not (HL.IsSecret and HL.IsSecret(val)) and type(val) == "string" then
+        parts = parts .. " " .. string.lower(val)
+      end
+    end
+  end
+  if parts == "" then
+    return false
+  end
+  return string.find(parts, "dialogbox", 1, true) ~= nil
+    or string.find(parts, "nineslice", 1, true) ~= nil
+    or string.find(parts, "frame-border", 1, true) ~= nil
+    or string.find(parts, "ui-panel-", 1, true) ~= nil
+end
+
+local function ProcessWalkTick(ignoreBudget)
+  if #walkQueue == 0 then
+    walkDriver:SetScript("OnUpdate", nil)
+    walkRunning = false
+    return
+  end
+  local profileStop = (not ignoreBudget) and rawget(_G, "debugprofilestop") or nil
+  local t0 = nil
+  if type(profileStop) == "function" then
+    local ok, now = pcall(profileStop)
+    if ok and type(now) == "number" then
+      t0 = now
+    end
+  end
+  local steps = 0
+  while #walkQueue > 0 and (ignoreBudget or steps < WALK_MAX_STEPS) do
+    if t0 then
+      local ok, now = pcall(profileStop)
+      if ok and type(now) == "number" and (now - t0) >= WALK_BUDGET_MS then
+        break
+      end
+    end
+    local job = walkQueue[1]
+    local stack = job.stack
+    if #stack == 0 then
+      table.remove(walkQueue, 1)
+      if type(job.onDone) == "function" then
+        pcall(job.onDone)
+      end
+    else
+      local item = stack[#stack]
+      stack[#stack] = nil
+      steps = steps + 1
+      local node = item.frame
+      local depth = item.depth
+      if node and not IsForbiddenSafe(node) and not node._hlCustomChrome and node ~= job.skipFrame and not job.seen[node] then
+        job.seen[node] = true
+        if type(node.GetRegions) == "function" then
+          local okR, regions = pcall(function() return { node:GetRegions() } end)
+          if okR and type(regions) == "table" then
+            for i = 1, #regions do
+              local r = regions[i]
+              if r and not IsForbiddenSafe(r) then
+                pcall(job.onRegion, r, node)
+              end
+            end
+          end
+        end
+        if depth < job.maxDepth and type(node.GetChildren) == "function" then
+          local okC, children = pcall(function() return { node:GetChildren() } end)
+          if okC and type(children) == "table" then
+            for i = #children, 1, -1 do
+              local child = children[i]
+              if child and child ~= job.skipFrame and not IsForbiddenSafe(child) then
+                stack[#stack + 1] = { frame = child, depth = depth + 1 }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  if #walkQueue == 0 then
+    walkDriver:SetScript("OnUpdate", nil)
+    walkRunning = false
+  end
+end
+
+function Skinning:WalkFrameRegionsAsync(frame, onRegion, opts)
+  if not frame or IsForbiddenSafe(frame) or type(onRegion) ~= "function" then
+    return false
+  end
+  opts = opts or {}
+  walkQueue[#walkQueue + 1] = {
+    stack = { { frame = frame, depth = 0 } },
+    seen = setmetatable({}, { __mode = "k" }),
+    skipFrame = opts.skipFrame,
+    maxDepth = opts.maxDepth or 3,
+    onRegion = onRegion,
+    onDone = opts.onDone,
+  }
+  if not walkRunning then
+    walkRunning = true
+    walkDriver:SetScript("OnUpdate", function()
+      ProcessWalkTick(false)
+    end)
+  end
+  return true
+end
+
+function Skinning:GetPendingWalkCount()
+  return #walkQueue
+end
+
+function Skinning:FlushWalkQueue()
+  if #walkQueue > 0 then
+    ProcessWalkTick(true)
+  end
+end
 
 local DEFAULT_BG = { 0.09, 0.10, 0.12, 0.94 }
 local DEFAULT_BORDER = { 0.72, 0.56, 0.34, 1.0 }
@@ -238,7 +370,7 @@ local function ApplyBackdropStyle(target, styleSpec, applyBackdropSpec)
   end
 end
 
-local function IsForbiddenSafe(frame)
+IsForbiddenSafe = function(frame)
   if frame and frame.IsForbidden then
     local ok, forbidden = pcall(frame.IsForbidden, frame)
     if ok and forbidden then
@@ -367,14 +499,19 @@ local function ApplyPanel(frame, tokensOverride)
     frame.Inset and frame.Inset.NineSlice,
     frame.Inset and frame.Inset.Bg,
   }
+  local seenRegions = setmetatable({}, { __mode = "k" })
   for i = 1, #candidates do
     local region = candidates[i]
-    if region and region.SetAlpha and region.GetAlpha then
-      fadedRegions[#fadedRegions + 1] = {
-        region = region,
-        alpha = region:GetAlpha() or 1,
-      }
-      pcall(region.SetAlpha, region, 0)
+    if region and not seenRegions[region] and region.SetAlpha and region.GetAlpha then
+      seenRegions[region] = true
+      local okA, curA = pcall(region.GetAlpha, region)
+      if okA and not (HL.IsSecret and HL.IsSecret(curA)) then
+        fadedRegions[#fadedRegions + 1] = {
+          region = region,
+          alpha = curA or 1,
+        }
+        pcall(region.SetAlpha, region, 0)
+      end
     end
   end
 
@@ -382,11 +519,30 @@ local function ApplyPanel(frame, tokensOverride)
     chrome:Show()
   end
 
+  local cleanedUp = false
+  if frame.GetRegions or frame.GetChildren then
+    Skinning:WalkFrameRegionsAsync(frame, function(region)
+      if cleanedUp or seenRegions[region] or IsInCombat() or not ShouldFadeResidueRegion(region) then
+        return
+      end
+      seenRegions[region] = true
+      local okA, curA = pcall(region.GetAlpha, region)
+      if okA and not (HL.IsSecret and HL.IsSecret(curA)) then
+        fadedRegions[#fadedRegions + 1] = {
+          region = region,
+          alpha = curA or 1,
+        }
+        pcall(region.SetAlpha, region, 0)
+      end
+    end, { skipFrame = chrome, maxDepth = 2 })
+  end
+
   local function cleanup()
+    cleanedUp = true
     if chrome.Hide then
       chrome:Hide()
     end
-    for i = 1, #fadedRegions do
+    for i = #fadedRegions, 1, -1 do
       local entry = fadedRegions[i]
       pcall(entry.region.SetAlpha, entry.region, entry.alpha)
     end
@@ -856,8 +1012,11 @@ function Skinning:UpdateCharacterOverlays()
         end
       else
         local ov = EnsureEquipOverlay(slotBtn)
-        local link = (type(getLink) == "function") and select(2, pcall(getLink, "player", entry.id)) or nil
-        if link and type(link) == "string" then
+        local linkOk, link = false, nil
+        if type(getLink) == "function" then
+          linkOk, link = pcall(getLink, "player", entry.id)
+        end
+        if linkOk and not (HL.IsSecret and HL.IsSecret(link)) and type(link) == "string" then
           local anyShown = false
           if showIlvl then
             local ilvl = GetSlotItemLevel(link)

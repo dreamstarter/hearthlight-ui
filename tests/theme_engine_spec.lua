@@ -144,4 +144,31 @@ describe("ThemeEngine", function()
     end
     assert.is_nil(lerpFrame:GetScript("OnUpdate"))
   end)
+
+  it("supports painterly backdrop spec and woven/frost/iron/ember bar textures", function()
+    HL.Media = {
+      painterlyBg = "Media\\hl_painterly_bg.tga",
+      painterlyBorder = "Media\\hl_border_painterly.tga",
+      barWoven = "Media\\hl_bar_woven.tga",
+      barFrost = "Media\\hl_bar_frost.tga",
+      barIron = "Media\\hl_bar_iron.tga",
+      barEmber = "Media\\hl_bar_ember.tga",
+    }
+    -- Reload ThemeEngine with HL.Media populated
+    local chunk = assert(loadfile("HearthlightUI/Atmosphere/ThemeEngine.lua"))
+    chunk("HearthlightUI", HL)
+    Theme = HL.Theme
+
+    HL.db.style = "fantasy"
+    HL.db.fantasySkin = "painterly"
+    Theme:Refresh(true)
+    local tokens = Theme:GetTokens()
+    assert.are.equal("Media\\hl_painterly_bg.tga", tokens.backdropSpec.bgFile)
+    assert.are.equal("Media\\hl_border_painterly.tga", tokens.backdropSpec.edgeFile)
+
+    assert.are.equal("Media\\hl_bar_woven.tga", Theme:GetBarTexture("woven"))
+    assert.are.equal("Media\\hl_bar_frost.tga", Theme:GetBarTexture("frost"))
+    assert.are.equal("Media\\hl_bar_iron.tga", Theme:GetBarTexture("iron"))
+    assert.are.equal("Media\\hl_bar_ember.tga", Theme:GetBarTexture("ember"))
+  end)
 end)

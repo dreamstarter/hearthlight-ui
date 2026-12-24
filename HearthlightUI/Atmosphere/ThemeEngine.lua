@@ -30,6 +30,14 @@ local BACKDROP_SPECS = {
     edgeSize = 16,
     insets = { left = 4, right = 4, top = 4, bottom = 4 },
   },
+  painterly = {
+    bgFile = (HL.Media and HL.Media.painterlyBg) or "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+    edgeFile = (HL.Media and HL.Media.painterlyBorder) or "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+    tile = true,
+    tileSize = 64,
+    edgeSize = 14,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+  },
   minimal = {
     bgFile = "Interface\\Buttons\\WHITE8x8",
     edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -123,7 +131,7 @@ local function ComposeTokens()
 
   -- 1. Biome base palette
   local skin = (HL.db and HL.db.fantasySkin) or "parchment"
-  local specKey = (style == "fantasy") and ((skin == "stone" or skin == "ornate") and skin or "fantasy") or "minimal"
+  local specKey = (style == "fantasy") and ((skin == "stone" or skin == "ornate" or skin == "painterly") and skin or "fantasy") or "minimal"
   local tokens = {
     style = style,
     skin = skin,
@@ -574,6 +582,14 @@ function Theme:GetBarTexture(styleOverride)
     return (HL.Media and HL.Media.barGradient) or "Interface\\TargetingFrame\\UI-StatusBar"
   elseif styleOverride == "stone" then
     return (HL.Media and HL.Media.barStone) or (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
+  elseif styleOverride == "woven" then
+    return (HL.Media and HL.Media.barWoven) or (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
+  elseif styleOverride == "frost" then
+    return (HL.Media and HL.Media.barFrost) or (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
+  elseif styleOverride == "iron" then
+    return (HL.Media and HL.Media.barIron) or (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
+  elseif styleOverride == "ember" then
+    return (HL.Media and HL.Media.barEmber) or (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
   end
   return (HL.Media and HL.Media.barFantasy) or "Interface\\TargetingFrame\\UI-StatusBar"
 end

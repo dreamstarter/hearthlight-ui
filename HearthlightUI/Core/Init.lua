@@ -41,6 +41,12 @@ HL.Media = {
   fxPetal = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_petal.tga",
   fxStar = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_star.tga",
   fxBat = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_fx_bat.tga",
+  painterlyBg = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_painterly_bg.tga",
+  painterlyBorder = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_border_painterly.tga",
+  barWoven = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_bar_woven.tga",
+  barFrost = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_bar_frost.tga",
+  barIron = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_bar_iron.tga",
+  barEmber = "Interface\\AddOns\\HearthlightUI\\Media\\Textures\\hl_bar_ember.tga",
 }
 
 local CHAT_PREFIX = "|cFFD4A054[Hearthlight]|r "
@@ -992,7 +998,7 @@ local function PrintHelp()
   HL.Print("  /hl setup - Open First-Run Setup Wizard")
   HL.Print("  /hl kb - Toggle Hover-to-Keybind mode on action bars")
   HL.Print("  /hl style [fantasy|minimal] - Switch or toggle aesthetic preset")
-  HL.Print("  /hl skin [parchment|stone|ornate] - Switch Textured Fantasy skin pack")
+  HL.Print("  /hl skin [parchment|stone|ornate|painterly] - Switch Textured Fantasy skin pack")
   HL.Print("  /hl layout [explorer|classic] - Switch HUD screen layout preset")
   HL.Print("  /hl raidtest - Toggle solo 10-unit Raid Frame preview")
   HL.Print("  /hl spec [save|status] - Save or inspect active specialization profile")
@@ -1379,8 +1385,8 @@ local function HandleSlashCommand(input)
 
   if cmd == "skin" then
     local target = arg1
-    local skins = { "parchment", "stone", "ornate" }
-    if target ~= "parchment" and target ~= "stone" and target ~= "ornate" then
+    local skins = { "parchment", "stone", "ornate", "painterly" }
+    if target ~= "parchment" and target ~= "stone" and target ~= "ornate" and target ~= "painterly" then
       local cur = (HL.db and HL.db.fantasySkin) or "parchment"
       local idx = 1
       for i = 1, #skins do
