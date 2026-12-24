@@ -446,6 +446,8 @@ describe("ActionBars and Cooldowns preview", function()
       local b = wow.frame()
       b.action = i
       b.icon = wow.frame()
+      b._width = 45
+      b._height = 45
       _G["ActionButton" .. tostring(i)] = b
       mainBtns[i] = b
     end
@@ -454,6 +456,8 @@ describe("ActionBars and Cooldowns preview", function()
       local b = wow.frame()
       b.action = 12 + i
       b.icon = wow.frame()
+      b._width = 45
+      b._height = 45
       _G["MultiBarBottomLeftButton" .. tostring(i)] = b
       blBtns[i] = b
     end
@@ -469,7 +473,7 @@ describe("ActionBars and Cooldowns preview", function()
     chunk("HearthlightUI", HL)
     local ActionBars = HL.ActionBars
 
-    -- Per-bar layout: 6 buttons, 3 per row, 32px size, 2px gap, 1.1x scale
+    -- Per-bar layout: 6 buttons, 3 per row, 32px size (scaled from native 45px), 2px gap, 1.1x scale
     ActionBars:SetBarLayout("actionBarMain", {
       buttonSize = 32,
       spacing = 2,
@@ -478,13 +482,14 @@ describe("ActionBars and Cooldowns preview", function()
       scale = 1.1,
     })
     assert.are.equal(1.1, mainBar:GetScale())
-    assert.are.equal(32, mainBtns[1]:GetWidth())
+    assert.is_true(math.abs(mainBtns[1]:GetScale() - (32 / 45)) < 0.0001)
+    assert.is_true(math.abs(mainBtns[1]:GetWidth() * mainBtns[1]:GetScale() - 32) < 0.0001)
     assert.are.equal(1, mainBtns[6]:GetAlpha())
     assert.are.equal(0, mainBtns[7]:GetAlpha())
 
     -- Copy to all bars applies to BL bar too
     ActionBars:CopyBarLayoutToAll("actionBarMain")
-    assert.are.equal(32, blBtns[1]:GetWidth())
+    assert.is_true(math.abs(blBtns[1]:GetWidth() * blBtns[1]:GetScale() - 32) < 0.0001)
     assert.are.equal(0, blBtns[7]:GetAlpha())
 
     -- Empty button hiding respects cursor state
@@ -508,9 +513,10 @@ describe("ActionBars and Cooldowns preview", function()
     for _ in pairs(mainBar) do afterKeys = afterKeys + 1 end
     assert.are.equal(barKeys, afterKeys)
 
-    -- Reset clears overrides cleanly
+    -- Reset clears overrides cleanly and restores native button scale
     ActionBars:ResetBarLayouts("actionBarMain")
     assert.is_nil(ActionBars:GetBarLayout("actionBarMain").buttonSize)
+    assert.are.equal(1.0, mainBtns[1]:GetScale())
 
     -- Cleanup globals
     _G.MainActionBar = nil
@@ -819,5 +825,182 @@ describe("ActionBars and Cooldowns preview", function()
     _G.HasAction = nil
     _G.IsActionInRange = nil
     _G.IsUsableAction = nil
+  end)
+
+  it("supports horizontal and vertical action bar orientations, UpdateGridLayout snap-back protection, combat deferral, copy, and reset", function()
+    local hooks = {}
+    local deferred = {}
+    local registered = {}
+    local refreshedOverlays = {}
+    local gridCalls = 0
+
+    local function countKeys(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+
+    local function NewBarContainer()
+      local f = wow.frame()
+      f._scale = 1
+      function f:SetScale(s) self._scale = s end
+      function f:GetScale() return self._scale end
+      function f:IsShown() return true end
+      function f:UpdateGridLayout()
+        gridCalls = gridCalls + 1
+        if hooks[self] then
+          for i = 1, #hooks[self] do
+            hooks[self][i](self)
+          end
+        end
+      end
+      return f
+    end
+
+    local function NewBtn()
+      local b = wow.frame()
+      b._width = 45
+      b._height = 45
+      b._points = {}
+      function b:ClearAllPoints() self._points = {} end
+      function b:SetPoint(p, rel, rp, x, y)
+        self._points[#self._points + 1] = { p = p, rel = rel, rp = rp, x = x, y = y }
+      end
+      return b
+    end
+
+    local mainBar = NewBarContainer()
+    local r1Bar = NewBarContainer()
+    local bar5 = NewBarContainer()
+    local bar6 = NewBarContainer()
+    local bar7 = NewBarContainer()
+    local mainBaseKeys = countKeys(mainBar)
+
+    _G.MainActionBar = mainBar
+    _G.MultiBarRight = r1Bar
+    _G.MultiBar5 = bar5
+    _G.MultiBar6 = bar6
+    _G.MultiBar7 = bar7
+
+    for i = 1, 12 do
+      _G["ActionButton" .. i] = NewBtn()
+      _G["MultiBarRightButton" .. i] = NewBtn()
+    end
+
+    _G.hooksecurefunc = function(tbl, method, fn)
+      if method == "UpdateGridLayout" then
+        hooks[tbl] = hooks[tbl] or {}
+        hooks[tbl][#hooks[tbl] + 1] = fn
+      end
+    end
+
+    HL.SafeCombatCall = function(key, fn)
+      if _G.InCombatLockdown and _G.InCombatLockdown() then
+        deferred[key] = fn
+        return
+      end
+      fn()
+    end
+    HL.RegisterMovable = function(_, id, frame, opts)
+      registered[id] = { frame = frame, opts = opts }
+      return true
+    end
+    HL.Mover = {
+      RefreshOverlay = function(_, id)
+        refreshedOverlays[id] = (refreshedOverlays[id] or 0) + 1
+      end,
+    }
+
+    HL.db.actionBars.enabled = true
+    HL.db.actionBars.bars = {}
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ab = HL.ActionBars
+    ab:RegisterMovers()
+
+    -- 1. Default orientations
+    assert.are.equal("horizontal", ab:GetBarOrientation("actionBarMain"))
+    assert.are.equal("vertical", ab:GetBarOrientation("actionBarR1"))
+    assert.are.equal("vertical", ab:GetBarOrientation("actionBarR2"))
+
+    -- 2. Main bar -> vertical 1x12 (36x476, button scaled 36/45 = 0.8)
+    assert.is_true(ab:SetBarOrientation("actionBarMain", "vertical"))
+    assert.are.equal(36, mainBar:GetWidth())
+    assert.are.equal(476, mainBar:GetHeight())
+    assert.is_true(math.abs(_G.ActionButton1:GetScale() - 0.8) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton1:GetWidth() * _G.ActionButton1:GetScale() - 36) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton1._points[1].x * _G.ActionButton1:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton1._points[1].y * _G.ActionButton1:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton2._points[1].x * _G.ActionButton2:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton2._points[1].y * _G.ActionButton2:GetScale() - (-40)) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton12._points[1].x * _G.ActionButton12:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton12._points[1].y * _G.ActionButton12:GetScale() - (-440)) < 0.0001)
+    local mw, mh = registered.actionBarMain.opts.getSize(mainBar)
+    assert.are.equal(36, mw)
+    assert.are.equal(476, mh)
+    assert.are.equal(mainBaseKeys, countKeys(mainBar))
+
+    -- 3. Multi-column vertical grid (2 cols x 6 rows = 76x236)
+    ab:SetBarLayout("actionBarMain", { orientation = "vertical", numButtons = 12, perRow = 6, buttonSize = 36, spacing = 4 })
+    assert.are.equal(76, mainBar:GetWidth())
+    assert.are.equal(236, mainBar:GetHeight())
+    assert.is_true(math.abs(_G.ActionButton6._points[1].x * _G.ActionButton6:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton6._points[1].y * _G.ActionButton6:GetScale() - (-200)) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton7._points[1].x * _G.ActionButton7:GetScale() - 40) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton7._points[1].y * _G.ActionButton7:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton12._points[1].x * _G.ActionButton12:GetScale() - 40) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton12._points[1].y * _G.ActionButton12:GetScale() - (-200)) < 0.0001)
+
+    -- 4. MultiBarRight -> horizontal 12x1 (476x36)
+    assert.is_true(ab:SetBarOrientation("actionBarR1", "horizontal"))
+    assert.are.equal(476, r1Bar:GetWidth())
+    assert.are.equal(36, r1Bar:GetHeight())
+    assert.is_true(math.abs(_G.MultiBarRightButton2._points[1].x * _G.MultiBarRightButton2:GetScale() - 40) < 0.0001)
+    assert.is_true(math.abs(_G.MultiBarRightButton2._points[1].y * _G.MultiBarRightButton2:GetScale() - 0) < 0.0001)
+
+    -- 5. UpdateGridLayout snap-back hook re-applies custom layout without polluting Blizzard frame
+    _G.ActionButton2:SetPoint("TOPLEFT", mainBar, "TOPLEFT", 999, 999)
+    mainBar:UpdateGridLayout()
+    assert.is_true(math.abs(_G.ActionButton2._points[1].x * _G.ActionButton2:GetScale() - 0) < 0.0001)
+    assert.is_true(math.abs(_G.ActionButton2._points[1].y * _G.ActionButton2:GetScale() - (-40)) < 0.0001)
+    assert.are.equal(mainBaseKeys, countKeys(mainBar))
+
+    -- 6. Combat lockdown defers layout update
+    _G.InCombatLockdown = function() return true end
+    ab:SetBarLayout("actionBarMain", { orientation = "horizontal", perRow = 12 })
+    assert.are.equal(76, mainBar:GetWidth())
+    assert.is_not_nil(deferred.actionbar_layout_actionBarMain)
+    _G.InCombatLockdown = function() return false end
+    deferred.actionbar_layout_actionBarMain()
+    assert.are.equal(476, mainBar:GetWidth())
+    assert.are.equal(36, mainBar:GetHeight())
+
+    -- 7. CopyBarLayoutToAll copies orientation to Bars 6-8; ResetBarLayouts resets scale and calls UpdateGridLayout
+    ab:SetBarLayout("actionBarMain", { orientation = "vertical", perRow = 12, scale = 1.25 })
+    ab:CopyBarLayoutToAll("actionBarMain")
+    assert.are.equal("vertical", ab:GetBarOrientation("actionBar5"))
+    assert.are.equal("vertical", ab:GetBarOrientation("actionBar6"))
+    assert.are.equal("vertical", ab:GetBarOrientation("actionBar7"))
+    assert.are.equal(1.25, mainBar:GetScale())
+
+    local callsBefore = gridCalls
+    ab:ResetBarLayouts("actionBarMain")
+    assert.are.equal(1.0, mainBar:GetScale())
+    assert.are.equal(1.0, _G.ActionButton1:GetScale())
+    assert.is_true(gridCalls > callsBefore)
+    assert.are.equal("horizontal", ab:GetBarOrientation("actionBarMain"))
+
+    -- Cleanup globals
+    _G.MainActionBar = nil
+    _G.MultiBarRight = nil
+    _G.MultiBar5 = nil
+    _G.MultiBar6 = nil
+    _G.MultiBar7 = nil
+    for i = 1, 12 do
+      _G["ActionButton" .. i] = nil
+      _G["MultiBarRightButton" .. i] = nil
+    end
+    _G.hooksecurefunc = nil
   end)
 end)

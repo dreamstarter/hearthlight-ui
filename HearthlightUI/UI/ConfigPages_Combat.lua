@@ -836,20 +836,42 @@ local function BuildActionBarsCooldownsPage(page, idx)
     end
   end
 
-  y = CreateToggleGroup(page, idx, 14, y, "Select Bar:", {
-    { label = "Bar 1", value = "actionBarMain", width = 58 },
-    { label = "Bar 2", value = "actionBarBL", width = 58 },
-    { label = "Bar 3", value = "actionBarBR", width = 58 },
-    { label = "Right 1", value = "actionBarR1", width = 64 },
-    { label = "Right 2", value = "actionBarR2", width = 64 },
-    { label = "Pet", value = "petBar", width = 46 },
-    { label = "Stance", value = "stanceBar", width = 58 },
+  y = CreateToggleGroup(page, idx, 14, y, "Action Bars:", {
+    { label = "Bar 1", value = "actionBarMain", width = 62 },
+    { label = "Bar 2", value = "actionBarBL", width = 62 },
+    { label = "Bar 3", value = "actionBarBR", width = 62 },
+    { label = "Right 1", value = "actionBarR1", width = 68 },
+    { label = "Right 2", value = "actionBarR2", width = 68 },
   }, function() return selectedBarId end, function(v)
     selectedBarId = v
     RefreshPage(idx)
   end)
 
-  y = CreateSlider(page, idx, 14, y - 2, 210, "Button Size", 24, 48, 1, function(v)
+  y = CreateToggleGroup(page, idx, 14, y, "Extra & Class:", {
+    { label = "Bar 6", value = "actionBar5", width = 62 },
+    { label = "Bar 7", value = "actionBar6", width = 62 },
+    { label = "Bar 8", value = "actionBar7", width = 62 },
+    { label = "Pet", value = "petBar", width = 68 },
+    { label = "Stance", value = "stanceBar", width = 68 },
+  }, function() return selectedBarId end, function(v)
+    selectedBarId = v
+    RefreshPage(idx)
+  end)
+
+  y = CreateToggleGroup(page, idx, 14, y, "Orientation:", {
+    { label = "Horizontal", value = "horizontal", width = 96 },
+    { label = "Vertical", value = "vertical", width = 96 },
+  }, function()
+    if HL.ActionBars and HL.ActionBars.GetBarOrientation then
+      return HL.ActionBars:GetBarOrientation(selectedBarId)
+    end
+    return curBarLayout().orientation or "horizontal"
+  end, function(v)
+    patchBar({ orientation = v })
+    RefreshPage(idx)
+  end)
+
+  y = CreateSlider(page, idx, 14, y - 2, 210, "Button Size", 24, 56, 1, function(v)
     return string.format("%dpx", v)
   end, function() return curBarLayout().buttonSize or 36 end, function(v)
     patchBar({ buttonSize = v })
@@ -867,7 +889,7 @@ local function BuildActionBarsCooldownsPage(page, idx)
     patchBar({ numButtons = v })
   end)
 
-  CreateSlider(page, idx, 252, y + 42, 210, "Buttons per Row", 1, 12, 1, function(v)
+  CreateSlider(page, idx, 252, y + 42, 210, "Buttons per Row / Col", 1, 12, 1, function(v)
     return string.format("%d", v)
   end, function() return curBarLayout().perRow or 12 end, function(v)
     patchBar({ perRow = v })

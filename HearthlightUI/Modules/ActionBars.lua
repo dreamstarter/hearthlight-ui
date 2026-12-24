@@ -54,6 +54,11 @@ local VALID_BUTTON_SHAPES = {
   hex = true,
 }
 
+local VALID_BAR_ORIENTATIONS = {
+  horizontal = true,
+  vertical = true,
+}
+
 local function GetButtonShapeAssets(shape)
   local media = HL.Media or {}
   if shape == "rounded" then
@@ -80,7 +85,11 @@ local barLayoutState = {
   hookedPositions = setmetatable({}, { __mode = "k" }),
   applyingFrames = setmetatable({}, { __mode = "k" }),
   pendingReanchor = setmetatable({}, { __mode = "k" }),
-  editableBars = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2", "petBar", "stanceBar" },
+  hookedGridLayouts = setmetatable({}, { __mode = "k" }),
+  applyingLayouts = setmetatable({}, { __mode = "k" }),
+  pendingLayoutReapply = setmetatable({}, { __mode = "k" }),
+  nativeButtonSizes = setmetatable({}, { __mode = "k" }),
+  editableBars = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2", "actionBar5", "actionBar6", "actionBar7", "petBar", "stanceBar" },
   moverOrder = {
     "actionBarMain",
     "actionBarBL",
@@ -96,18 +105,18 @@ local barLayoutState = {
     "bagBar",
   },
   moverMeta = {
-    actionBarMain = { label = "Action Bar 1", w = 476, h = 40, count = 12 },
-    actionBarBL   = { label = "Action Bar 2 (Bottom Left)", w = 476, h = 40, count = 12 },
-    actionBarBR   = { label = "Action Bar 3 (Bottom Right)", w = 476, h = 40, count = 12 },
-    actionBarR1   = { label = "Action Bar 4 (Right 1)", w = 40, h = 476, count = 12 },
-    actionBarR2   = { label = "Action Bar 5 (Right 2)", w = 40, h = 476, count = 12 },
-    actionBar5    = { label = "Action Bar 6", w = 476, h = 40, count = 12 },
-    actionBar6    = { label = "Action Bar 7", w = 476, h = 40, count = 12 },
-    actionBar7    = { label = "Action Bar 8", w = 476, h = 40, count = 12 },
-    petBar        = { label = "Pet Action Bar", w = 360, h = 36, count = 10 },
-    stanceBar     = { label = "Stance / Aura Bar", w = 200, h = 36, count = 10 },
-    microBar      = { label = "Micro Menu", w = 260, h = 36, count = 0 },
-    bagBar        = { label = "Bag Bar", w = 200, h = 38, count = 0 },
+    actionBarMain = { label = "Action Bar 1", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    actionBarBL   = { label = "Action Bar 2 (Bottom Left)", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    actionBarBR   = { label = "Action Bar 3 (Bottom Right)", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    actionBarR1   = { label = "Action Bar 4 (Right 1)", w = 40, h = 476, count = 12, defaultOrientation = "vertical" },
+    actionBarR2   = { label = "Action Bar 5 (Right 2)", w = 40, h = 476, count = 12, defaultOrientation = "vertical" },
+    actionBar5    = { label = "Action Bar 6", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    actionBar6    = { label = "Action Bar 7", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    actionBar7    = { label = "Action Bar 8", w = 476, h = 40, count = 12, defaultOrientation = "horizontal" },
+    petBar        = { label = "Pet Action Bar", w = 360, h = 36, count = 10, defaultOrientation = "horizontal" },
+    stanceBar     = { label = "Stance / Aura Bar", w = 200, h = 36, count = 10, defaultOrientation = "horizontal" },
+    microBar      = { label = "Micro Menu", w = 260, h = 36, count = 0, defaultOrientation = "horizontal" },
+    bagBar        = { label = "Bag Bar", w = 200, h = 38, count = 0, defaultOrientation = "horizontal" },
   },
 }
 local registeredBars = {}
@@ -482,6 +491,10 @@ local function StyleActionButton(btn, btnName, barId, bindCmd)
     if slotArt and slotArt.SetAlpha then
       pcall(slotArt.SetAlpha, slotArt, 0)
     end
+    local slotFrameArt = btn.SlotArt
+    if slotFrameArt and slotFrameArt.SetAlpha then
+      pcall(slotFrameArt.SetAlpha, slotFrameArt, 0)
+    end
 
     if HL.Theme and HL.Theme.RegisterFrame then
       ov._hlCustomChrome = true
@@ -603,18 +616,69 @@ function barLayoutState.ResolveMoverContainer(barId)
   return ResolveBarContainer(barId)
 end
 
+local function GetBarOrientation(barId, barCfg)
+  if type(barCfg) == "table" and barCfg.orientation and VALID_BAR_ORIENTATIONS[barCfg.orientation] then
+    return barCfg.orientation
+  end
+  local meta = barId and barLayoutState.moverMeta[barId]
+  return (meta and meta.defaultOrientation) or "horizontal"
+end
+
+local function HasCustomBarGeometry(barCfg)
+  return type(barCfg) == "table" and (
+    barCfg.orientation ~= nil
+    or barCfg.buttonSize ~= nil
+    or barCfg.spacing ~= nil
+    or barCfg.perRow ~= nil
+    or barCfg.numButtons ~= nil
+  )
+end
+
+local function GetNativeButtonSize(btn, grp)
+  local cached = barLayoutState.nativeButtonSizes[btn]
+  if cached then
+    return cached
+  end
+  local rawW
+  if btn and btn.GetWidth then
+    local okW, valW = pcall(btn.GetWidth, btn)
+    if okW then
+      rawW = SafeDimValue(valW)
+    end
+  end
+  if not rawW or rawW < 16 or rawW > 96 then
+    rawW = (grp and (grp.barId == "petBar" or grp.barId == "stanceBar")) and 30 or 45
+  end
+  barLayoutState.nativeButtonSizes[btn] = rawW
+  return rawW
+end
+
+local function ComputeGridLayout(barId, barCfg, maxCount)
+  local size = ClampNumber(barCfg and barCfg.buttonSize, 24, 56, 36)
+  local gap = ClampNumber(barCfg and barCfg.spacing, 0, 12, 4)
+  local limit = ClampNumber(barCfg and barCfg.numButtons, 1, maxCount, maxCount)
+  local perLine = ClampNumber(barCfg and barCfg.perRow, 1, maxCount, maxCount)
+  local orientation = GetBarOrientation(barId, barCfg)
+  local cols, rows
+  if orientation == "vertical" then
+    rows = math.min(perLine, limit)
+    cols = math.ceil(limit / perLine)
+  else
+    cols = math.min(perLine, limit)
+    rows = math.ceil(limit / perLine)
+  end
+  local width = cols * size + math.max(0, cols - 1) * gap
+  local height = rows * size + math.max(0, rows - 1) * gap
+  return width, height, size, gap, limit, perLine, orientation, cols, rows
+end
+
 function barLayoutState.ComputeBarSize(barId, container)
   local meta = barLayoutState.moverMeta[barId] or { w = 160, h = 36, count = 0 }
   local cfg = HL.db and HL.db.actionBars
   local barCfg = (cfg and type(cfg.bars) == "table") and cfg.bars[barId] or nil
-  if meta.count > 0 and type(barCfg) == "table" and (barCfg.buttonSize or barCfg.spacing or barCfg.perRow or barCfg.numButtons) then
-    local size = ClampNumber(barCfg.buttonSize, 24, 48, 36)
-    local gap = ClampNumber(barCfg.spacing, 0, 12, 4)
-    local perRow = ClampNumber(barCfg.perRow, 1, meta.count, meta.count)
-    local limit = ClampNumber(barCfg.numButtons, 1, meta.count, meta.count)
-    local cols = math.min(perRow, limit)
-    local rows = math.ceil(limit / perRow)
-    return cols * size + math.max(0, cols - 1) * gap, rows * size + math.max(0, rows - 1) * gap
+  if meta.count > 0 and HasCustomBarGeometry(barCfg) then
+    local width, height = ComputeGridLayout(barId, barCfg, meta.count)
+    return width, height
   end
   local w, h
   if container and type(container.GetWidth) == "function" then
@@ -1587,57 +1651,117 @@ local function SyncTintTicker()
   end
 end
 
+local function ApplySingleBarLayout(grp, barCfg)
+  local container = ResolveBarContainer(grp.barId)
+  if not container or IsForbiddenSafe(container) then
+    return
+  end
+  RunCombatSafe("actionbar_layout_" .. grp.barId, function()
+    barLayoutState.HookGridLayout(container, grp)
+    barLayoutState.applyingLayouts[container] = true
+    if barCfg.scale and container.SetScale then
+      local scale = math.max(0.6, math.min(1.5, tonumber(barCfg.scale) or 1.0))
+      pcall(container.SetScale, container, scale)
+    end
+    if HasCustomBarGeometry(barCfg) then
+      local width, height, size, gap, limit, perLine, orientation = ComputeGridLayout(grp.barId, barCfg, grp.count)
+      ResizeFrameSafe(container, width, height)
+      for idx = 1, grp.count do
+        local btn = _G[grp.prefix .. tostring(idx)]
+        if btn and not IsForbiddenSafe(btn) then
+          if idx <= limit then
+            local col, row
+            if orientation == "vertical" then
+              row = (idx - 1) % perLine
+              col = math.floor((idx - 1) / perLine)
+            else
+              col = (idx - 1) % perLine
+              row = math.floor((idx - 1) / perLine)
+            end
+            local baseSize = GetNativeButtonSize(btn, grp)
+            local btnScale = math.max(0.3, math.min(2.5, size / baseSize))
+            if btn.SetScale then
+              pcall(btn.SetScale, btn, btnScale)
+            end
+            if btn.ClearAllPoints then pcall(btn.ClearAllPoints, btn) end
+            if btn.SetPoint then
+              local x = (col * (size + gap)) / btnScale
+              local y = (-row * (size + gap)) / btnScale
+              pcall(btn.SetPoint, btn, "TOPLEFT", container, "TOPLEFT", x, y)
+            end
+            if btn.SetAlpha then pcall(btn.SetAlpha, btn, 1) end
+            if btn.EnableMouse then pcall(btn.EnableMouse, btn, true) end
+          else
+            if btn.SetAlpha then pcall(btn.SetAlpha, btn, 0) end
+            if btn.EnableMouse then pcall(btn.EnableMouse, btn, false) end
+          end
+        end
+      end
+    end
+    barLayoutState.applyingLayouts[container] = nil
+    if HL.Mover and HL.Mover.RefreshOverlay then
+      HL.Mover:RefreshOverlay(grp.barId)
+    end
+  end)
+end
+
+function barLayoutState.HookGridLayout(container, grp)
+  if not container or IsForbiddenSafe(container) or barLayoutState.hookedGridLayouts[container] then
+    return
+  end
+  if type(container.UpdateGridLayout) ~= "function" then
+    return
+  end
+  local function OnGridLayout(frame)
+    if barLayoutState.applyingLayouts[frame] then
+      return
+    end
+    local cfg = HL.db and HL.db.actionBars
+    local barCfg = (cfg and type(cfg.bars) == "table") and cfg.bars[grp.barId] or nil
+    if not cfg or not cfg.enabled or not HasCustomBarGeometry(barCfg) then
+      return
+    end
+    if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+      if barLayoutState.pendingLayoutReapply[frame] then
+        return
+      end
+      barLayoutState.pendingLayoutReapply[frame] = true
+      _G.C_Timer.After(0, function()
+        barLayoutState.pendingLayoutReapply[frame] = nil
+        local activeCfg = HL.db and HL.db.actionBars
+        local activeBarCfg = (activeCfg and type(activeCfg.bars) == "table") and activeCfg.bars[grp.barId] or nil
+        if activeCfg and activeCfg.enabled and HasCustomBarGeometry(activeBarCfg) then
+          ApplySingleBarLayout(grp, activeBarCfg)
+        end
+      end)
+    else
+      ApplySingleBarLayout(grp, barCfg)
+    end
+  end
+  local hookKey = "ActionBars_Grid_" .. tostring(grp.barId)
+  if HL.HookSecure then
+    local ok = HL.HookSecure(container, "UpdateGridLayout", hookKey, OnGridLayout)
+    if ok then
+      barLayoutState.hookedGridLayouts[container] = true
+    end
+  elseif _G.hooksecurefunc then
+    barLayoutState.hookedGridLayouts[container] = true
+    pcall(_G.hooksecurefunc, container, "UpdateGridLayout", OnGridLayout)
+  end
+end
+
 local function ApplyBarLayouts()
   local cfg = HL.db and HL.db.actionBars
   if not cfg or not cfg.enabled or type(cfg.bars) ~= "table" then
     return
   end
-  RunCombatSafe("actionbars_layout", function()
-    for g = 1, #BUTTON_GROUPS do
-      local grp = BUTTON_GROUPS[g]
-      local barCfg = cfg.bars[grp.barId]
-      if type(barCfg) == "table" then
-        local container = ResolveBarContainer(grp.barId)
-        if container and not IsForbiddenSafe(container) then
-          if barCfg.scale and container.SetScale then
-            local scale = math.max(0.6, math.min(1.5, tonumber(barCfg.scale) or 1.0))
-            pcall(container.SetScale, container, scale)
-          end
-          if barCfg.buttonSize or barCfg.spacing or barCfg.perRow or barCfg.numButtons then
-            local size = ClampNumber(barCfg.buttonSize, 24, 48, 36)
-            local gap = ClampNumber(barCfg.spacing, 0, 12, 4)
-            local perRow = ClampNumber(barCfg.perRow, 1, grp.count, grp.count)
-            local limit = ClampNumber(barCfg.numButtons, 1, grp.count, grp.count)
-            local cols = math.min(perRow, limit)
-            local rows = math.ceil(limit / perRow)
-            ResizeFrameSafe(container, cols * size + math.max(0, cols - 1) * gap, rows * size + math.max(0, rows - 1) * gap)
-            for idx = 1, grp.count do
-              local btn = _G[grp.prefix .. tostring(idx)]
-              if btn and not IsForbiddenSafe(btn) then
-                if idx <= limit then
-                  local col = (idx - 1) % perRow
-                  local row = math.floor((idx - 1) / perRow)
-                  ResizeFrameSafe(btn, size, size)
-                  if btn.ClearAllPoints then pcall(btn.ClearAllPoints, btn) end
-                  if btn.SetPoint then
-                    pcall(btn.SetPoint, btn, "TOPLEFT", container, "TOPLEFT", col * (size + gap), -row * (size + gap))
-                  end
-                  if btn.SetAlpha then pcall(btn.SetAlpha, btn, 1) end
-                  if btn.EnableMouse then pcall(btn.EnableMouse, btn, true) end
-                else
-                  if btn.SetAlpha then pcall(btn.SetAlpha, btn, 0) end
-                  if btn.EnableMouse then pcall(btn.EnableMouse, btn, false) end
-                end
-              end
-            end
-          end
-          if HL.Mover and HL.Mover.RefreshOverlay then
-            HL.Mover:RefreshOverlay(grp.barId)
-          end
-        end
-      end
+  for g = 1, #BUTTON_GROUPS do
+    local grp = BUTTON_GROUPS[g]
+    local barCfg = cfg.bars[grp.barId]
+    if type(barCfg) == "table" then
+      ApplySingleBarLayout(grp, barCfg)
     end
-  end)
+  end
 end
 
 local function ApplyBarBackdrops()
@@ -1725,28 +1849,46 @@ function ActionBars:GetBarLayout(barId)
   return {}
 end
 
+function ActionBars:GetBarOrientation(barId)
+  return GetBarOrientation(barId, self:GetBarLayout(barId))
+end
+
+function ActionBars:SetBarOrientation(barId, orientation)
+  if not barId or not VALID_BAR_ORIENTATIONS[orientation] then
+    return false
+  end
+  return self:SetBarLayout(barId, { orientation = orientation })
+end
+
 function ActionBars:SetBarLayout(barId, patch)
   if not barId or type(patch) ~= "table" then
     return false
   end
+  local barCfg = self:GetBarLayout(barId)
+  local maxCount = (barLayoutState.moverMeta[barId] and barLayoutState.moverMeta[barId].count) or 12
+  if maxCount < 1 then maxCount = 12 end
   HL.db = HL.db or {}
   HL.db.actionBars = HL.db.actionBars or {}
   HL.db.actionBars.bars = HL.db.actionBars.bars or {}
-  local cur = HL.db.actionBars.bars[barId] or {}
+  local cur = {}
+  for k, v in pairs(barCfg) do cur[k] = v end
+  if patch.orientation ~= nil and VALID_BAR_ORIENTATIONS[patch.orientation] then
+    cur.orientation = patch.orientation
+  end
   if patch.scale ~= nil then
     cur.scale = math.max(0.6, math.min(1.5, tonumber(patch.scale) or 1.0))
   end
   if patch.buttonSize ~= nil then
-    cur.buttonSize = ClampNumber(patch.buttonSize, 24, 48, 36)
+    cur.buttonSize = ClampNumber(patch.buttonSize, 24, 56, 36)
   end
   if patch.spacing ~= nil then
     cur.spacing = ClampNumber(patch.spacing, 0, 12, 4)
   end
   if patch.perRow ~= nil then
-    cur.perRow = ClampNumber(patch.perRow, 1, 12, 12)
+    cur.perRow = ClampNumber(patch.perRow, 1, maxCount, maxCount)
   end
   if patch.numButtons ~= nil then
-    cur.numButtons = ClampNumber(patch.numButtons, 1, 12, 12)
+    cur.numButtons = ClampNumber(patch.numButtons, 1, maxCount, maxCount)
   end
   if patch.shape ~= nil then
     if patch.shape == "global" or patch.shape == "" then
@@ -1762,10 +1904,11 @@ end
 
 function ActionBars:CopyBarLayoutToAll(sourceBarId)
   local src = self:GetBarLayout(sourceBarId)
+  local effOrientation = GetBarOrientation(sourceBarId, src)
   HL.db = HL.db or {}
   HL.db.actionBars = HL.db.actionBars or {}
   HL.db.actionBars.bars = HL.db.actionBars.bars or {}
-  local targets = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2" }
+  local targets = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2", "actionBar5", "actionBar6", "actionBar7" }
   for i = 1, #targets do
     local id = targets[i]
     if id ~= sourceBarId then
@@ -1773,6 +1916,7 @@ function ActionBars:CopyBarLayoutToAll(sourceBarId)
       for k, v in pairs(src) do
         copy[k] = v
       end
+      copy.orientation = effOrientation
       HL.db.actionBars.bars[id] = copy
     end
   end
@@ -1788,6 +1932,35 @@ function ActionBars:ResetBarLayouts(barId)
     HL.db.actionBars.bars[barId] = nil
   else
     HL.db.actionBars.bars = {}
+  end
+  for g = 1, #BUTTON_GROUPS do
+    local grp = BUTTON_GROUPS[g]
+    if not barId or grp.barId == barId then
+      RunCombatSafe("actionbar_layout_" .. grp.barId, function()
+        local container = ResolveBarContainer(grp.barId)
+        if container and not IsForbiddenSafe(container) then
+          if container.SetScale then
+            pcall(container.SetScale, container, 1.0)
+          end
+          for idx = 1, grp.count do
+            local btn = _G[grp.prefix .. tostring(idx)]
+            if btn and not IsForbiddenSafe(btn) then
+              if btn.SetScale then pcall(btn.SetScale, btn, 1.0) end
+              if btn.SetAlpha then pcall(btn.SetAlpha, btn, 1) end
+              if btn.EnableMouse then pcall(btn.EnableMouse, btn, true) end
+            end
+          end
+          if type(container.UpdateGridLayout) == "function" then
+            barLayoutState.applyingLayouts[container] = true
+            pcall(container.UpdateGridLayout, container)
+            barLayoutState.applyingLayouts[container] = nil
+          end
+          if HL.Mover and HL.Mover.RefreshOverlay then
+            HL.Mover:RefreshOverlay(grp.barId)
+          end
+        end
+      end)
+    end
   end
   self:RefreshStyles()
   return true
