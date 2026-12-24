@@ -74,7 +74,40 @@ local hookedBagBarFrames = setmetatable({}, { __mode = "k" })
 local hookedStatusContainers = setmetatable({}, { __mode = "k" })
 local barLayoutState = {
   backdrops = setmetatable({}, { __mode = "k" }),
+  defaultAnchors = setmetatable({}, { __mode = "k" }),
+  movedBars = setmetatable({}, { __mode = "k" }),
+  hookedPositions = setmetatable({}, { __mode = "k" }),
+  applyingFrames = setmetatable({}, { __mode = "k" }),
+  pendingReanchor = setmetatable({}, { __mode = "k" }),
   editableBars = { "actionBarMain", "actionBarBL", "actionBarBR", "actionBarR1", "actionBarR2", "petBar", "stanceBar" },
+  moverOrder = {
+    "actionBarMain",
+    "actionBarBL",
+    "actionBarBR",
+    "actionBarR1",
+    "actionBarR2",
+    "actionBar5",
+    "actionBar6",
+    "actionBar7",
+    "petBar",
+    "stanceBar",
+    "microBar",
+    "bagBar",
+  },
+  moverMeta = {
+    actionBarMain = { label = "Action Bar 1", w = 476, h = 40, count = 12 },
+    actionBarBL   = { label = "Action Bar 2 (Bottom Left)", w = 476, h = 40, count = 12 },
+    actionBarBR   = { label = "Action Bar 3 (Bottom Right)", w = 476, h = 40, count = 12 },
+    actionBarR1   = { label = "Action Bar 4 (Right 1)", w = 40, h = 476, count = 12 },
+    actionBarR2   = { label = "Action Bar 5 (Right 2)", w = 40, h = 476, count = 12 },
+    actionBar5    = { label = "Action Bar 6", w = 476, h = 40, count = 12 },
+    actionBar6    = { label = "Action Bar 7", w = 476, h = 40, count = 12 },
+    actionBar7    = { label = "Action Bar 8", w = 476, h = 40, count = 12 },
+    petBar        = { label = "Pet Action Bar", w = 360, h = 36, count = 10 },
+    stanceBar     = { label = "Stance / Aura Bar", w = 200, h = 36, count = 10 },
+    microBar      = { label = "Micro Menu", w = 260, h = 36, count = 0 },
+    bagBar        = { label = "Bag Bar", w = 200, h = 38, count = 0 },
+  },
 }
 local registeredBars = {}
 local statusManagerHooked = false
@@ -549,6 +582,185 @@ local function RegisterActionBarFaders()
   if xpRepContainer then
     registeredBars.xpRepBar = xpRepContainer
     HL.Fader:Register("xpRepBar", xpRepContainer, { defaultFade = fadeBars })
+  end
+end
+
+function barLayoutState.ResolveMoverContainer(barId)
+  if barId == "microBar" then
+    return _G.MicroMenuContainer or _G.MicroMenu or _G.MicroButtonAndBagsBar
+  elseif barId == "bagBar" then
+    local microContainer = _G.MicroMenuContainer or _G.MicroMenu or _G.MicroButtonAndBagsBar
+    if _G.BagsBar and _G.BagsBar ~= microContainer then
+      return _G.BagsBar
+    end
+    return nil
+  end
+  return ResolveBarContainer(barId)
+end
+
+function barLayoutState.ComputeBarSize(barId, container)
+  local meta = barLayoutState.moverMeta[barId] or { w = 160, h = 36, count = 0 }
+  local cfg = HL.db and HL.db.actionBars
+  local barCfg = (cfg and type(cfg.bars) == "table") and cfg.bars[barId] or nil
+  if meta.count > 0 and type(barCfg) == "table" and (barCfg.buttonSize or barCfg.spacing or barCfg.perRow or barCfg.numButtons) then
+    local size = ClampNumber(barCfg.buttonSize, 24, 48, 36)
+    local gap = ClampNumber(barCfg.spacing, 0, 12, 4)
+    local perRow = ClampNumber(barCfg.perRow, 1, meta.count, meta.count)
+    local limit = ClampNumber(barCfg.numButtons, 1, meta.count, meta.count)
+    local cols = math.min(perRow, limit)
+    local rows = math.ceil(limit / perRow)
+    return cols * size + math.max(0, cols - 1) * gap, rows * size + math.max(0, rows - 1) * gap
+  end
+  local w, h
+  if container and type(container.GetWidth) == "function" then
+    local okW, fw = pcall(container.GetWidth, container)
+    if okW then w = SafeDimValue(fw) end
+  end
+  if container and type(container.GetHeight) == "function" then
+    local okH, fh = pcall(container.GetHeight, container)
+    if okH then h = SafeDimValue(fh) end
+  end
+  if not w or w < 24 then w = meta.w end
+  if not h or h < 24 then h = meta.h end
+  return w, h
+end
+
+function barLayoutState.CaptureDefaultAnchor(container)
+  if not container or IsForbiddenSafe(container) or barLayoutState.defaultAnchors[container] then
+    return
+  end
+  if type(container.GetPoint) == "function" then
+    local ok, p, rel, rp, x, y = pcall(container.GetPoint, container, 1)
+    if ok and p then
+      barLayoutState.defaultAnchors[container] = { p, rel, rp, x, y }
+    end
+  end
+end
+
+function barLayoutState.ApplySavedPosition(barId, container, pos)
+  if not container or IsForbiddenSafe(container) or not pos then
+    return
+  end
+  barLayoutState.CaptureDefaultAnchor(container)
+  RunCombatSafe("actionbar_pos_" .. barId, function()
+    barLayoutState.applyingFrames[container] = true
+    if container.SetMovable then pcall(container.SetMovable, container, true) end
+    if container.SetUserPlaced then pcall(container.SetUserPlaced, container, true) end
+    if container.ClearAllPoints then pcall(container.ClearAllPoints, container) end
+    if container.SetPoint then
+      pcall(container.SetPoint, container, pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+    end
+    barLayoutState.applyingFrames[container] = nil
+    barLayoutState.movedBars[container] = barId
+  end)
+end
+
+function barLayoutState.ResetPosition(barId, container)
+  if not container or IsForbiddenSafe(container) then
+    return
+  end
+  barLayoutState.movedBars[container] = nil
+  barLayoutState.pendingReanchor[container] = nil
+  RunCombatSafe("actionbar_pos_" .. barId, function()
+    if container.SetUserPlaced then pcall(container.SetUserPlaced, container, false) end
+    local anchor = barLayoutState.defaultAnchors[container]
+    if anchor and container.ClearAllPoints and container.SetPoint then
+      barLayoutState.applyingFrames[container] = true
+      pcall(container.ClearAllPoints, container)
+      pcall(container.SetPoint, container, anchor[1], anchor[2], anchor[3], anchor[4], anchor[5])
+      barLayoutState.applyingFrames[container] = nil
+    end
+  end)
+end
+
+function barLayoutState.HookPosition(container)
+  if not container or IsForbiddenSafe(container) or barLayoutState.hookedPositions[container] then
+    return
+  end
+  if not _G.hooksecurefunc or type(container.SetPoint) ~= "function" then
+    return
+  end
+  barLayoutState.hookedPositions[container] = true
+  pcall(_G.hooksecurefunc, container, "SetPoint", function(frame)
+    if barLayoutState.applyingFrames[frame] then
+      return
+    end
+    local barId = barLayoutState.movedBars[frame]
+    if not barId then
+      return
+    end
+    local saved = HL.db and HL.db.positions and HL.db.positions[barId]
+    if not saved then
+      return
+    end
+    if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+      if barLayoutState.pendingReanchor[frame] then
+        return
+      end
+      barLayoutState.pendingReanchor[frame] = true
+      _G.C_Timer.After(0, function()
+        barLayoutState.pendingReanchor[frame] = nil
+        local activeId = barLayoutState.movedBars[frame]
+        local activeSaved = activeId and HL.db and HL.db.positions and HL.db.positions[activeId]
+        if activeSaved then
+          barLayoutState.ApplySavedPosition(activeId, frame, activeSaved)
+        end
+      end)
+    else
+      barLayoutState.ApplySavedPosition(barId, frame, saved)
+    end
+  end)
+end
+
+function barLayoutState.IsMoverEligible(barId, frame)
+  if barId == "actionBarMain" then
+    return true
+  end
+  if HL.db and HL.db.positions and HL.db.positions[barId] ~= nil then
+    return true
+  end
+  if frame and type(frame.IsShown) == "function" then
+    local ok, shown = pcall(frame.IsShown, frame)
+    if ok and shown then
+      return true
+    end
+  end
+  return false
+end
+
+function barLayoutState.RegisterMovers()
+  if not HL.RegisterMovable then
+    return
+  end
+  for i = 1, #barLayoutState.moverOrder do
+    local barId = barLayoutState.moverOrder[i]
+    local container = barLayoutState.ResolveMoverContainer(barId)
+    if container and not IsForbiddenSafe(container) then
+      local meta = barLayoutState.moverMeta[barId]
+      local id = barId
+      registeredBars[id] = container
+      barLayoutState.HookPosition(container)
+      HL:RegisterMovable(id, container, {
+        label = (meta and meta.label) or id,
+        preserveDefault = true,
+        getSize = function(f)
+          return barLayoutState.ComputeBarSize(id, f)
+        end,
+        isEligible = function(f)
+          return barLayoutState.IsMoverEligible(id, f)
+        end,
+        onApply = function(f, pos)
+          barLayoutState.ApplySavedPosition(id, f, pos)
+        end,
+        onReset = function(f)
+          barLayoutState.ResetPosition(id, f)
+        end,
+      })
+      local saved = HL.db and HL.db.positions and HL.db.positions[id]
+      if saved then
+        barLayoutState.ApplySavedPosition(id, container, saved)
+      end
+    end
   end
 end
 
@@ -1350,6 +1562,9 @@ local function ApplyBarLayouts()
             local gap = ClampNumber(barCfg.spacing, 0, 12, 4)
             local perRow = ClampNumber(barCfg.perRow, 1, grp.count, grp.count)
             local limit = ClampNumber(barCfg.numButtons, 1, grp.count, grp.count)
+            local cols = math.min(perRow, limit)
+            local rows = math.ceil(limit / perRow)
+            ResizeFrameSafe(container, cols * size + math.max(0, cols - 1) * gap, rows * size + math.max(0, rows - 1) * gap)
             for idx = 1, grp.count do
               local btn = _G[grp.prefix .. tostring(idx)]
               if btn and not IsForbiddenSafe(btn) then
@@ -1369,6 +1584,9 @@ local function ApplyBarLayouts()
                 end
               end
             end
+          end
+          if HL.Mover and HL.Mover.RefreshOverlay then
+            HL.Mover:RefreshOverlay(grp.barId)
           end
         end
       end
@@ -2019,6 +2237,7 @@ function ActionBars:OnInitialize()
       end
     end)
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_ActionBarsInit", function()
+      barLayoutState.RegisterMovers()
       ActionBars:RefreshStyles()
     end)
     HL.Events:Register("PLAYER_XP_UPDATE", "HL_ActionBarsHud", function()
@@ -2066,13 +2285,27 @@ function ActionBars:OnInitialize()
   HookStatusTrackingContainers()
 end
 
+function ActionBars:GetMovableBarIds()
+  local out = {}
+  for i = 1, #barLayoutState.moverOrder do
+    out[i] = barLayoutState.moverOrder[i]
+  end
+  return out
+end
+
+function ActionBars:RegisterMovers()
+  barLayoutState.RegisterMovers()
+end
+
 function ActionBars:OnEnable()
   RegisterActionBarFaders()
+  barLayoutState.RegisterMovers()
   HookStatusTrackingContainers()
   self:RefreshStyles()
 end
 
 function ActionBars:OnProfileApplied()
   RegisterActionBarFaders()
+  barLayoutState.RegisterMovers()
   self:RefreshStyles()
 end

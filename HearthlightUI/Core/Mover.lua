@@ -123,13 +123,27 @@ local function EnsureGuides()
   end
 end
 
+local function GetFrameScale(frame)
+  if not frame or type(frame.GetScale) ~= "function" then
+    return 1
+  end
+  local ok, scale = pcall(frame.GetScale, frame)
+  scale = ok and tonumber(scale) or nil
+  if not scale or scale <= 0 then
+    return 1
+  end
+  return scale
+end
+
 local function UpdateAlignmentGuides(overlay)
+  local overlayScale = GetFrameScale(overlay)
   local cx, cy = overlay:GetCenter()
   local screenW, screenH = _G.UIParent:GetWidth(), _G.UIParent:GetHeight()
   if not cx or not cy or not screenW or not screenH then
     HideGuides()
     return
   end
+  local ucx, ucy = cx * overlayScale, cy * overlayScale
 
   local alignX, alignY
   local bestX, bestY = ALIGNMENT_THRESHOLD + 1, ALIGNMENT_THRESHOLD + 1
@@ -139,18 +153,20 @@ local function UpdateAlignmentGuides(overlay)
 
   for i = 1, #registeredOrder do
     local id = registeredOrder[i]
-    if id ~= overlay._moverId and overlays[id] then
-      local tx, ty = overlays[id]:GetCenter()
+    local other = overlays[id]
+    if id ~= overlay._moverId and other and (not other.IsShown or other:IsShown()) then
+      local tx, ty = other:GetCenter()
       if tx and ty then
-        targets[#targets + 1] = { x = tx, y = ty }
+        local otherScale = GetFrameScale(other)
+        targets[#targets + 1] = { x = tx * otherScale, y = ty * otherScale }
       end
     end
   end
 
   for i = 1, #targets do
     local target = targets[i]
-    local dx = math.abs(cx - target.x)
-    local dy = math.abs(cy - target.y)
+    local dx = math.abs(ucx - target.x)
+    local dy = math.abs(ucy - target.y)
     if dx <= ALIGNMENT_THRESHOLD and dx < bestX then
       bestX = dx
       alignX = target.x
@@ -190,18 +206,20 @@ local function ApplyAlignmentSnap(overlay)
   if not alignX and not alignY then
     return
   end
+  local scale = GetFrameScale(overlay)
   local cx, cy = overlay:GetCenter()
   local screenW, screenH = _G.UIParent:GetWidth(), _G.UIParent:GetHeight()
   if not cx or not cy or not screenW or not screenH then
     return
   end
+  local ucx, ucy = cx * scale, cy * scale
   overlay:ClearAllPoints()
   overlay:SetPoint(
     "CENTER",
     _G.UIParent,
     "CENTER",
-    (alignX or cx) - screenW * 0.5,
-    (alignY or cy) - screenH * 0.5
+    ((alignX or ucx) - screenW * 0.5) / scale,
+    ((alignY or ucy) - screenH * 0.5) / scale
   )
 end
 
@@ -221,9 +239,14 @@ end
 
 local function ComputeQuadrantAnchor(overlay, snap)
   local uiParent = _G.UIParent
-  local screenW, screenH = uiParent:GetWidth(), uiParent:GetHeight()
+  local scale = GetFrameScale(overlay)
+  local parentW, parentH = uiParent:GetWidth(), uiParent:GetHeight()
+  if not parentW or not parentH or parentW == 0 or parentH == 0 then
+    return "CENTER", "CENTER", 0, 0
+  end
+  local screenW, screenH = parentW / scale, parentH / scale
   local cx, cy = overlay:GetCenter()
-  if not cx or not cy or not screenW or not screenH or screenW == 0 or screenH == 0 then
+  if not cx or not cy or screenW == 0 or screenH == 0 then
     return "CENTER", "CENTER", 0, 0
   end
 
@@ -270,6 +293,17 @@ local function ComputeQuadrantAnchor(overlay, snap)
   return point, point, RoundForMode(xOffset, snap), RoundForMode(yOffset, snap)
 end
 
+local function SnapshotFrameAnchor(frame, fallback)
+  if frame and type(frame.GetCenter) == "function" then
+    local ok, cx, cy = pcall(frame.GetCenter, frame)
+    if ok and tonumber(cx) and tonumber(cy) then
+      local point, relativePoint, x, y = ComputeQuadrantAnchor(frame, false)
+      return { point = point, relativePoint = relativePoint, x = x, y = y }
+    end
+  end
+  return fallback
+end
+
 local function SyncOverlayToFrame(id)
   local entry = registered[id]
   local overlay = overlays[id]
@@ -277,12 +311,45 @@ local function SyncOverlayToFrame(id)
     return
   end
   local frame = entry.frame
-  local w = math.max(40, frame:GetWidth() or 120)
-  local h = math.max(20, frame:GetHeight() or 32)
+  local w, h
+  if entry.getSize then
+    local okS, gw, gh = pcall(entry.getSize, frame)
+    if okS then
+      w, h = tonumber(gw), tonumber(gh)
+    end
+  else
+    if frame.GetWidth then
+      local okW, fw = pcall(frame.GetWidth, frame)
+      if okW then w = tonumber(fw) end
+    end
+    if frame.GetHeight then
+      local okH, fh = pcall(frame.GetHeight, frame)
+      if okH then h = tonumber(fh) end
+    end
+  end
+  w = math.max(40, w or 120)
+  h = math.max(20, h or 32)
   overlay:SetSize(w, h)
+  if overlay.SetScale then
+    pcall(overlay.SetScale, overlay, GetFrameScale(frame))
+  end
   overlay:ClearAllPoints()
-  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  local saved = HL.db and HL.db.positions and HL.db.positions[id]
+  local pos = saved
+  if not pos then
+    if entry.preserveDefault then
+      pos = SnapshotFrameAnchor(frame, GetPresetPosition(id))
+    else
+      pos = GetPresetPosition(id)
+    end
+  end
   overlay:SetPoint(pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+end
+
+function Mover:RefreshOverlay(id)
+  if id and editMode and overlays[id] then
+    SyncOverlayToFrame(id)
+  end
 end
 
 local function EnsureOverlay(id)
@@ -515,7 +582,14 @@ function Mover:NudgeElement(id, dx, dy)
   if not entry then
     return false
   end
-  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  local pos = HL.db and HL.db.positions and HL.db.positions[id]
+  if not pos then
+    if entry.preserveDefault then
+      pos = SnapshotFrameAnchor(entry.frame, nil) or (overlays[id] and SnapshotFrameAnchor(overlays[id], nil)) or GetPresetPosition(id)
+    else
+      pos = GetPresetPosition(id)
+    end
+  end
   local step = (IsShiftKeyDown and IsShiftKeyDown())
     and (pixelMode and PIXEL_COARSE_STEP or GRID_COARSE_STEP)
     or (pixelMode and 1 or GRID_SIZE)
@@ -572,7 +646,7 @@ function Mover:CycleOverlap()
   for i = 1, #registeredOrder do
     local id = registeredOrder[i]
     local overlay = overlays[id]
-    if overlay then
+    if overlay and (not overlay.IsShown or overlay:IsShown()) then
       local otherLeft, otherRight = overlay:GetLeft(), overlay:GetRight()
       local otherTop, otherBottom = overlay:GetTop(), overlay:GetBottom()
       if otherLeft and otherRight and otherTop and otherBottom
@@ -605,20 +679,41 @@ function Mover:CycleOverlap()
   return true
 end
 
-function Mover:Register(id, frame, label, customDefaults)
-  if not id or not frame then
-    return
+local function IsEntryEligible(entry)
+  if not entry or not entry.frame then
+    return false
   end
+  if not entry.isEligible then
+    return true
+  end
+  local ok, eligible = pcall(entry.isEligible, entry.frame)
+  return ok and not not eligible
+end
+
+function Mover:Register(id, frame, label, customDefaults, options)
+  if type(id) ~= "string" or id == "" or type(frame) ~= "table" then
+    return false
+  end
+  options = (type(options) == "table") and options or {}
   if not registered[id] then
     registeredOrder[#registeredOrder + 1] = id
   end
-  registered[id] = {
+  local entry = {
     id = id,
     frame = frame,
     label = label or id,
     customDefaults = customDefaults,
+    preserveDefault = options.preserveDefault == true,
+    getSize = type(options.getSize) == "function" and options.getSize or nil,
+    isEligible = type(options.isEligible) == "function" and options.isEligible or nil,
+    onApply = type(options.onApply) == "function" and options.onApply or nil,
+    onReset = type(options.onReset) == "function" and options.onReset or nil,
   }
-  self:ApplyPosition(id)
+  registered[id] = entry
+  if not entry.preserveDefault or (HL.db and HL.db.positions and HL.db.positions[id] ~= nil) then
+    self:ApplyPosition(id)
+  end
+  return true
 end
 
 function Mover:ApplyPosition(id)
@@ -626,14 +721,42 @@ function Mover:ApplyPosition(id)
   if not entry or not entry.frame then
     return
   end
-  local pos = (HL.db and HL.db.positions and HL.db.positions[id]) or GetPresetPosition(id)
+  local saved = HL.db and HL.db.positions and HL.db.positions[id]
+  if not saved and entry.preserveDefault then
+    if overlays[id] and editMode then
+      SyncOverlayToFrame(id)
+    end
+    return
+  end
+  local pos = saved or GetPresetPosition(id)
   local frame = entry.frame
   HL.SafeCombatCall("MoverPos_" .. id, function()
-    frame:ClearAllPoints()
-    frame:SetPoint(pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+    if entry.onApply then
+      entry.onApply(frame, pos)
+    else
+      frame:ClearAllPoints()
+      frame:SetPoint(pos.point or "CENTER", _G.UIParent, pos.relativePoint or pos.point or "CENTER", pos.x or 0, pos.y or 0)
+    end
   end)
   if overlays[id] and editMode then
     SyncOverlayToFrame(id)
+  end
+end
+
+local function ResetEntryFrame(id)
+  local entry = registered[id]
+  if not entry or not entry.frame then
+    return
+  end
+  if entry.preserveDefault and entry.onReset then
+    HL.SafeCombatCall("MoverReset_" .. id, function()
+      entry.onReset(entry.frame)
+    end)
+    if overlays[id] and editMode then
+      SyncOverlayToFrame(id)
+    end
+  else
+    Mover:ApplyPosition(id)
   end
 end
 
@@ -647,11 +770,21 @@ function Mover:ApplyLayout(presetName, clearSaved)
   end
   for i = 1, #registeredOrder do
     local id = registeredOrder[i]
-    self:ApplyPosition(id)
+    local entry = registered[id]
+    if entry then
+      if clearSaved and entry.preserveDefault and entry.onReset then
+        pcall(ResetEntryFrame, id)
+      else
+        pcall(Mover.ApplyPosition, self, id)
+      end
+    end
   end
   if editMode then
     for i = 1, #registeredOrder do
-      SyncOverlayToFrame(registeredOrder[i])
+      local id = registeredOrder[i]
+      if overlays[id] then
+        pcall(SyncOverlayToFrame, id)
+      end
     end
   end
 end
@@ -660,7 +793,7 @@ function Mover:ResetElement(id)
   if HL.db and HL.db.positions then
     HL.db.positions[id] = nil
   end
-  self:ApplyPosition(id)
+  ResetEntryFrame(id)
 end
 
 function Mover:ResetAll()
@@ -668,7 +801,7 @@ function Mover:ResetAll()
     HL.db.positions = {}
   end
   for i = 1, #registeredOrder do
-    self:ApplyPosition(registeredOrder[i])
+    pcall(ResetEntryFrame, registeredOrder[i])
   end
 end
 
@@ -691,14 +824,27 @@ function Mover:SetEditMode(enabled)
   if editMode then
     local bar = EnsureToolbar()
     bar:Show()
+    local firstEligible = nil
     for i = 1, #registeredOrder do
       local id = registeredOrder[i]
-      local ov = EnsureOverlay(id)
-      SyncOverlayToFrame(id)
-      ov:Show()
+      local entry = registered[id]
+      if entry and IsEntryEligible(entry) then
+        local ok = pcall(function()
+          local ov = EnsureOverlay(id)
+          SyncOverlayToFrame(id)
+          ov:Show()
+        end)
+        if ok and not firstEligible then
+          firstEligible = id
+        end
+      elseif overlays[id] then
+        overlays[id]:Hide()
+      end
     end
-    if not selectedId and registeredOrder[1] then
-      SetSelected(registeredOrder[1])
+    if not selectedId or not registered[selectedId] or not IsEntryEligible(registered[selectedId]) then
+      if firstEligible then
+        SetSelected(firstEligible)
+      end
     end
     HL.Print("Edit Mode |cFF88EE88unlocked|r. Drag frames to reposition; right-click to reset.")
   else
@@ -722,37 +868,24 @@ function Mover:Toggle()
 end
 
 function Mover:OnInitialize()
+  if HL.db and HL.db.editor then
+    self:SetPixelMode(HL.db.editor.pixelMode)
+  end
   if HL.Events then
     HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_MoverCombat", function()
       if editMode then
         editMode = false
+        HideGuides()
         if toolbar then
           toolbar:Hide()
         end
-
         for _, ov in pairs(overlays) do
           ov:Hide()
         end
-
         if HL.Fader and HL.Fader.Evaluate then
           HL.Fader:Evaluate()
         end
-        if _G.UIParent and _G.UIParent.EnableKeyboard then
-          _G.UIParent:EnableKeyboard(true)
-        end
-        if _G.UIParent and _G.UIParent.HookScript then
-          _G.UIParent:HookScript("OnKeyDown", function(_, key)
-            local handled = Mover:HandleKeyDown(key)
-            if _G.UIParent.SetPropagateKeyboardInput then
-              _G.UIParent:SetPropagateKeyboardInput(not handled)
-            end
-          end)
-        end
-        if HL.db and HL.db.editor then
-          self:SetPixelMode(HL.db.editor.pixelMode)
-        end
       end
-
     end)
   end
 end

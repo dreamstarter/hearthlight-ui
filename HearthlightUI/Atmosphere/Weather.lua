@@ -951,11 +951,13 @@ local function CreateForecastCard()
   if HL.Theme and HL.Theme.RegisterFrame then
     HL.Theme:RegisterFrame(card, "panel", ApplyForecastCardTheme)
   end
-  if HL.Mover and HL.Mover.Register then
-    HL.Mover:Register(card, "weatherForecast", "Weather Forecast")
+  if HL.RegisterMovable then
+    HL:RegisterMovable("weatherForecast", card, "Weather Forecast")
+  elseif HL.Mover and HL.Mover.Register then
+    HL.Mover:Register("weatherForecast", card, "Weather Forecast")
   end
   if HL.Fader and HL.Fader.Register then
-    HL.Fader:Register(card, "weatherForecast")
+    HL.Fader:Register("weatherForecast", card)
   end
   return card
 end

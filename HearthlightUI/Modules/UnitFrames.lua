@@ -1461,6 +1461,9 @@ local function ApplyTargetLayout()
       explicitDebuffY = (cfg.targetDebuffOffsetY ~= nil),
     })
   end)
+  if HL.Mover and HL.Mover.RefreshOverlay then
+    HL.Mover:RefreshOverlay("target")
+  end
 end
 
 local function ApplyToTLayout()
@@ -1488,6 +1491,9 @@ local function ApplyToTLayout()
       pcall(_G.RegisterUnitWatch, tot)
     end
   end)
+  if HL.Mover and HL.Mover.RefreshOverlay then
+    HL.Mover:RefreshOverlay("targettarget")
+  end
 end
 
 local function ApplyFocusLayout()
@@ -1530,6 +1536,9 @@ local function ApplyFocusLayout()
       debuffOffsetY = 4,
     })
   end)
+  if HL.Mover and HL.Mover.RefreshOverlay then
+    HL.Mover:RefreshOverlay("focus")
+  end
 end
 
 local function ApplyPetLayout()
@@ -1565,6 +1574,9 @@ local function ApplyPetLayout()
       pcall(_G.RegisterUnitWatch, pet)
     end
   end)
+  if HL.Mover and HL.Mover.RefreshOverlay then
+    HL.Mover:RefreshOverlay("pet")
+  end
 end
 
 local function ApplyPlayerLayout()
@@ -1621,6 +1633,9 @@ local function ApplyPlayerLayout()
     LayoutPlayerAuras(frame)
     UpdateComboPoints(unitFrames.target)
   end)
+  if HL.Mover and HL.Mover.RefreshOverlay then
+    HL.Mover:RefreshOverlay("player")
+  end
 end
 
 local function ApplyThemeToUnitFrame(bgFrame, tokens)

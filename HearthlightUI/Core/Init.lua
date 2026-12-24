@@ -246,6 +246,9 @@ local DEFAULTS_DB = {
     threatGlow = true,
     intensity = 1.0,
     pulseStrength = 0.65,
+    threatStrength = 0.65,
+    pulseSpeed = 1.0,
+    threatMinLevel = 2,
   },
   world = {
     enabled = true,
@@ -692,7 +695,7 @@ function HL:RegisterMovable(id, frame, options, customDefaults)
   elseif type(options) ~= "table" then
     options = {}
   end
-  HL.Mover:Register(id, frame, options.label or id, options.customDefaults)
+  HL.Mover:Register(id, frame, options.label or id, options.customDefaults, options)
   return true
 end
 

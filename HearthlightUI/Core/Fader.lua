@@ -373,7 +373,7 @@ function Fader:IsSimulationActive()
 end
 
 function Fader:Register(id, frame, opts)
-  if not id or not frame then
+  if type(id) ~= "string" or id == "" or type(frame) ~= "table" then
     return
   end
   opts = opts or {}

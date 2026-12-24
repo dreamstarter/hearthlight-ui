@@ -1101,7 +1101,21 @@ local function BuildFaderPage(page, idx)
     HL.db.fader.fadeOutDuration = v
   end)
 
-  y = CreateSectionHeader(page, y - 4, "Low-Health Pulse & Vignette")
+  y = CreateSectionHeader(page, y - 4, "Combat, Aggro & Vignette Screen Effects")
+  y = CreateCheckbox(page, idx, 14, y, "Enable Screen Vignette", "Master toggle for atmosphere, night, aggro, and low-HP edge effects.", function()
+    return HL.db.vignette and HL.db.vignette.enabled ~= false
+  end, function(v)
+    HL.db.vignette.enabled = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+
+  CreateCheckbox(page, idx, 252, y + 24, "Aggro / Threat Screen Glow", "Lights screen edges amber-red when pulling aggro or tanking.", function()
+    return HL.db.vignette and HL.db.vignette.threatGlow ~= false
+  end, function(v)
+    HL.db.vignette.threatGlow = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+
   y = CreateCheckbox(page, idx, 14, y, "Pulse Red Edges at Low HP", "Pulses screen edges when health falls below threshold.", function()
     return HL.db.vignette and HL.db.vignette.lowHpPulse ~= false
   end, function(v)
@@ -1109,25 +1123,67 @@ local function BuildFaderPage(page, idx)
     if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
   end)
 
-  CreateSlider(page, idx, 252, y + 28, 210, "Low HP Threshold", 0.15, 0.60, 0.05, function(v)
-    return string.format("%d%%", math.floor(v * 100 + 0.5))
-  end, function() return (HL.db.combatAlerts and HL.db.combatAlerts.lowHpPct) or 0.30 end, function(v)
-    HL.db.combatAlerts.lowHpPct = v
+  CreateToggleGroup(page, idx, 252, y + 24, "Aggro Trigger:", {
+    { label = "High Threat", value = 2, width = 88 },
+    { label = "Full Aggro", value = 3, width = 82 },
+  }, function() return (HL.db.vignette and HL.db.vignette.threatMinLevel) or 2 end, function(v)
+    HL.db.vignette.threatMinLevel = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
   end)
 
-  y = CreateSlider(page, idx, 14, y - 16, 210, "Low-HP Pulse Strength", 0.20, 1.0, 0.05, function(v)
+  y = CreateSlider(page, idx, 14, y - 24, 210, "Aggro Glow Strength", 0.0, 1.0, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return (HL.db.vignette and HL.db.vignette.threatStrength) or 0.65 end, function(v)
+    HL.db.vignette.threatStrength = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Low-HP Pulse Strength", 0.0, 1.0, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return (HL.db.vignette and HL.db.vignette.pulseStrength) or 0.65 end, function(v)
     HL.db.vignette.pulseStrength = v
     if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
   end)
 
-  CreateSlider(page, idx, 252, y + 42, 210, "Vignette Intensity", 0.0, 1.5, 0.05, function(v)
+  y = CreateSlider(page, idx, 14, y, 210, "Combat Pulse Speed", 0.0, 2.0, 0.10, function(v)
+    if v <= 0 then return "Steady" end
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function()
+    local s = HL.db.vignette and HL.db.vignette.pulseSpeed
+    return (s ~= nil) and s or 1.0
+  end, function(v)
+    HL.db.vignette.pulseSpeed = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+
+  CreateSlider(page, idx, 252, y + 42, 210, "Low HP Threshold", 0.15, 0.60, 0.05, function(v)
+    return string.format("%d%%", math.floor(v * 100 + 0.5))
+  end, function() return (HL.db.combatAlerts and HL.db.combatAlerts.lowHpPct) or 0.30 end, function(v)
+    HL.db.combatAlerts.lowHpPct = v
+  end)
+
+  y = CreateSlider(page, idx, 14, y, 210, "Vignette Intensity", 0.0, 1.5, 0.05, function(v)
     return string.format("%d%%", math.floor(v * 100 + 0.5))
   end, function() return (HL.db.vignette and HL.db.vignette.intensity) or 1.0 end, function(v)
     HL.db.vignette.intensity = v
     if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
   end)
+
+  local prevAggroBtn = CreateButton(page, 138, 22, "Preview Aggro Glow", function()
+    if HL.Vignette and HL.Vignette.SetCombatPreview then
+      local cur = HL.Vignette:GetCombatPreview()
+      HL.Vignette:SetCombatPreview((cur == "aggro") and "off" or "aggro", 6)
+    end
+  end)
+  prevAggroBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 252, y + 28)
+
+  local prevHpBtn = CreateButton(page, 138, 22, "Preview Low-HP Pulse", function()
+    if HL.Vignette and HL.Vignette.SetCombatPreview then
+      local cur = HL.Vignette:GetCombatPreview()
+      HL.Vignette:SetCombatPreview((cur == "lowhp") and "off" or "lowhp", 6)
+    end
+  end)
+  prevHpBtn:SetPoint("LEFT", prevAggroBtn, "RIGHT", 8, 0)
 
   y = CreateSectionHeader(page, y - 6, "Per-Element Fade When Exploring")
   local elems = {
@@ -1800,6 +1856,53 @@ local function BuildCombatToolsPage(page, idx)
     if HL.CombatAlerts then HL.CombatAlerts:SetPreview(not HL.CombatAlerts:IsPreviewActive()) end
   end)
   prevTools:SetPoint("LEFT", testAggro, "RIGHT", 8, 0)
+  y = y - 34
+
+  y = CreateSectionHeader(page, y, "Combat & Aggro Screen Edge Effects")
+  y = CreateCheckbox(page, idx, 14, y, "Aggro / Threat Screen Glow", "Amber-red screen edge glow when pulling aggro or tanking.", function()
+    return HL.db.vignette and HL.db.vignette.threatGlow ~= false
+  end, function(v)
+    HL.db.vignette.threatGlow = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+  CreateCheckbox(page, idx, 252, y + 24, "Pulse Red Edges at Low HP", "Red pulsing edge glow below your Low HP threshold.", function()
+    return HL.db.vignette and HL.db.vignette.lowHpPulse ~= false
+  end, function(v)
+    HL.db.vignette.lowHpPulse = v
+    if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+  end)
+  y = CreateSlider(page, idx, 14, y, 160, "Aggro Glow Strength", 0.0, 1.0, 0.05, function(v) return math.floor(v * 100 + 0.5) .. "%" end,
+    function() return (HL.db.vignette and HL.db.vignette.threatStrength) or 0.65 end, function(v)
+      HL.db.vignette.threatStrength = v
+      if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+    end)
+  CreateSlider(page, idx, 190, y + 42, 160, "Low-HP Strength", 0.0, 1.0, 0.05, function(v) return math.floor(v * 100 + 0.5) .. "%" end,
+    function() return (HL.db.vignette and HL.db.vignette.pulseStrength) or 0.65 end, function(v)
+      HL.db.vignette.pulseStrength = v
+      if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+    end)
+  CreateSlider(page, idx, 366, y + 42, 160, "Pulse Speed", 0.0, 2.0, 0.10, function(v) return (v <= 0) and "Steady" or (math.floor(v * 100 + 0.5) .. "%") end,
+    function()
+      local s = HL.db.vignette and HL.db.vignette.pulseSpeed
+      return (s ~= nil) and s or 1.0
+    end, function(v)
+      HL.db.vignette.pulseSpeed = v
+      if HL.Vignette and HL.Vignette.Refresh then HL.Vignette:Refresh() end
+    end)
+  local prevAggro2 = CreateButton(page, 142, 22, "Preview Aggro Glow", function()
+    if HL.Vignette and HL.Vignette.SetCombatPreview then
+      local cur = HL.Vignette:GetCombatPreview()
+      HL.Vignette:SetCombatPreview((cur == "aggro") and "off" or "aggro", 6)
+    end
+  end)
+  prevAggro2:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y)
+  local prevLowHp2 = CreateButton(page, 148, 22, "Preview Low-HP Pulse", function()
+    if HL.Vignette and HL.Vignette.SetCombatPreview then
+      local cur = HL.Vignette:GetCombatPreview()
+      HL.Vignette:SetCombatPreview((cur == "lowhp") and "off" or "lowhp", 6)
+    end
+  end)
+  prevLowHp2:SetPoint("LEFT", prevAggro2, "RIGHT", 8, 0)
   y = y - 34
 
   y = CreateSectionHeader(page, y, "Screen-Center Crosshair")

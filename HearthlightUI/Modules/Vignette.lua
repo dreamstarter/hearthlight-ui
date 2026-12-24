@@ -15,6 +15,17 @@ local pulseElapsed = 0
 local pulsing = false
 local lowHpActive = false
 local threatLevel = 0
+local previewMode = nil
+local previewRemaining = 0
+
+local function ClampNum(val, lo, hi)
+  if HL.Clamp then
+    return HL.Clamp(val, lo, hi)
+  end
+  if val < lo then return lo end
+  if val > hi then return hi end
+  return val
+end
 
 local function ApplyAtmosphere(_, tokens)
   if not atmoTex then
@@ -45,6 +56,30 @@ local function ApplyAtmosphere(_, tokens)
   atmoTex:SetAlpha(alpha)
 end
 
+local function ApplyCombatTexFrame(cfg, showLowHp)
+  local speed = ClampNum((cfg and tonumber(cfg.pulseSpeed)) or 1.0, 0.0, 2.0)
+  local wave = (speed <= 0) and 0.5 or (0.5 + 0.5 * math.sin(pulseElapsed))
+  if showLowHp then
+    local strength = ClampNum((cfg and tonumber(cfg.pulseStrength)) or 0.65, 0.0, 1.0)
+    local alpha = (strength <= 0) and 0 or ClampNum((0.18 + wave * 0.24) * (strength / 0.65), 0, 0.65)
+    combatTex:SetVertexColor(0.85, 0.08, 0.08, 1)
+    combatTex:SetAlpha(alpha)
+  else
+    local strength = ClampNum((cfg and tonumber(cfg.threatStrength)) or (cfg and tonumber(cfg.pulseStrength)) or 0.65, 0.0, 1.0)
+    local alpha = (strength <= 0) and 0 or ClampNum((0.14 + wave * 0.18) * (strength / 0.65), 0, 0.55)
+    combatTex:SetVertexColor(0.92, 0.30, 0.06, 1)
+    combatTex:SetAlpha(alpha)
+  end
+end
+
+local function ResolveCombatFlags(cfg)
+  local minThreat = ClampNum((cfg and tonumber(cfg.threatMinLevel)) or 2, 2, 3)
+  local enabled = cfg and cfg.enabled ~= false
+  local showLowHp = (previewMode == "lowhp") or (lowHpActive and enabled and cfg.lowHpPulse ~= false)
+  local showThreat = (previewMode == "aggro") or ((threatLevel >= minThreat) and enabled and cfg.threatGlow ~= false)
+  return showLowHp, showThreat
+end
+
 local function OnPulseUpdate(_, elapsed)
   if not combatTex then
     vignetteFrame:SetScript("OnUpdate", nil)
@@ -52,10 +87,16 @@ local function OnPulseUpdate(_, elapsed)
     return
   end
 
-  local cfg = HL.db and HL.db.vignette
-  local showLowHp = lowHpActive and cfg and cfg.enabled and cfg.lowHpPulse
-  local showThreat = (threatLevel >= 2) and cfg and cfg.enabled and cfg.threatGlow
+  if previewMode and previewRemaining > 0 then
+    previewRemaining = previewRemaining - (tonumber(elapsed) or 0)
+    if previewRemaining <= 0 then
+      previewMode = nil
+      previewRemaining = 0
+    end
+  end
 
+  local cfg = HL.db and HL.db.vignette
+  local showLowHp, showThreat = ResolveCombatFlags(cfg)
   if not showLowHp and not showThreat then
     combatTex:SetAlpha(0)
     vignetteFrame:SetScript("OnUpdate", nil)
@@ -63,17 +104,14 @@ local function OnPulseUpdate(_, elapsed)
     return
   end
 
-  pulseElapsed = pulseElapsed + elapsed * 3.6
-  local wave = 0.5 + 0.5 * math.sin(pulseElapsed)
-  local strength = HL.Clamp((cfg and tonumber(cfg.pulseStrength)) or 0.65, 0.2, 1.0)
-  local mult = strength / 0.65
-
-  if showLowHp then
-    combatTex:SetVertexColor(0.85, 0.08, 0.08, 1)
-    combatTex:SetAlpha(HL.Clamp((0.18 + wave * 0.24) * mult, 0, 0.65))
-  else
-    combatTex:SetVertexColor(0.92, 0.30, 0.06, 1)
-    combatTex:SetAlpha(HL.Clamp((0.14 + wave * 0.18) * mult, 0, 0.55))
+  local speed = ClampNum((cfg and tonumber(cfg.pulseSpeed)) or 1.0, 0.0, 2.0)
+  if speed > 0 then
+    pulseElapsed = pulseElapsed + (tonumber(elapsed) or 0) * (3.6 * speed)
+  end
+  ApplyCombatTexFrame(cfg, showLowHp)
+  if speed <= 0 and not (previewMode and previewRemaining > 0) then
+    vignetteFrame:SetScript("OnUpdate", nil)
+    pulsing = false
   end
 end
 
@@ -82,14 +120,24 @@ local function SyncCombatPulse()
     return
   end
   local cfg = HL.db and HL.db.vignette
-  local active = (lowHpActive and cfg and cfg.enabled and cfg.lowHpPulse)
-    or ((threatLevel >= 2) and cfg and cfg.enabled and cfg.threatGlow)
+  local showLowHp, showThreat = ResolveCombatFlags(cfg)
+  local active = showLowHp or showThreat
 
-  if active and not pulsing then
-    pulsing = true
-    pulseElapsed = 0
-    vignetteFrame:SetScript("OnUpdate", OnPulseUpdate)
-  elseif not active then
+  if active then
+    ApplyCombatTexFrame(cfg, showLowHp)
+    local speed = ClampNum((cfg and tonumber(cfg.pulseSpeed)) or 1.0, 0.0, 2.0)
+    local needsTick = (speed > 0) or (previewMode and previewRemaining > 0)
+    if needsTick then
+      if not pulsing then
+        pulsing = true
+        pulseElapsed = 0
+        vignetteFrame:SetScript("OnUpdate", OnPulseUpdate)
+      end
+    elseif pulsing then
+      pulsing = false
+      vignetteFrame:SetScript("OnUpdate", nil)
+    end
+  else
     combatTex:SetAlpha(0)
     if pulsing then
       pulsing = false
@@ -100,8 +148,36 @@ end
 
 function Vignette:SetCombatState(isLowHp, newThreatLevel)
   lowHpActive = not not isLowHp
-  threatLevel = newThreatLevel or 0
+  threatLevel = (HL.SafeNumber and HL.SafeNumber(newThreatLevel)) or tonumber(newThreatLevel) or 0
   SyncCombatPulse()
+end
+
+function Vignette:SetCombatPreview(mode, durationSec)
+  local key = (type(mode) == "string") and string.lower(mode) or nil
+  if key == "aggro" or key == "threat" then
+    previewMode = "aggro"
+    previewRemaining = tonumber(durationSec) or 0
+  elseif key == "lowhp" or key == "hp" then
+    previewMode = "lowhp"
+    previewRemaining = tonumber(durationSec) or 0
+  else
+    previewMode = nil
+    previewRemaining = 0
+  end
+  pulseElapsed = 0
+  SyncCombatPulse()
+  return previewMode
+end
+
+function Vignette:GetCombatPreview()
+  return previewMode
+end
+
+function Vignette:GetCombatAlpha()
+  if combatTex and combatTex.GetAlpha then
+    return combatTex:GetAlpha() or 0
+  end
+  return 0
 end
 
 function Vignette:PlayCue(cueType)
@@ -152,7 +228,16 @@ function Vignette:OnEnable()
     HL.Events:Register("PLAYER_DEAD", "HL_Vignette", function()
       lowHpActive = false
       threatLevel = 0
+      previewMode = nil
+      previewRemaining = 0
       SyncCombatPulse()
+    end)
+    HL.Events:Register("PLAYER_REGEN_DISABLED", "HL_Vignette", function()
+      if previewMode then
+        previewMode = nil
+        previewRemaining = 0
+        SyncCombatPulse()
+      end
     end)
     HL.Events:Register("PLAYER_REGEN_ENABLED", "HL_Vignette", function()
       threatLevel = 0

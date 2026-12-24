@@ -590,4 +590,139 @@ describe("ActionBars and Cooldowns preview", function()
     _G.C_Spell = nil
     _G.C_Container = nil
   end)
+
+  it("registers movable Blizzard action bars cleanly, resists snap-back, defers in combat, and resets", function()
+    local registered = {}
+    local deferred = {}
+    local hooks = {}
+
+    local function NewBarFrame(p, rp, x, y, shown, w, h)
+      local f = wow.frame()
+      f._point = { p, _G.UIParent, rp, x, y }
+      f._shown = shown
+      f._width = w
+      f._height = h
+      f._userPlaced = false
+      f._movable = false
+      function f:GetPoint()
+        return unpack(self._point)
+      end
+      function f:SetPoint(np, rel, nrp, nx, ny)
+        self._point = { np, rel, nrp, nx, ny }
+        if hooks[self] then
+          for i = 1, #hooks[self] do
+            hooks[self][i](self)
+          end
+        end
+      end
+      function f:IsShown() return self._shown end
+      function f:SetMovable(v) self._movable = v end
+      function f:SetUserPlaced(v) self._userPlaced = v end
+      return f
+    end
+
+    local mainBar = NewBarFrame("BOTTOM", "BOTTOM", 0, 10, true, 476, 40)
+    local blBar = NewBarFrame("BOTTOM", "BOTTOM", 0, 56, false, 476, 40)
+    local petBar = NewBarFrame("BOTTOM", "BOTTOM", 0, 102, true, 360, 36)
+    local stanceBar = NewBarFrame("BOTTOM", "BOTTOM", -200, 102, true, 200, 36)
+    local microBar = NewBarFrame("BOTTOMRIGHT", "BOTTOMRIGHT", -210, 8, true, 260, 36)
+    local bagBar = NewBarFrame("BOTTOMRIGHT", "BOTTOMRIGHT", -8, 8, true, 200, 38)
+
+    local function countKeys(t)
+      local n = 0
+      for _ in pairs(t) do n = n + 1 end
+      return n
+    end
+    local mainBaseKeys = countKeys(mainBar)
+
+    _G.MainActionBar = mainBar
+    _G.MultiBarBottomLeft = blBar
+    _G.PetActionBar = petBar
+    _G.StanceBar = stanceBar
+    _G.MicroMenuContainer = microBar
+    _G.BagsBar = bagBar
+
+    _G.hooksecurefunc = function(tbl, method, fn)
+      if method == "SetPoint" then
+        hooks[tbl] = hooks[tbl] or {}
+        hooks[tbl][#hooks[tbl] + 1] = fn
+      end
+    end
+
+    HL.db.positions = {}
+    HL.SafeCombatCall = function(key, fn)
+      if _G.InCombatLockdown and _G.InCombatLockdown() then
+        deferred[key] = fn
+        return
+      end
+      fn()
+    end
+    HL.RegisterMovable = function(_, id, frame, opts)
+      registered[id] = { frame = frame, opts = opts }
+      return true
+    end
+
+    local chunk = assert(loadfile("HearthlightUI/Modules/ActionBars.lua"))
+    chunk("HearthlightUI", HL)
+    local ActionBars = HL.ActionBars
+    ActionBars:OnEnable()
+
+    -- Present bars registered with preserveDefault=true and zero custom keys on Blizzard frames
+    assert.is_not_nil(registered.actionBarMain)
+    assert.is_not_nil(registered.actionBarBL)
+    assert.is_not_nil(registered.petBar)
+    assert.is_not_nil(registered.stanceBar)
+    assert.is_not_nil(registered.microBar)
+    assert.is_not_nil(registered.bagBar)
+    assert.is_true(registered.actionBarMain.opts.preserveDefault)
+    assert.are.equal(mainBaseKeys, countKeys(mainBar))
+
+    -- Eligibility rules
+    assert.is_true(registered.actionBarMain.opts.isEligible(mainBar))
+    assert.is_false(registered.actionBarBL.opts.isEligible(blBar))
+    HL.db.positions.actionBarBL = { point = "CENTER", relativePoint = "CENTER", x = 0, y = -80 }
+    assert.is_true(registered.actionBarBL.opts.isEligible(blBar))
+
+    -- Move applies position, sets user-placed, resists Blizzard SetPoint snap-back
+    local newPos = { point = "BOTTOM", relativePoint = "BOTTOM", x = 120, y = 40 }
+    HL.db.positions.actionBarMain = newPos
+    registered.actionBarMain.opts.onApply(mainBar, newPos)
+    assert.is_true(mainBar._movable)
+    assert.is_true(mainBar._userPlaced)
+    assert.are.equal(120, mainBar._point[4])
+    assert.are.equal(40, mainBar._point[5])
+
+    mainBar:SetPoint("BOTTOM", _G.UIParent, "BOTTOM", 0, 0) -- simulated Blizzard snap-back
+    assert.are.equal(120, mainBar._point[4])
+    assert.are.equal(40, mainBar._point[5])
+
+    -- Defer in combat lockdown
+    _G.InCombatLockdown = function() return true end
+    local combatPos = { point = "BOTTOM", relativePoint = "BOTTOM", x = 220, y = 60 }
+    HL.db.positions.actionBarMain = combatPos
+    registered.actionBarMain.opts.onApply(mainBar, combatPos)
+    assert.are.equal(120, mainBar._point[4])
+    assert.is_not_nil(deferred.actionbar_pos_actionBarMain)
+
+    _G.InCombatLockdown = function() return false end
+    deferred.actionbar_pos_actionBarMain()
+    assert.are.equal(220, mainBar._point[4])
+    assert.are.equal(60, mainBar._point[5])
+
+    -- Reset clears user-placed and restores original Blizzard anchor
+    HL.db.positions.actionBarMain = nil
+    registered.actionBarMain.opts.onReset(mainBar)
+    assert.is_false(mainBar._userPlaced)
+    assert.are.equal(0, mainBar._point[4])
+    assert.are.equal(10, mainBar._point[5])
+
+    -- Cleanup globals
+    _G.MainActionBar = nil
+    _G.MultiBarBottomLeft = nil
+    _G.PetActionBar = nil
+    _G.StanceBar = nil
+    _G.MicroMenuContainer = nil
+    _G.BagsBar = nil
+    _G.hooksecurefunc = nil
+  end)
 end)
