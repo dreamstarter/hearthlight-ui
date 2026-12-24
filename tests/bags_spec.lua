@@ -16,6 +16,8 @@ describe("Bags", function()
     _G.BankPortraitTexture = nil
     _G.BankFrameTopTileStreaks = nil
     _G.MerchantFrame = nil
+    _G.ContainerFrameCombinedBags = nil
+    _G.UIParent = nil
     _G.BagsBar = nil
     _G.MainMenuBarBackpackButton = nil
     _G.GetCursorInfo = nil
@@ -843,13 +845,45 @@ describe("Bags", function()
     CleanupGlobals()
   end)
 
-  it("tracks newly acquired items in a toggleable Recent category while preserving equipment iLvl", function()
-    HL.db = { bags = { showRecentCategory = true } }
+  it("parks Blizzard bags without wiping C_NewItems, captures new loot while closed, and clears on close", function()
+    HL.db = { bags = { enabled = true, showRecentCategory = true } }
+    local events = {}
+    local hooks = {}
+    HL.Events = {
+      Register = function(_, ev, _, fn)
+        events[ev] = fn
+      end,
+    }
+    _G.hooksecurefunc = function(fnName, cb)
+      hooks[fnName] = cb
+    end
+    _G.OpenAllBags = function() end
+    _G.ToggleAllBags = function() end
+    _G.CloseAllBags = function() end
+
+    local uiParent = wow.frame()
+    _G.UIParent = uiParent
+    local newFlags = {
+      ["0:2"] = true,
+    }
+    local blizzHideCalled = false
+    local combined = wow.frame()
+    combined:Show()
+    combined._parent = uiParent
+    combined.SetParent = function(self, p) self._parent = p end
+    combined.Hide = function()
+      blizzHideCalled = true
+      -- Simulate Blizzard ContainerFrame_OnHide clearing C_NewItems
+      newFlags = {}
+    end
+    _G.ContainerFrameCombinedBags = combined
+
     local slotItems = {
       [1] = { itemID = 100, iconFileID = 1, quality = 2, itemLevel = 30, stackCount = 1 },
+      [2] = { itemID = 200, iconFileID = 2, quality = 3, itemLevel = 55, stackCount = 1 },
     }
     _G.C_Container = {
-      GetContainerNumSlots = function(bag) return bag == 0 and 2 or 0 end,
+      GetContainerNumSlots = function(bag) return bag == 0 and 3 or 0 end,
       GetContainerItemInfo = function(_, slot) return slotItems[slot] end,
     }
     _G.C_Item = {
@@ -860,15 +894,24 @@ describe("Bags", function()
         return "Fresh Sword", nil, 3, 55, nil, "Weapon", "Sword"
       end,
     }
+    _G.C_NewItems = {
+      IsNewItem = function(bag, slot) return newFlags[bag .. ":" .. slot] == true end,
+      RemoveNewItem = function(bag, slot) newFlags[bag .. ":" .. slot] = nil end,
+    }
 
     Bags:OnInitialize()
-    Bags:Refresh()
-    -- Baseline item must NOT appear in Recent
-    assert.are.equal("Equipment (1)", Bags:GetCategoryHeaders()[1])
 
-    -- Acquire a new item in slot 2
-    slotItems[2] = { itemID = 200, iconFileID = 2, quality = 3, itemLevel = 55, stackCount = 1 }
-    Bags:Refresh()
+    -- Loot arrives while bags are closed
+    assert.is_function(events.BAG_NEW_ITEMS_UPDATED)
+    events.BAG_NEW_ITEMS_UPDATED()
+    -- Even if C_NewItems is externally cleared before opening, sessionNew preserves it
+    newFlags = {}
+
+    -- Opening via OpenAllBags parks combined bags (never calls :Hide())
+    hooks.OpenAllBags()
+    assert.is_false(blizzHideCalled)
+    assert.is_not_equal(uiParent, combined._parent)
+
     local headers = Bags:GetCategoryHeaders()
     assert.are.equal("Recent (1)", headers[1])
     assert.are.equal("Equipment (1)", headers[2])
@@ -876,18 +919,33 @@ describe("Bags", function()
     assert.are.equal("Fresh Sword", slots[1].item.name)
     assert.are.equal("equipment", slots[1].item.bucket)
     assert.are.equal("55", slots[1].levelText:GetText())
+    assert.is_true(slots[1].newGlow.edges[1]:IsShown())
+
+    -- Moving Old Boots from slot 1 to slot 3 (without C_NewItems flag) does NOT mark it Recent
+    slotItems[3] = slotItems[1]
+    slotItems[1] = nil
+    Bags:Refresh()
+    headers = Bags:GetCategoryHeaders()
+    assert.are.equal("Recent (1)", headers[1])
+    assert.are.equal("Equipment (1)", headers[2])
 
     -- Disabling showRecentCategory moves Fresh Sword back into Equipment
     HL.db.bags.showRecentCategory = false
     Bags:Refresh()
     assert.are.equal("Equipment (2)", Bags:GetCategoryHeaders()[1])
 
-    -- Re-enabling shows Recent again; ClearRecent graduates it out
+    -- Re-enabling shows Recent again; closing the bags clears C_NewItems & sessionNew
     HL.db.bags.showRecentCategory = true
     Bags:Refresh()
     assert.are.equal("Recent (1)", Bags:GetCategoryHeaders()[1])
-    Bags:ClearRecent()
+    Bags:Close()
+    Bags:Open()
     assert.are.equal("Equipment (2)", Bags:GetCategoryHeaders()[1])
+
+    -- Disabling bags restores Blizzard ContainerFrameCombinedBags back to UIParent
+    HL.db.bags.enabled = false
+    Bags:ApplyOwnership()
+    assert.are.equal(uiParent, combined._parent)
 
     -- ResetDefaults restores showRecentCategory = true
     HL.db.bags.showRecentCategory = false

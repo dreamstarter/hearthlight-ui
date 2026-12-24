@@ -89,11 +89,13 @@ local state = {
   lastContentHeight = 0,
   lastViewportTop = CONST.VIEWPORT_TOP_COMPACT,
   blizzBagsHooked = false,
+  blizzBagsParked = false,
+  syncingClose = false,
   tooltipHooked = false,
   justOpenedTick = nil,
-  baselineCaptured = false,
-  knownItems = {},
-  recentItems = {},
+  sessionNew = {},
+  hiddenBagParent = nil,
+  origBagParents = setmetatable({}, { __mode = "k" }),
 }
 
 local bankSkin = {
@@ -357,6 +359,55 @@ local function IsNewBagItem(bag, slot)
   return HL.SafeBool(cNew.IsNewItem, bag, slot) == true
 end
 
+local function ClearNewItemsAll()
+  state.sessionNew = {}
+  local cNew = rawget(_G, "C_NewItems")
+  if type(cNew) ~= "table" then
+    return
+  end
+  local cContainer = rawget(_G, "C_Container")
+  if type(cNew.RemoveNewItem) == "function" and type(cContainer) == "table" and type(cContainer.GetContainerNumSlots) == "function" then
+    local lastBag = GetPlayerBagMax()
+    for bag = 0, lastBag do
+      local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+      numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+      for slot = 1, numSlots do
+        pcall(cNew.RemoveNewItem, bag, slot)
+      end
+    end
+  elseif type(cNew.ClearAll) == "function" then
+    pcall(cNew.ClearAll)
+  end
+end
+
+local function CaptureNewItems()
+  local cContainer = rawget(_G, "C_Container")
+  if type(cContainer) ~= "table" or type(cContainer.GetContainerNumSlots) ~= "function" then
+    return
+  end
+  local seen = {}
+  local lastBag = GetPlayerBagMax()
+  for bag = 0, lastBag do
+    local okSlots, numSlots = pcall(cContainer.GetContainerNumSlots, bag)
+    numSlots = okSlots and HL.SafeNumber(numSlots) or 0
+    for slot = 1, numSlots do
+      local info = GetContainerInfo(bag, slot)
+      if info and info.itemID then
+        local slotKey = tostring(bag) .. ":" .. tostring(slot)
+        seen[slotKey] = info.itemID
+        if IsNewBagItem(bag, slot) then
+          state.sessionNew[slotKey] = info.itemID
+        end
+      end
+    end
+  end
+  for k, id in pairs(state.sessionNew) do
+    if seen[k] ~= id then
+      state.sessionNew[k] = nil
+    end
+  end
+end
+
 local function GetItemDetails(itemID)
   local C_Item = rawget(_G, "C_Item")
   if type(C_Item) == "table" and type(C_Item.GetItemInfo) == "function" then
@@ -443,21 +494,19 @@ local function ScanBags(includeEmpty)
       if info and info.itemID then
         local slotKey = tostring(bag) .. ":" .. tostring(slot)
         seenSlots[slotKey] = info.itemID
-        if state.baselineCaptured and state.knownItems[slotKey] ~= info.itemID then
-          state.recentItems[slotKey] = info.itemID
-        elseif state.recentItems[slotKey] ~= nil and state.recentItems[slotKey] ~= info.itemID then
-          state.recentItems[slotKey] = nil
+        local nativeNew = IsNewBagItem(bag, slot)
+        if nativeNew then
+          state.sessionNew[slotKey] = info.itemID
         end
+        local isNew = nativeNew or (state.sessionNew[slotKey] == info.itemID)
         local name, quality, itemLevel, itemType, itemSubType = GetItemDetails(info.itemID)
         name = (type(name) == "string" and not HL.IsSecret(name)) and name or ("Item " .. tostring(info.itemID))
         quality = HL.SafeNumber(quality) or HL.SafeNumber(info.quality) or 0
         itemLevel = HL.SafeNumber(itemLevel) or HL.SafeNumber(info.itemLevel) or 0
         local isQuest = IsContainerQuestItem(bag, slot)
-        local isNew = IsNewBagItem(bag, slot)
-        local isRecent = isNew or (state.recentItems[slotKey] == info.itemID)
         local baseCatId = ClassifyMacroCategory(itemType, itemSubType, quality, isQuest)
         local baseCatDef = CATEGORY_BY_ID[baseCatId] or CATEGORY_BY_ID.other
-        local catId = (cfg.showRecentCategory ~= false and isRecent) and "recent" or baseCatId
+        local catId = (cfg.showRecentCategory ~= false and isNew) and "recent" or baseCatId
         local catDef = CATEGORY_BY_ID[catId] or CATEGORY_BY_ID.other
         local subCat = tostring(itemSubType or itemType or "")
         local matchesFilter = MatchesFilterPill(activeFilter, baseCatId)
@@ -483,7 +532,7 @@ local function ScanBags(includeEmpty)
             hasNoValue = (info.hasNoValue == true),
             isLocked = (info.isLocked == true),
             isNew = isNew,
-            isRecent = isRecent,
+            isRecent = isNew,
             stackCount = HL.SafeNumber(info.stackCount) or 1,
             icon = info.iconFileID or ResolveItemIcon(info.itemID),
           }
@@ -493,13 +542,11 @@ local function ScanBags(includeEmpty)
       end
     end
   end
-  for k in pairs(state.recentItems) do
-    if seenSlots[k] ~= state.recentItems[k] then
-      state.recentItems[k] = nil
+  for k, id in pairs(state.sessionNew) do
+    if seenSlots[k] ~= id then
+      state.sessionNew[k] = nil
     end
   end
-  state.knownItems = seenSlots
-  state.baselineCaptured = true
   SortItems(items, cfg)
   return items, emptySlots
 end
@@ -1260,15 +1307,13 @@ local function EnsureSlotButton(index)
         end
         if tooltip.Show then tooltip:Show() end
       end
-      if self.item.isNew or self.item.isRecent then
-        if self.item.isNew then
-          local cNew = rawget(_G, "C_NewItems")
-          if type(cNew) == "table" and type(cNew.RemoveNewItem) == "function" then
-            pcall(cNew.RemoveNewItem, self.item.bag, self.item.slot)
-          end
-          self.item.isNew = false
+      if self.item.isNew then
+        local cNew = rawget(_G, "C_NewItems")
+        if type(cNew) == "table" and type(cNew.RemoveNewItem) == "function" then
+          pcall(cNew.RemoveNewItem, self.item.bag, self.item.slot)
         end
-        state.recentItems[tostring(self.item.bag) .. ":" .. tostring(self.item.slot)] = nil
+        state.sessionNew[tostring(self.item.bag) .. ":" .. tostring(self.item.slot)] = nil
+        self.item.isNew = false
         self.item.isRecent = false
         if self.newGlow then self.newGlow:SetShown(false) end
       end
@@ -1846,7 +1891,7 @@ function Bags:GetBagBarButton()
 end
 
 function Bags:ClearRecent()
-  state.recentItems = {}
+  ClearNewItemsAll()
   self:Refresh()
 end
 
@@ -1864,7 +1909,6 @@ function Bags:ResetDefaults()
   HL.charDB.bags.search = ""
   HL.charDB.bags.categoryFilter = "all"
   state.scrollOffset = 0
-  state.recentItems = {}
   self:SetBagBarVisible(DEFAULT_CFG.showBagBar)
   self:Refresh()
 end
@@ -1888,14 +1932,86 @@ function Bags:RestoreBankSkin()
   RestoreBankSkin()
 end
 
+local function SetBlizzardBagsParked(parked)
+  local wantPark = parked and true or false
+  local function ApplyPark()
+    local targetParent
+    if wantPark then
+      if not state.hiddenBagParent and type(_G.CreateFrame) == "function" then
+        local hp = _G.CreateFrame("Frame")
+        if hp and hp.Hide then hp:Hide() end
+        state.hiddenBagParent = hp
+      end
+      targetParent = state.hiddenBagParent
+      if not targetParent then
+        return
+      end
+    end
+
+    local function UpdateBagFrameParent(cf)
+      if not cf or not cf.SetParent or IsForbiddenSafe(cf) then
+        return
+      end
+      local currentParent
+      if cf.GetParent then
+        local okP, p = pcall(cf.GetParent, cf)
+        if okP then currentParent = p end
+      end
+      if wantPark then
+        if currentParent and currentParent ~= targetParent and not state.origBagParents[cf] then
+          state.origBagParents[cf] = currentParent
+        end
+        if currentParent ~= targetParent then
+          pcall(cf.SetParent, cf, targetParent)
+        end
+      else
+        local restoreParent = state.origBagParents[cf] or rawget(_G, "UIParent")
+        if restoreParent and currentParent ~= restoreParent then
+          pcall(cf.SetParent, cf, restoreParent)
+        end
+      end
+    end
+
+    UpdateBagFrameParent(rawget(_G, "ContainerFrameCombinedBags"))
+    for i = 1, 13 do
+      UpdateBagFrameParent(rawget(_G, "ContainerFrame" .. tostring(i)))
+    end
+    state.blizzBagsParked = wantPark
+  end
+
+  if HL.SafeCombatCall then
+    HL.SafeCombatCall("Bags_ParkBlizzard", ApplyPark)
+  else
+    if IsInCombat() then
+      return
+    end
+    ApplyPark()
+  end
+end
+
+local function SyncBlizzardBagsClosed()
+  if state.syncingClose or IsInCombat() then
+    return
+  end
+  local closeAll = rawget(_G, "CloseAllBags")
+  if type(closeAll) ~= "function" then
+    return
+  end
+  state.syncingClose = true
+  pcall(closeAll)
+  state.syncingClose = false
+end
+
 function Bags:ApplyOwnership()
   state.yielded = IsThirdPartyBagAddonLoaded()
   if state.yielded or not IsBagsEnabled() then
     if state.frame then
       state.frame:Hide()
     end
+    SetBlizzardBagsParked(false)
     RestoreBankSkin()
   else
+    SetBlizzardBagsParked(true)
     ApplyBankSkin()
   end
   return not state.yielded
@@ -1919,8 +2035,10 @@ function Bags:Open()
 end
 
 function Bags:Close()
-  if state.frame then
+  if state.frame and state.frame:IsShown() then
+    ClearNewItemsAll()
     state.frame:Hide()
+    SyncBlizzardBagsClosed()
   end
 end
 
@@ -1930,7 +2048,7 @@ function Bags:Toggle()
   end
   EnsureFrame()
   if state.frame:IsShown() then
-    state.frame:Hide()
+    self:Close()
   else
     self:Open()
   end
@@ -1938,19 +2056,7 @@ function Bags:Toggle()
 end
 
 local function HideBlizzardBagsSafe()
-  if IsInCombat() then
-    return
-  end
-  local combined = rawget(_G, "ContainerFrameCombinedBags")
-  if combined and combined.IsShown and combined:IsShown() and combined.Hide then
-    pcall(combined.Hide, combined)
-  end
-  for i = 1, 13 do
-    local cf = rawget(_G, "ContainerFrame" .. tostring(i))
-    if cf and cf.IsShown and cf:IsShown() and cf.Hide then
-      pcall(cf.Hide, cf)
-    end
-  end
+  SetBlizzardBagsParked(true)
 end
 
 local function HookBlizzardBags()
@@ -1982,7 +2088,7 @@ local function HookBlizzardBags()
     Bags:Toggle()
   end
   local function HandleClose()
-    if not IsBagsEnabled() or state.yielded then return end
+    if state.syncingClose or not IsBagsEnabled() or state.yielded then return end
     state.justOpenedTick = nil
     Bags:Close()
   end
@@ -2070,6 +2176,10 @@ function EnsureFrame()
     special[#special + 1] = "HearthlightBagsFrame"
   end
   f:Hide()
+  f:SetScript("OnHide", function()
+    ClearNewItemsAll()
+    SyncBlizzardBagsClosed()
+  end)
   state.frame = f
 
   if HL.Theme and HL.Theme.RegisterFrame then
@@ -2354,12 +2464,23 @@ function Bags:OnInitialize()
     HL.Events:Register("PLAYER_ENTERING_WORLD", "HL_Bags", function()
       Bags:RecordCharacterSnapshot()
     end)
+    HL.Events:Register("BAG_NEW_ITEMS_UPDATED", "HL_Bags", function()
+      CaptureNewItems()
+      if state.frame and state.frame:IsShown() then
+        Bags:Refresh()
+      end
+    end)
     HL.Events:Register("BAG_UPDATE", "HL_Bags", function()
-      Bags:Refresh()
+      if state.frame and state.frame:IsShown() then
+        Bags:Refresh()
+      end
     end)
     HL.Events:Register("BAG_UPDATE_DELAYED", "HL_Bags", function()
+      CaptureNewItems()
       Bags:RecordCharacterSnapshot()
-      Bags:Refresh()
+      if state.frame and state.frame:IsShown() then
+        Bags:Refresh()
+      end
     end)
     HL.Events:Register("PLAYER_MONEY", "HL_Bags", function()
       Bags:RecordCharacterSnapshot()
@@ -2369,7 +2490,9 @@ function Bags:OnInitialize()
     end)
     HL.Events:Register("PLAYERBANKSLOTS_CHANGED", "HL_Bags", function()
       Bags:RecordCharacterSnapshot()
-      Bags:Refresh()
+      if state.frame and state.frame:IsShown() then
+        Bags:Refresh()
+      end
     end)
     HL.Events:Register("MERCHANT_SHOW", "HL_Bags", function()
       if IsBagsEnabled() and not state.yielded and not IsInCombat() then
