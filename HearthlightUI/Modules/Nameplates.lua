@@ -17,6 +17,7 @@ local DISPEL_COLORS = {
 local DEFAULT_NP_SETTINGS = {
   enabled = true,
   style = "clean",
+  enemyBarMode = "always",
   showFriendly = false,
   friendlyNameOnly = true,
   stackNameplates = true,
@@ -788,6 +789,25 @@ local function UpdatePlateHealthAndMeta(ov, unit)
   local isFriend = SafeBoolCall(_G.UnitIsFriend, "player", unit) or false
   local canAttack = SafeBoolCall(_G.UnitCanAttack, "player", unit) or false
   local nameOnly = isFriend and (not canAttack) and cfg.showFriendly and (cfg.friendlyNameOnly ~= false)
+  if not nameOnly and cfg.enemyBarMode == "combat" and (not isFriend or canAttack) then
+    local isTarget = SafeBoolCall(_G.UnitIsUnit, unit, "target") == true
+    local inUnitCombat = SafeBoolCall(_G.UnitAffectingCombat, unit) == true
+    local isDamaged = false
+    if not isTarget and not inUnitCombat and _G.UnitHealth and _G.UnitHealthMax then
+      local okH, rawHp = pcall(_G.UnitHealth, unit)
+      local okM, rawMax = pcall(_G.UnitHealthMax, unit)
+      if okH and okM and not IsSecretSafe(rawHp) and not IsSecretSafe(rawMax) then
+        local hp = tonumber(rawHp)
+        local maxHp = tonumber(rawMax)
+        if hp and maxHp and maxHp > 0 and hp < maxHp then
+          isDamaged = true
+        end
+      end
+    end
+    if not isTarget and not inUnitCombat and not isDamaged then
+      nameOnly = true
+    end
+  end
   ov._nameOnly = nameOnly
 
   UpdateRaidMarker(ov, unit)

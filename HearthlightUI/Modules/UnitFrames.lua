@@ -403,55 +403,94 @@ local function UpdateAuraPool(frame, pool, filter, maxCount)
     return
   end
 
+  local cfg = HL.db and HL.db.unitFrames
+  local filterLong = (filter == "HELPFUL") and cfg and (cfg.hideLongBuffs == true) and (unit == "player" or unit == "target")
+  local longThresh = (cfg and tonumber(cfg.longBuffThreshold)) or 120
+  local revealUnder = (cfg and tonumber(cfg.longBuffRevealUnder)) or 60
+  local now = 0
+  if filterLong then
+    local getTime = rawget(_G, "GetTime")
+    if type(getTime) == "function" then
+      local okT, rawT = pcall(getTime)
+      if okT then
+        now = HL.SafeNumber(rawT) or 0
+      end
+    end
+  end
+
   local shownCount = 0
   local idx = 1
+  local nextRevealDelay = nil
   while shownCount < maxCount and idx <= 40 do
     local aura = getAura(unit, idx, filter)
-    if not aura then
+    if HL.IsSecret(aura) or not aura then
       break
     end
     idx = idx + 1
-    shownCount = shownCount + 1
-    local btn = pool[shownCount]
-    if btn then
-      btn.unit = unit
-      btn.auraInstanceID = aura.auraInstanceID
-      btn.spellId = aura.spellId
-      btn.icon:SetTexture(aura.icon)
-
-      local apps = HL.SafeNumber(aura.applications)
-      if apps and apps > 1 then
-        btn.count:SetText(apps)
-        btn.count:Show()
-      else
-        btn.count:Hide()
+    local dur = HL.SafeNumber(aura.duration)
+    local expTime = HL.SafeNumber(aura.expirationTime)
+    local rem = (expTime and expTime > 0) and (expTime - now) or nil
+    local skipLong = filterLong and dur and dur > longThresh and rem and rem > revealUnder
+    if skipLong then
+      local delay = rem - revealUnder
+      if delay > 0 and (not nextRevealDelay or delay < nextRevealDelay) then
+        nextRevealDelay = delay
       end
+    end
+    if not skipLong then
+      shownCount = shownCount + 1
+      local btn = pool[shownCount]
+      if btn then
+        btn.unit = unit
+        btn.auraInstanceID = aura.auraInstanceID
+        btn.spellId = aura.spellId
+        btn.icon:SetTexture(aura.icon)
 
-      local dur = HL.SafeNumber(aura.duration)
-      local expTime = HL.SafeNumber(aura.expirationTime)
-      if _G.CooldownFrame_Set and dur and dur > 0 and expTime then
-        _G.CooldownFrame_Set(btn.cooldown, expTime - dur, dur, true)
-      else
-        btn.cooldown:Hide()
-      end
-
-      if filter == "HARMFUL" then
-        local dc = (not HL.IsSecret(aura.dispelName) and aura.dispelName) and _G.DebuffTypeColor and _G.DebuffTypeColor[aura.dispelName]
-        if dc then
-          btn.border:SetVertexColor(dc.r, dc.g, dc.b, 1)
+        local apps = HL.SafeNumber(aura.applications)
+        if apps and apps > 1 then
+          btn.count:SetText(apps)
+          btn.count:Show()
         else
-          btn.border:SetVertexColor(0.75, 0.20, 0.20, 1)
+          btn.count:Hide()
         end
-      else
-        btn.border:SetVertexColor(0.24, 0.26, 0.30, 0.95)
-      end
 
-      btn:Show()
+        if _G.CooldownFrame_Set and dur and dur > 0 and expTime then
+          _G.CooldownFrame_Set(btn.cooldown, expTime - dur, dur, true)
+        else
+          btn.cooldown:Hide()
+        end
+
+        if filter == "HARMFUL" then
+          local dc = (not HL.IsSecret(aura.dispelName) and aura.dispelName) and _G.DebuffTypeColor and _G.DebuffTypeColor[aura.dispelName]
+          if dc then
+            btn.border:SetVertexColor(dc.r, dc.g, dc.b, 1)
+          else
+            btn.border:SetVertexColor(0.75, 0.20, 0.20, 1)
+          end
+        else
+          btn.border:SetVertexColor(0.24, 0.26, 0.30, 0.95)
+        end
+
+        btn:Show()
+      end
     end
   end
 
   for i = shownCount + 1, #pool do
     pool[i]:Hide()
+  end
+
+  if nextRevealDelay and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+    local targetFrame = frame
+    local gen = (pool._hlRevealGen or 0) + 1
+    pool._hlRevealGen = gen
+    _G.C_Timer.After(math.max(0.25, nextRevealDelay + 0.1), function()
+      if pool._hlRevealGen == gen and targetFrame and targetFrame:IsShown() then
+        UpdateAuraPool(targetFrame, pool, filter, maxCount)
+      end
+    end)
+  elseif pool._hlRevealGen then
+    pool._hlRevealGen = pool._hlRevealGen + 1
   end
 end
 

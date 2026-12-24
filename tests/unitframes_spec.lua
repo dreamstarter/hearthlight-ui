@@ -576,6 +576,38 @@ describe("UnitFrames preview", function()
     assert.is_true(tf.nameText:IsShown())
     assert.are.equal("RIGHT", tf.hpText._points[1].point)
 
+    -- Long-buff filtering: hide >120s buffs while >60s remaining, reveal when <=60s or secret
+    local prevGetTime = _G.GetTime
+    local prevIsSecret = _G.issecretvalue
+    _G.GetTime = function() return 1000 end
+    local secretVal = {}
+    _G.issecretvalue = function(v) return v == secretVal end
+    HL.IsSecret = function(v) return v == secretVal end
+    local longAuras = {
+      { name = "Fortitude", icon = 1, duration = 1800, expirationTime = 2600 },
+      { name = "Expiring Fort", icon = 2, duration = 1800, expirationTime = 1045 },
+      { name = "Short Buff", icon = 3, duration = 30, expirationTime = 1020 },
+      { name = "Secret Buff", icon = 4, duration = secretVal, expirationTime = secretVal },
+    }
+    _G.C_UnitAuras = {
+      GetAuraDataByIndex = function(_, idx, filter)
+        if filter == "HELPFUL" then return longAuras[idx] end
+        return nil
+      end,
+    }
+    HL.db.unitFrames.showAuras = true
+    HL.db.unitFrames.playerShowBuffs = true
+    HL.db.unitFrames.hideLongBuffs = true
+    HL.db.unitFrames.longBuffThreshold = 120
+    HL.db.unitFrames.longBuffRevealUnder = 60
+    UnitFrames:RefreshUnit("player")
+    assert.is_true(pf.buffPool[1]:IsShown())
+    assert.is_true(pf.buffPool[2]:IsShown())
+    assert.is_true(pf.buffPool[3]:IsShown())
+    assert.is_false(pf.buffPool[4]:IsShown())
+
+    _G.GetTime = prevGetTime
+    _G.issecretvalue = prevIsSecret
     _G.UnitExists = nil
     _G.C_UnitAuras = nil
   end)

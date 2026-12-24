@@ -573,4 +573,52 @@ describe("Nameplates and RaidFrames", function()
     _G.UnitAffectingCombat = nil
     _G.UnitThreatSituation = nil
   end)
+
+  it("switches ambient full-health enemies to name-only in combat enemyBarMode", function()
+    local plate = wow.frame()
+    plate.UnitFrame = wow.frame()
+    _G.C_NamePlate = {
+      GetNamePlateForUnit = function() return plate end,
+    }
+    _G.UnitExists = function() return true end
+    _G.UnitIsFriend = function() return false end
+    _G.UnitCanAttack = function() return true end
+    _G.UnitIsUnit = function() return false end
+    _G.UnitAffectingCombat = function() return false end
+    _G.UnitHealth = function() return 100 end
+    _G.UnitHealthMax = function() return 100 end
+    _G.UnitName = function() return "Ambient Boar" end
+
+    HL.db.nameplates.enabled = true
+    HL.db.nameplates.enemyBarMode = "combat"
+    local chunk = assert(loadfile("HearthlightUI/Modules/Nameplates.lua"))
+    chunk("HearthlightUI", HL)
+    HL.Nameplates:OnInitialize()
+    HL.Nameplates:OnEnable()
+    -- Trigger nameplate creation via event handler
+    local ev = HL.Events and HL.Events._handlers and HL.Events._handlers.NAME_PLATE_UNIT_ADDED
+    if type(ev) == "function" then
+      ev("NAME_PLATE_UNIT_ADDED", "nameplate1")
+      local ov = HL.Nameplates:GetOverlay(plate)
+      if ov then
+        assert.is_true(ov._nameOnly)
+        assert.is_false(ov.hpBar:IsShown())
+        -- Damage the mob -> health bar pops on
+        _G.UnitHealth = function() return 70 end
+        HL.Nameplates:RefreshAll()
+        assert.is_false(ov._nameOnly)
+        assert.is_true(ov.hpBar:IsShown())
+      end
+    end
+
+    _G.C_NamePlate = nil
+    _G.UnitExists = nil
+    _G.UnitIsFriend = nil
+    _G.UnitCanAttack = nil
+    _G.UnitIsUnit = nil
+    _G.UnitAffectingCombat = nil
+    _G.UnitHealth = nil
+    _G.UnitHealthMax = nil
+    _G.UnitName = nil
+  end)
 end)

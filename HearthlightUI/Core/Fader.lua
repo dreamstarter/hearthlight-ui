@@ -14,6 +14,44 @@ local ACTION_BAR_IDS = {
   stanceBar = true,
 }
 
+local ELEMENT_TIERS = {
+  player = 1,
+  castBar = 1,
+  combatAlerts = 1,
+  target = 2,
+  targettarget = 2,
+  focus = 2,
+  pet = 2,
+  party = 2,
+  raidFrames = 2,
+  cooldowns = 2,
+  travel = 3,
+  contextualTray = 3,
+  weatherForecast = 3,
+  minimap = 3,
+  medallion = 3,
+  actionBarMain = 4,
+  actionBarBL = 4,
+  actionBarBR = 4,
+  actionBarR1 = 4,
+  actionBarR2 = 4,
+  actionBar5 = 4,
+  actionBar6 = 4,
+  actionBar7 = 4,
+  petBar = 4,
+  stanceBar = 4,
+  microBar = 4,
+  bagBar = 4,
+  xpRepBar = 4,
+  xpBar = 4,
+  repBar = 4,
+  chat = 4,
+  dataBar = 4,
+  quest = 4,
+  damageMeter = 4,
+  threatList = 2,
+}
+
 local elements = {}
 local elementOrder = {}
 local driver = CreateFrame("Frame")
@@ -21,6 +59,7 @@ local animating = false
 local holdRemaining = 0
 local hoverUnfadeRemaining = 0
 local dialogueFadeActive = false
+local exploreMode = false
 local lastPlayerHP = nil
 local lastIsCasting = false
 local isMoving = false
@@ -239,20 +278,106 @@ local function ChangeHover(id, delta)
   Fader:Evaluate()
 end
 
-local function ComputeTargetAlpha(entry, busy)
+local function GetActiveAttentionTier()
+  local faderDb = HL.db and HL.db.fader
+  local tiered = faderDb and faderDb.tieredAttention == true
+  if not tiered then
+    return IsPlayerBusy() and 4 or 0
+  end
+
+  if simulation.active then
+    local state = simulation.state
+    if state == "busy" or state == "damage" or state == "cast"
+      or state == "lowhealth" or state == "lowpower" then
+      return 4
+    elseif state == "target" then
+      return 2
+    end
+    return 0
+  end
+
+  if SafeBool(rawget(_G, "InCombatLockdown")) == true
+    or SafeBool(rawget(_G, "UnitAffectingCombat"), "player") == true
+    or holdRemaining > 0
+    or (HL.Mover and HL.Mover:IsEditMode()) then
+    return 4
+  end
+
+  if SafeBool(rawget(_G, "UnitExists"), "target") == true then
+    return 2
+  end
+
+  if SafeBool(rawget(_G, "IsMounted")) == true then
+    return 3
+  end
+
+  if faderDb and faderDb.hideInRested and SafeBool(rawget(_G, "IsResting")) == true then
+    return 0
+  end
+  if faderDb and faderDb.hideWhileMoving and IsPlayerCurrentlyMoving() then
+    return 0
+  end
+
+  if lastIsCasting
+    or SafeNonNil(rawget(_G, "UnitCastingInfo"), "player")
+    or SafeNonNil(rawget(_G, "UnitChannelInfo"), "player") then
+    return 1
+  end
+
+  local hpThresh = (faderDb and faderDb.hpThreshold) or 0.99
+  local powerThresh = (faderDb and faderDb.powerThreshold) or 0.99
+  if UnitHealth and UnitHealthMax and SafeBool(rawget(_G, "UnitIsDeadOrGhost"), "player") ~= true then
+    local hp = HL.SafeNumber(UnitHealth("player"))
+    local maxHp = HL.SafeNumber(UnitHealthMax("player"))
+    if hp and maxHp and maxHp > 0 and (hp / maxHp) < hpThresh then
+      return 1
+    end
+  end
+  if UnitPower and UnitPowerMax and UnitPowerType then
+    local pType = HL.SafeNumber(UnitPowerType("player"))
+    local power = HL.SafeNumber(UnitPower("player"))
+    local maxPower = HL.SafeNumber(UnitPowerMax("player"))
+    if pType and power and maxPower and maxPower > 0 then
+      if pType == 1 or pType == 6 then
+        if power > 0 then
+          return 1
+        end
+      elseif (power / maxPower) < powerThresh then
+        return 1
+      end
+    end
+  end
+  return 0
+end
+
+local function ComputeTargetAlpha(entry, activeTier)
   if dialogueFadeActive and not entry.ignoreDialogue then
     return 0
   end
   local faderDb = HL.db and HL.db.fader
   local globalAlpha = HL.Clamp((faderDb and tonumber(faderDb.globalAlpha)) or 1.0, 0.25, 1.0)
   local visAlpha = (entry.maxAlpha or 1) * globalAlpha
+  if exploreMode
+    and holdRemaining <= 0
+    and SafeBool(rawget(_G, "InCombatLockdown")) ~= true
+    and not (HL.Mover and HL.Mover:IsEditMode()) then
+    local userPinned = faderDb and type(faderDb.alwaysVisible) == "table" and faderDb.alwaysVisible[entry.id]
+    if entry.alwaysVisible or userPinned or entry.hoverCount > 0 then
+      return visAlpha
+    end
+    return 0
+  end
+  if (entry.revealRemaining or 0) > 0 then
+    return visAlpha
+  end
   if not (faderDb and faderDb.enabled) then
     return visAlpha
   end
   if not ShouldFadeElement(entry) then
     return visAlpha
   end
-  if busy or (hoverUnfadeRemaining > 0 and IsHoverUnfadeAllEnabled()) or entry.hoverCount > 0 then
+  local tier = entry.tier or 2
+  if activeTier >= tier or (hoverUnfadeRemaining > 0 and IsHoverUnfadeAllEnabled()) or entry.hoverCount > 0 then
     return visAlpha
   end
   return math.min(GetMinAlpha(entry), visAlpha)
@@ -278,10 +403,29 @@ local function StepFade(_, elapsed)
     end
   end
 
+  local revealExpired = false
+  local anyRevealPending = false
+  for i = 1, #elementOrder do
+    local entry = elements[elementOrder[i]]
+    if entry and (entry.revealRemaining or 0) > 0 then
+      entry.revealRemaining = entry.revealRemaining - elapsed
+      if entry.revealRemaining <= 0 then
+        entry.revealRemaining = 0
+        revealExpired = true
+      else
+        anyRevealPending = true
+      end
+    end
+  end
+  if revealExpired then
+    Fader:Evaluate()
+    return
+  end
+
   local faderDb = HL.db and HL.db.fader
   local fadeInDur = math.max(0.05, (faderDb and faderDb.fadeInDuration) or 0.25)
   local fadeOutDur = math.max(0.05, (faderDb and faderDb.fadeOutDuration) or 0.80)
-  local anyPending = (holdRemaining > 0) or (hoverUnfadeRemaining > 0 and not hoverHeld)
+  local anyPending = (holdRemaining > 0) or (hoverUnfadeRemaining > 0 and not hoverHeld) or anyRevealPending
 
   for i = 1, #elementOrder do
     local entry = elements[elementOrder[i]]
@@ -322,14 +466,17 @@ local function EnsureUpdate()
 end
 
 function Fader:Evaluate(immediate)
-  local busy = IsPlayerBusy()
+  local activeTier = GetActiveAttentionTier()
   local hoverHeld = HasHoveredFadeElement()
   local needAnim = (holdRemaining > 0) or (hoverUnfadeRemaining > 0 and not hoverHeld)
 
   for i = 1, #elementOrder do
     local entry = elements[elementOrder[i]]
     if entry and entry.frame then
-      local nextTarget = ComputeTargetAlpha(entry, busy)
+      if (entry.revealRemaining or 0) > 0 then
+        needAnim = true
+      end
+      local nextTarget = ComputeTargetAlpha(entry, activeTier)
       entry.targetAlpha = nextTarget
       if immediate then
         entry.currentAlpha = nextTarget
@@ -346,6 +493,42 @@ function Fader:Evaluate(immediate)
     driver:SetScript("OnUpdate", nil)
     animating = false
   end
+end
+
+function Fader:RevealElement(id, seconds)
+  local entry = elements[id]
+  if not entry then
+    return false
+  end
+  local faderDb = HL.db and HL.db.fader
+  if not (faderDb and faderDb.enabled) or faderDb.microReveals == false or dialogueFadeActive or exploreMode then
+    return false
+  end
+  local raw = tonumber(seconds) or 4.0
+  local dur = HL.Clamp and HL.Clamp(raw, 0.5, 30) or math.max(0.5, math.min(30, raw))
+  if dur > (entry.revealRemaining or 0) then
+    entry.revealRemaining = dur
+  end
+  self:Evaluate()
+  return true
+end
+
+function Fader:SetExploreMode(enabled)
+  local want = not not enabled
+  if want and SafeBool(rawget(_G, "InCombatLockdown")) == true then
+    return exploreMode
+  end
+  exploreMode = want
+  self:Evaluate()
+  return exploreMode
+end
+
+function Fader:ToggleExploreMode()
+  return self:SetExploreMode(not exploreMode)
+end
+
+function Fader:IsExploreMode()
+  return exploreMode
 end
 
 function Fader:TriggerHold(seconds)
@@ -415,6 +598,8 @@ function Fader:Register(id, frame, opts)
     ignoreDialogue = opts.ignoreDialogue or false,
     maxAlpha = opts.maxAlpha or 1,
     alwaysVisible = opts.alwaysVisible or false,
+    tier = opts.tier or ELEMENT_TIERS[id] or 2,
+    revealRemaining = (elements[id] and elements[id].revealRemaining) or 0,
     hoverCount = (elements[id] and elements[id].hoverCount) or 0,
     currentAlpha = initialAlpha,
     targetAlpha = initialAlpha,
@@ -567,6 +752,9 @@ function Fader:OnInitialize()
       if dialogueFadeActive then
         dialogueFadeActive = false
       end
+      if exploreMode then
+        exploreMode = false
+      end
     elseif event == "PLAYER_REGEN_ENABLED" then
       Fader:TriggerHold()
       return
@@ -595,6 +783,35 @@ function Fader:OnInitialize()
   }
   for i = 1, #evs do
     HL.Events:Register(evs[i], "HL_Fader", OnSignal)
+  end
+
+  local function OnMicroReveal(event)
+    if event == "PLAYER_XP_UPDATE" or event == "UPDATE_FACTION" then
+      if elements.xpRepBar then
+        Fader:RevealElement("xpRepBar", 4.0)
+      else
+        Fader:RevealElement((event == "PLAYER_XP_UPDATE") and "xpBar" or "repBar", 4.0)
+      end
+    elseif event == "QUEST_WATCH_UPDATE" then
+      Fader:RevealElement("quest", 4.0)
+    else
+      Fader:RevealElement("chat", 5.0)
+    end
+  end
+  local revealEvs = {
+    "PLAYER_XP_UPDATE",
+    "UPDATE_FACTION",
+    "QUEST_WATCH_UPDATE",
+    "CHAT_MSG_WHISPER",
+    "CHAT_MSG_BN_WHISPER",
+    "CHAT_MSG_PARTY",
+    "CHAT_MSG_PARTY_LEADER",
+    "CHAT_MSG_RAID",
+    "CHAT_MSG_RAID_LEADER",
+    "CHAT_MSG_GUILD",
+  }
+  for i = 1, #revealEvs do
+    HL.Events:Register(revealEvs[i], "HL_FaderReveal", OnMicroReveal)
   end
 end
 

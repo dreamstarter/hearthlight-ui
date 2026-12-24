@@ -306,4 +306,61 @@ describe("Fader", function()
     _G.UnitIsDeadOrGhost = nil
     _G.IsResting = nil
   end)
+
+  it("supports 4-tier attention budget, scoped micro-reveals, and exploration mode auto-exit on combat", function()
+    HL.db.fader.tieredAttention = true
+    HL.db.fader.microReveals = true
+    local player = wow.frame(1)
+    local target = wow.frame(1)
+    local xpBar = wow.frame(1)
+    local minimap = wow.frame(1)
+    Fader:Register("player", player)
+    Fader:Register("target", target)
+    Fader:Register("xpBar", xpBar)
+    Fader:Register("minimap", minimap, { defaultFade = false })
+
+    -- Idle: combat frames faded, minimap visible
+    Fader:Evaluate(true)
+    assert.are.equal(0, player:GetAlpha())
+    assert.are.equal(0, target:GetAlpha())
+    assert.are.equal(0, xpBar:GetAlpha())
+    assert.are.equal(1, minimap:GetAlpha())
+
+    -- Pre-pull target: wakes Tiers 1-2 only, Tier 4 (xpBar) stays faded
+    _G.UnitExists = function(u) return u == "target" end
+    Fader:Evaluate(true)
+    assert.are.equal(1, player:GetAlpha())
+    assert.are.equal(1, target:GetAlpha())
+    assert.are.equal(0, xpBar:GetAlpha())
+
+    -- Scoped micro-reveal wakes only xpBar and expires cleanly
+    _G.UnitExists = function() return false end
+    Fader:Evaluate(true)
+    assert.is_true(Fader:RevealElement("xpBar", 2.0))
+    Advance(0.5, 0.1)
+    assert.are.equal(1, xpBar:GetAlpha())
+    assert.are.equal(0, target:GetAlpha())
+    Advance(3.0, 0.2)
+    assert.are.equal(0, xpBar:GetAlpha())
+
+    -- Exploration mode hides even defaultFade=false minimap
+    Fader:SetExploreMode(true)
+    Fader:Evaluate(true)
+    assert.is_true(Fader:IsExploreMode())
+    assert.are.equal(0, minimap:GetAlpha())
+    assert.are.equal(0, player:GetAlpha())
+
+    -- Combat auto-exits exploration mode
+    local handlers = {}
+    HL.Events = {
+      Register = function(_, ev, _, fn) handlers[ev] = fn end,
+    }
+    Fader:OnInitialize()
+    handlers.PLAYER_REGEN_DISABLED("PLAYER_REGEN_DISABLED")
+    Advance(0.5, 0.1)
+    assert.is_false(Fader:IsExploreMode())
+    assert.are.equal(1, minimap:GetAlpha())
+
+    _G.UnitExists = nil
+  end)
 end)

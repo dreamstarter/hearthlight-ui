@@ -211,4 +211,43 @@ describe("Travel", function()
     _G.C_Map = nil
     _G.UnitOnTaxi = nil
   end)
+
+  it("auto-tracks corpse waypoint while dead and arms throttle on PLAYER_DEAD", function()
+    local handlers = {}
+    local active = false
+    local isDead = true
+    _G.C_Item = nil
+    _G.GetTime = nil
+    _G.UnitIsDeadOrGhost = function() return isDead end
+    _G.C_Map = {
+      GetUserWaypoint = function() return nil end,
+      GetBestMapForUnit = function() return 1414 end,
+      GetPlayerMapPosition = function() return { x = 0.50, y = 0.50 } end,
+    }
+    _G.C_DeathInfo = {
+      GetCorpseMapPosition = function() return { x = 0.50, y = 0.60 } end,
+    }
+    HL.Events = {
+      Register = function(_, ev, _, fn) handlers[ev] = fn end,
+      RegisterThrottle = function(_, key) if key == "HL_Travel" then active = true end end,
+      UnregisterThrottle = function(_, key) if key == "HL_Travel" then active = false end end,
+    }
+    HL.db.travel.corpseWaypoint = true
+
+    Travel:OnInitialize()
+    local wp = Travel:GetWaypointInfo()
+    assert.is_not_nil(wp)
+    assert.is_true(wp.isCorpse)
+    assert.are.equal(100, wp.distance)
+    assert.is_true(active)
+
+    isDead = false
+    handlers.PLAYER_UNGHOST()
+    assert.is_nil(Travel:GetWaypointInfo())
+    assert.is_false(active)
+
+    _G.UnitIsDeadOrGhost = nil
+    _G.C_Map = nil
+    _G.C_DeathInfo = nil
+  end)
 end)

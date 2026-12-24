@@ -284,6 +284,14 @@ describe("Profiles", function()
     assert.is_true(Profiles:EvaluateSituation())
     assert.are.equal("Default", Profiles:GetActiveName())
 
+    _G.IsResting = function() return true end
+    _G.IsMounted = function() return true end
+    assert.are.equal("city", Profiles:GetCurrentSituation())
+    assert.is_true(Profiles:SetSituationProfile("city", "RaidProfile"))
+    assert.are.equal("RaidProfile", Profiles:GetActiveName())
+
+    _G.IsResting = nil
+    _G.IsMounted = nil
     _G.IsInInstance = nil
   end)
 end)

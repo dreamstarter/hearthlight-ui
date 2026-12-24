@@ -395,6 +395,7 @@ local function BuildDataTravelBagsPage(page, idx)
 
   local trToggles = {
     { k = "showEta", label = "Show Waypoint ETA", def = true },
+    { k = "corpseWaypoint", label = "Auto-Corpse Waypoint While Dead", def = true },
     { k = "arrivalSound", label = "Sound on Arrival", def = false },
     { k = "clearOnArrival", label = "Clear Pin on Arrival", def = false },
   }
@@ -1082,6 +1083,28 @@ local function BuildFaderPage(page, idx)
     if HL.Fader then HL.Fader:Evaluate() end
   end)
 
+  y = CreateCheckbox(page, idx, 14, y, "Tiered Attention Budget", "Target wakes combat frames only; ambient bars wake in combat.", function()
+    return HL.db.fader and HL.db.fader.tieredAttention ~= false
+  end, function(v)
+    HL.db.fader.tieredAttention = v
+    if HL.Fader then HL.Fader:Evaluate() end
+  end)
+
+  CreateCheckbox(page, idx, 252, y + 24, "Scoped Micro-Reveals", "XP, quest & whisper events briefly wake only their matching frame.", function()
+    return HL.db.fader and HL.db.fader.microReveals ~= false
+  end, function(v)
+    HL.db.fader.microReveals = v
+  end)
+
+  local exploreBtn = CreateButton(page, 210, 22, "Toggle Exploration Mode (/hl explore)", function()
+    if HL.Fader and HL.Fader.ToggleExploreMode then
+      local on = HL.Fader:ToggleExploreMode()
+      HL.Print("Exploration Mode: " .. (on and "|cFF88EE88ON|r" or "|cFFEE8888OFF|r"))
+    end
+  end)
+  exploreBtn:SetPoint("TOPLEFT", page, "TOPLEFT", 14, y - 2)
+  y = y - 28
+
   y = CreateSectionHeader(page, y - 4, "Fade Timing")
   y = CreateSlider(page, idx, 14, y, 160, "Hold After Combat", 0.0, 15.0, 0.5, function(v)
     return string.format("%.1fs", v)
@@ -1385,6 +1408,12 @@ local function BuildPlayerCastPage(page, idx)
     return HL.db.unitFrames.playerShowDebuffs ~= false
   end, function(v)
     HL.db.unitFrames.playerShowDebuffs = v
+    ufRefresh()
+  end)
+  y = CreateCheckbox(page, idx, 14, y, "Hide Long Buffs (>2m until <60s)", "Hides long maintenance buffs on Player/Target until under 60s remain.", function()
+    return HL.db.unitFrames.hideLongBuffs == true
+  end, function(v)
+    HL.db.unitFrames.hideLongBuffs = v
     ufRefresh()
   end)
   local comboRowY = y
@@ -2317,6 +2346,14 @@ local function BuildMinimapWorldPage(page, idx)
     return HL.db.world.revealSubZones == true
   end, function(v) HL.db.world.revealSubZones = v end)
 
+  y = CreateCheckbox(page, idx, 14, y, "Show Zone Level Range", "Append zone level range (e.g. [48-55]) to the banner.", function()
+    return HL.db.world.showZoneLevel ~= false
+  end, function(v) HL.db.world.showZoneLevel = v end)
+
+  CreateCheckbox(page, idx, 252, y + 24, "Show Territory / PvP Status", "Show Sanctuary / Contested / Territory status and tint.", function()
+    return HL.db.world.showTerritory ~= false
+  end, function(v) HL.db.world.showTerritory = v end)
+
   y = CreateCheckbox(page, idx, 14, y, "Fade World Map While Moving", nil, function()
     return HL.db.world.mapFade
   end, function(v) HL.db.world.mapFade = v end)
@@ -2618,6 +2655,13 @@ local function BuildNameplatesPage(page, idx)
     return string.format("%d yd", v)
   end, function() return HL.db.nameplates.maxDistance or 41 end, function(v)
     HL.db.nameplates.maxDistance = v
+    npRefresh()
+  end)
+  CreateToggleGroup(page, idx, 252, y + 42, "Enemy Bars:", {
+    { label = "Always", value = "always", width = 76 },
+    { label = "Combat / Damaged", value = "combat", width = 122 },
+  }, function() return (HL.db.nameplates and HL.db.nameplates.enemyBarMode) or "always" end, function(v)
+    HL.db.nameplates.enemyBarMode = v
     npRefresh()
   end)
 
@@ -3131,6 +3175,7 @@ local function BuildCompatResetPage(page, idx)
 
   local situations = {
     { key = "alone", label = "Solo" },
+    { key = "city", label = "City / Inn" },
     { key = "party", label = "Party" },
     { key = "dungeon", label = "Dungeon" },
     { key = "raid", label = "Raid" },
@@ -3167,7 +3212,7 @@ local function BuildCompatResetPage(page, idx)
       local cur = (cfg and cfg[s.key]) or ""
       btn.text:SetText(s.label .. ": " .. (cur ~= "" and cur or "Keep Current"))
     end)
-    if (i % 2) == 0 then
+    if (i % 2) == 0 or i == #situations then
       y = y - 26
     end
   end

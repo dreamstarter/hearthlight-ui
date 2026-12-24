@@ -1,5 +1,7 @@
 local addonName, HL = ...
 _G.HearthlightUI = HL
+_G.BINDING_HEADER_HEARTHLIGHTUI = "Hearthlight UI"
+_G.BINDING_NAME_HEARTHLIGHT_EXPLORE = "Toggle Exploration / Photo Mode"
 
 HL.addonName = addonName
 HL.version = "1.2.0-rc1"
@@ -78,6 +80,8 @@ local DEFAULTS_DB = {
     hoverUnfadeDuration = 3.0,
     hideInRested = false,
     hideWhileMoving = false,
+    tieredAttention = true,
+    microReveals = true,
     hpThreshold = 0.99,
     powerThreshold = 0.99,
     alwaysVisible = {},
@@ -121,6 +125,9 @@ local DEFAULTS_DB = {
     comboGap = 3,
     playerShowBuffs = true,
     playerShowDebuffs = true,
+    hideLongBuffs = false,
+    longBuffThreshold = 120,
+    longBuffRevealUnder = 60,
     playerAuraSize = 18,
     maxPlayerBuffs = 8,
     maxPlayerDebuffs = 8,
@@ -263,6 +270,8 @@ local DEFAULTS_DB = {
     zoneBanner = true,
     zoneBannerDuration = 4.0,
     revealSubZones = false,
+    showZoneLevel = true,
+    showTerritory = true,
     mapFade = true,
     mapFadeAlpha = 0.35,
     mirrorBars = true,
@@ -387,6 +396,7 @@ local DEFAULTS_DB = {
   nameplates = {
     enabled = true,
     style = "clean",
+    enemyBarMode = "always",
     showFriendly = false,
     friendlyNameOnly = true,
     stackNameplates = true,
@@ -508,6 +518,7 @@ local DEFAULTS_DB = {
   travel = {
     enabled = true,
     recallSpellID = nil,
+    corpseWaypoint = true,
     distanceUnit = "yards",
     showEta = true,
     arrivalSound = false,
@@ -989,6 +1000,7 @@ local function PrintHelp()
   HL.Print("  /hl fx <rain|snow|sandstorm|fog|sunbreak|lightning|fireflies|embers|bubbles|sparks|arcane|hearth|eating|drinking|breath|heat|wind|stealth|ghost|shootingstar|nightmist|seaspray|spores|bats|meteor|lunar|clear> - Preview FX")
   HL.Print("  /hl move - Toggle Edit Mode frame mover")
   HL.Print("  /hl fade [on|off|toggle] - Toggle dynamic HUD fader")
+  HL.Print("  /hl explore [on|off|toggle] - Toggle Exploration / Photo Mode")
   HL.Print("  /hl mono - Toggle Monochrome / Dark Bar mode on unit frames")
   HL.Print("  /hl alert [hp|mana|aggro] - Preview center combat alert")
   HL.Print("  /hl minimap [round|square|diamond|hex|shield] - Switch minimap shape")
@@ -1120,6 +1132,24 @@ local function HandleSlashCommand(input)
   if cmd == "probe" then
     if HL.Weather and HL.Weather.RunProbe then
       HL.Weather:RunProbe()
+    end
+    return
+  end
+
+  if cmd == "explore" then
+    if HL.Fader and HL.Fader.SetExploreMode then
+      local mode = arg1 and string.lower(arg1) or "toggle"
+      local active
+      if mode == "on" or mode == "true" or mode == "1" then
+        active = HL.Fader:SetExploreMode(true)
+      elseif mode == "off" or mode == "false" or mode == "0" then
+        active = HL.Fader:SetExploreMode(false)
+      else
+        active = HL.Fader:ToggleExploreMode()
+      end
+      HL.Print("Exploration Mode: " .. (active and "|cFF88EE88ON|r (press again or enter combat to exit)" or "|cFFEE8888OFF|r"))
+    else
+      HL.Print("Fader module not loaded.")
     end
     return
   end

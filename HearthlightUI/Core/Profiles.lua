@@ -44,7 +44,7 @@ local DYNAMIC_SCHEMAS = {
   ["bags.collapsed"] = true,
 }
 
-local SITUATION_KEYS = { "alone", "party", "dungeon", "raid", "pvp", "mounted" }
+local SITUATION_KEYS = { "alone", "city", "party", "dungeon", "raid", "pvp", "mounted" }
 
 local function DeepCopy(src)
   if type(src) ~= "table" then
@@ -593,7 +593,7 @@ end
 function Profiles:GetCurrentSituation()
   if _G.IsInInstance then
     local ok, _, instType = pcall(_G.IsInInstance)
-    if ok and type(instType) == "string" then
+    if ok and not (HL.IsSecret and HL.IsSecret(instType)) and type(instType) == "string" then
       if instType == "raid" then
         return "raid"
       elseif instType == "party" or instType == "scenario" then
@@ -603,11 +603,34 @@ function Profiles:GetCurrentSituation()
       end
     end
   end
-  if (_G.IsInRaid and _G.IsInRaid()) or (_G.IsInGroup and _G.IsInGroup()) then
+  local inRaid = false
+  if _G.IsInRaid then
+    local ok, val = pcall(_G.IsInRaid)
+    if ok and not (HL.IsSecret and HL.IsSecret(val)) and val then
+      inRaid = true
+    end
+  end
+  local inGroup = false
+  if _G.IsInGroup then
+    local ok, val = pcall(_G.IsInGroup)
+    if ok and not (HL.IsSecret and HL.IsSecret(val)) and val then
+      inGroup = true
+    end
+  end
+  if inRaid or inGroup then
     return "party"
   end
-  if _G.IsMounted and _G.IsMounted() then
-    return "mounted"
+  if _G.IsResting then
+    local ok, resting = pcall(_G.IsResting)
+    if ok and not (HL.IsSecret and HL.IsSecret(resting)) and resting then
+      return "city"
+    end
+  end
+  if _G.IsMounted then
+    local ok, mounted = pcall(_G.IsMounted)
+    if ok and not (HL.IsSecret and HL.IsSecret(mounted)) and mounted then
+      return "mounted"
+    end
   end
   return "alone"
 end
@@ -664,27 +687,40 @@ function Profiles:EvaluateSituation()
   end
   local sit = self:GetCurrentSituation()
   local mapped = store.autoSwitch[sit]
-  local function SwitchTo(target)
-    if HL.SafeCombatCall then
-      HL.SafeCombatCall("HL_ProfileAutoSwitch", function()
-        Profiles:Use(target)
-      end)
-    else
-      Profiles:Use(target)
+  local function ApplyPendingSituation()
+    local curSit = self:GetCurrentSituation()
+    local curMapped = store.autoSwitch[curSit]
+    if curMapped and curMapped ~= "" and store.profiles[curMapped] then
+      if store.active ~= curMapped then
+        store.autoSwitch.baseProfile = store.autoSwitch.baseProfile or store.active
+        Profiles:Use(curMapped)
+      end
+      return
+    end
+    local base = store.autoSwitch.baseProfile
+    if base and store.profiles[base] and store.active ~= base then
+      store.autoSwitch.baseProfile = nil
+      Profiles:Use(base)
     end
   end
   if mapped and mapped ~= "" and store.profiles[mapped] then
     if store.active ~= mapped then
-      store.autoSwitch.baseProfile = store.autoSwitch.baseProfile or store.active
-      SwitchTo(mapped)
+      if HL.SafeCombatCall then
+        HL.SafeCombatCall("HL_ProfileAutoSwitch", ApplyPendingSituation)
+      else
+        ApplyPendingSituation()
+      end
       return true
     end
     return false
   end
   local base = store.autoSwitch.baseProfile
   if base and store.profiles[base] and store.active ~= base then
-    store.autoSwitch.baseProfile = nil
-    SwitchTo(base)
+    if HL.SafeCombatCall then
+      HL.SafeCombatCall("HL_ProfileAutoSwitch", ApplyPendingSituation)
+    else
+      ApplyPendingSituation()
+    end
     return true
   end
   return false
@@ -767,6 +803,7 @@ function Profiles:OnInitialize()
       "ZONE_CHANGED_NEW_AREA",
       "PLAYER_ENTERING_WORLD",
       "PLAYER_MOUNT_DISPLAY_CHANGED",
+      "PLAYER_UPDATE_RESTING",
     }
     for i = 1, #sitEvents do
       HL.Events:Register(sitEvents[i], "HL_ProfilesSituation", function()

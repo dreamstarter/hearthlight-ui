@@ -1,0 +1,7 @@
+<Bindings>
+  <Binding name="HEARTHLIGHT_EXPLORE" header="HEARTHLIGHTUI">
+    if HearthlightUI and HearthlightUI.Fader and HearthlightUI.Fader.ToggleExploreMode then
+      HearthlightUI.Fader:ToggleExploreMode()
+    end
+  </Binding>
+</Bindings>

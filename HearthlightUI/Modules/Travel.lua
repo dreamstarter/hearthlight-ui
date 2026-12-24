@@ -91,17 +91,75 @@ local function IsUnitOnTaxi()
   return HL.SafeBool(rawget(_G, "UnitOnTaxi"), "player")
 end
 
+local function GetCorpseWaypointInfo()
+  local cfg = HL.db and HL.db.travel
+  if cfg and cfg.corpseWaypoint == false then
+    return nil
+  end
+  if HL.SafeBool(rawget(_G, "UnitIsDeadOrGhost"), "player") ~= true then
+    return nil
+  end
+  local cMap = rawget(_G, "C_Map")
+  local cDeath = rawget(_G, "C_DeathInfo")
+  if type(cMap) ~= "table" or type(cDeath) ~= "table"
+    or type(cMap.GetBestMapForUnit) ~= "function"
+    or type(cMap.GetPlayerMapPosition) ~= "function"
+    or type(cDeath.GetCorpseMapPosition) ~= "function" then
+    return nil
+  end
+  local okMap, rawMapID = pcall(cMap.GetBestMapForUnit, "player")
+  local mapID = okMap and SafeNumber(rawMapID) or nil
+  if not mapID then
+    return nil
+  end
+  local okCorpse, corpsePos = pcall(cDeath.GetCorpseMapPosition, mapID)
+  if not okCorpse or (HL.IsSecret and HL.IsSecret(corpsePos)) or not corpsePos then
+    return nil
+  end
+  local okPlayer, playerPos = pcall(cMap.GetPlayerMapPosition, mapID, "player")
+  if not okPlayer or (HL.IsSecret and HL.IsSecret(playerPos)) or not playerPos then
+    return nil
+  end
+  local cx, cy = GetPositionValue(corpsePos)
+  local px, py = GetPositionValue(playerPos)
+  if not cx or not px or (cx == 0 and cy == 0) then
+    return nil
+  end
+  local cwX, cwY = GetWorldPosition(mapID, corpsePos)
+  local pwX, pwY = GetWorldPosition(mapID, playerPos)
+  local distance
+  if cwX and pwX then
+    distance = math.sqrt((cwX - pwX) ^ 2 + (cwY - pwY) ^ 2)
+  else
+    distance = math.sqrt((cx - px) ^ 2 + (cy - py) ^ 2) * 1000
+  end
+  local getUnitSpeed = rawget(_G, "GetUnitSpeed")
+  local speed = 0
+  if type(getUnitSpeed) == "function" then
+    local okSpeed, rawSpeed = pcall(getUnitSpeed, "player")
+    if okSpeed then
+      speed = SafeNumber(rawSpeed) or 0
+    end
+  end
+  local eta = speed > 0 and (distance / speed) or nil
+  return {
+    distance = math.floor(distance + 0.5),
+    eta = eta,
+    isCorpse = true,
+  }
+end
+
 function Travel:GetWaypointInfo()
   local cMap = rawget(_G, "C_Map")
   if type(cMap) ~= "table"
     or type(cMap.GetUserWaypoint) ~= "function"
     or type(cMap.GetPlayerMapPosition) ~= "function" then
-    return nil
+    return GetCorpseWaypointInfo()
   end
 
   local okWaypoint, first, second = pcall(cMap.GetUserWaypoint)
-  if not okWaypoint or not first then
-    return nil
+  if not okWaypoint or (HL.IsSecret and HL.IsSecret(first)) or not first then
+    return GetCorpseWaypointInfo()
   end
   local mapID, waypoint
   if type(first) == "table" and first.uiMapID and first.position then
@@ -111,18 +169,18 @@ function Travel:GetWaypointInfo()
     mapID = first
     waypoint = second
   end
-  if not mapID or not waypoint then
-    return nil
+  if not mapID or (HL.IsSecret and HL.IsSecret(waypoint)) or not waypoint then
+    return GetCorpseWaypointInfo()
   end
   local okPlayer, playerPosition = pcall(cMap.GetPlayerMapPosition, mapID, "player")
-  if not okPlayer or not playerPosition then
-    return nil
+  if not okPlayer or (HL.IsSecret and HL.IsSecret(playerPosition)) or not playerPosition then
+    return GetCorpseWaypointInfo()
   end
 
   local waypointX, waypointY = GetPositionValue(waypoint)
   local playerX, playerY = GetPositionValue(playerPosition)
   if not waypointX or not playerX then
-    return nil
+    return GetCorpseWaypointInfo()
   end
 
   local wpWorldX, wpWorldY = GetWorldPosition(mapID, waypoint)
@@ -267,7 +325,8 @@ local function BuildText()
       distVal = math.floor(waypoint.distance * 0.9144 + 0.5)
     end
     local eta = (cfg.showEta ~= false and waypoint.eta) and (" | ETA " .. FormatSeconds(waypoint.eta)) or ""
-    parts[#parts + 1] = "Waypoint " .. tostring(distVal) .. " " .. unitLabel .. eta
+    local prefix = waypoint.isCorpse and "Corpse " or "Waypoint "
+    parts[#parts + 1] = prefix .. tostring(distVal) .. " " .. unitLabel .. eta
   end
   local elapsed = Travel:GetFlightElapsed()
   if flightActive or elapsed > 0 then
@@ -314,7 +373,7 @@ function Travel:Update()
         if cfg.arrivalSound and _G.PlaySound then
           pcall(_G.PlaySound, 8455, "SFX")
         end
-        if cfg.clearOnArrival and _G.C_Map and type(_G.C_Map.ClearUserWaypoint) == "function" then
+        if not wp.isCorpse and cfg.clearOnArrival and _G.C_Map and type(_G.C_Map.ClearUserWaypoint) == "function" then
           pcall(_G.C_Map.ClearUserWaypoint)
         end
       end
@@ -387,6 +446,15 @@ function Travel:OnInitialize()
       Travel:Refresh()
     end)
     HL.Events:Register("USER_WAYPOINT_UPDATED", "HL_Travel", function()
+      Travel:Refresh()
+    end)
+    HL.Events:Register("PLAYER_DEAD", "HL_Travel", function()
+      Travel:Refresh()
+    end)
+    HL.Events:Register("PLAYER_ALIVE", "HL_Travel", function()
+      Travel:Refresh()
+    end)
+    HL.Events:Register("PLAYER_UNGHOST", "HL_Travel", function()
       Travel:Refresh()
     end)
     HL.Events:Register("SPELL_UPDATE_COOLDOWN", "HL_Travel", function()

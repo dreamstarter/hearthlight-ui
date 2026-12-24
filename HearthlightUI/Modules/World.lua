@@ -8,6 +8,91 @@ local FADE_IN_TIME = 0.45
 local FADE_OUT_TIME = 0.95
 local BANNER_COOLDOWN = 1.5
 
+local ZONE_LEVELS = {
+  ["Elwynn Forest"] = "1-10",
+  ["Dun Morogh"] = "1-10",
+  ["Teldrassil"] = "1-10",
+  ["Durotar"] = "1-10",
+  ["Mulgore"] = "1-10",
+  ["Tirisfal Glades"] = "1-10",
+  ["Westfall"] = "10-20",
+  ["Loch Modan"] = "10-20",
+  ["Darkshore"] = "10-20",
+  ["The Barrens"] = "10-25",
+  ["Silverpine Forest"] = "10-20",
+  ["Redridge Mountains"] = "15-25",
+  ["Stonetalon Mountains"] = "15-27",
+  ["Ashenvale"] = "18-30",
+  ["Duskwood"] = "18-30",
+  ["Wetlands"] = "20-30",
+  ["Hillsbrad Foothills"] = "20-30",
+  ["Thousand Needles"] = "25-35",
+  ["Alterac Mountains"] = "30-40",
+  ["Arathi Highlands"] = "30-40",
+  ["Desolace"] = "30-40",
+  ["Stranglethorn Vale"] = "30-45",
+  ["Badlands"] = "35-45",
+  ["Swamp of Sorrows"] = "35-45",
+  ["Dustwallow Marsh"] = "35-45",
+  ["Feralas"] = "40-50",
+  ["Tanaris"] = "40-50",
+  ["Searing Gorge"] = "43-50",
+  ["The Hinterlands"] = "40-50",
+  ["Azshara"] = "45-55",
+  ["Blasted Lands"] = "45-55",
+  ["Felwood"] = "48-55",
+  ["Un'Goro Crater"] = "48-55",
+  ["Burning Steppes"] = "50-58",
+  ["Western Plaguelands"] = "51-58",
+  ["Eastern Plaguelands"] = "53-60",
+  ["Winterspring"] = "53-60",
+  ["Silithus"] = "55-60",
+  ["Deadwind Pass"] = "55-60",
+  ["Stormwind City"] = "City",
+  ["Ironforge"] = "City",
+  ["Darnassus"] = "City",
+  ["Orgrimmar"] = "City",
+  ["Thunder Bluff"] = "City",
+  ["Undercity"] = "City",
+  ["Moonglade"] = "City",
+}
+
+local function ResolveTerritoryInfo()
+  local fn = rawget(_G, "GetZonePVPInfo")
+  if type(fn) ~= "function" then
+    return nil, nil
+  end
+  local ok, pvpType, _, factionName = pcall(fn)
+  if not ok or (HL.IsSecret and HL.IsSecret(pvpType)) or type(pvpType) ~= "string" then
+    return nil, nil
+  end
+  local lower = string.lower(pvpType)
+  if lower == "sanctuary" then
+    return "Sanctuary", { 0.42, 0.84, 0.96 }
+  elseif lower == "friendly" then
+    local lbl = (not (HL.IsSecret and HL.IsSecret(factionName)) and type(factionName) == "string" and factionName ~= "")
+      and (factionName .. " Territory") or "Friendly"
+    return lbl, { 0.42, 0.88, 0.48 }
+  elseif lower == "contested" then
+    return "Contested", { 0.96, 0.78, 0.30 }
+  elseif lower == "hostile" then
+    return "Hostile", { 0.94, 0.34, 0.28 }
+  elseif lower == "combat" or lower == "arena" then
+    return "PvP", { 0.94, 0.34, 0.28 }
+  end
+  return nil, nil
+end
+
+function World:GetZoneMetadata(zoneName)
+  local levelRange = (type(zoneName) == "string") and ZONE_LEVELS[zoneName] or nil
+  local territory, color = ResolveTerritoryInfo()
+  return {
+    levelRange = levelRange,
+    territory = territory,
+    color = color,
+  }
+end
+
 local bannerFrame = nil
 local bannerAnimating = false
 local bannerElapsed = 0
@@ -232,13 +317,17 @@ function World:ShowZoneBanner(forcePreview)
   end
 
   local tokens = HL.Theme and HL.Theme:GetTokens()
-  local zoneName = (_G.GetRealZoneText and _G.GetRealZoneText()) or (tokens and tokens.zoneName) or "Azeroth"
-  local subZone = (_G.GetSubZoneText and _G.GetSubZoneText()) or (tokens and tokens.subZoneName) or ""
+  local rawZone = _G.GetRealZoneText and _G.GetRealZoneText() or nil
+  local zoneName = (not (HL.IsSecret and HL.IsSecret(rawZone)) and type(rawZone) == "string" and rawZone ~= "")
+    and rawZone or (tokens and tokens.zoneName) or "Azeroth"
+  local rawSub = _G.GetSubZoneText and _G.GetSubZoneText() or nil
+  local subZone = (not (HL.IsSecret and HL.IsSecret(rawSub)) and type(rawSub) == "string")
+    and rawSub or (tokens and tokens.subZoneName) or ""
   if zoneName == "" and tokens and tokens.biomeName then
     zoneName = tokens.biomeName
   end
 
-  local now = (_G.GetTime and _G.GetTime()) or 0
+  local now = (_G.GetTime and HL.SafeNumber and HL.SafeNumber(_G.GetTime())) or (_G.GetTime and _G.GetTime()) or 0
   if not forcePreview then
     if zoneName == lastShownZone and subZone == lastShownSubZone then
       return
@@ -253,8 +342,18 @@ function World:ShowZoneBanner(forcePreview)
   lastBannerTime = now
 
   bannerFrame.titleText:SetText(zoneName)
+  local meta = self:GetZoneMetadata(zoneName)
+  local showLvl = (cfg.showZoneLevel ~= false) and meta.levelRange
+  local showTerr = (cfg.showTerritory ~= false) and meta.territory
+  local subLabel = ""
   if subZone ~= "" and subZone ~= zoneName then
-    bannerFrame.subText:SetText(subZone)
+    subLabel = subZone
+  end
+  if showLvl then
+    subLabel = (subLabel ~= "") and (subLabel .. "  [" .. meta.levelRange .. "]") or ("[" .. meta.levelRange .. "]")
+  end
+  if subLabel ~= "" then
+    bannerFrame.subText:SetText(subLabel)
     bannerFrame.subText:Show()
   else
     bannerFrame.subText:SetText("")
@@ -265,8 +364,15 @@ function World:ShowZoneBanner(forcePreview)
     local envStr = tokens.submerged and "Submerged" or (tokens.indoors and "Indoors" or "Outdoors")
     local wLabel = FormatCapitalize(tokens.weatherType or "clear")
     local tLabel = FormatCapitalize(tokens.timePhase or "day")
-    bannerFrame.metaText:SetText(tokens.biomeName .. " · " .. wLabel .. " · " .. tLabel .. " · " .. envStr)
+    local metaLine = tokens.biomeName .. " · " .. wLabel .. " · " .. tLabel .. " · " .. envStr
+    if showTerr then
+      metaLine = metaLine .. " · " .. meta.territory
+    end
+    bannerFrame.metaText:SetText(metaLine)
     ApplyBannerTheme(bannerFrame, tokens)
+    if showTerr and meta.color and bannerFrame.metaText then
+      bannerFrame.metaText:SetTextColor(meta.color[1], meta.color[2], meta.color[3], 1)
+    end
   end
 
   bannerElapsed = 0
